@@ -165,3 +165,42 @@ def test_api_validates_links_and_options(monkeypatch, tmp_path):
         assert client.get(f'/api/workbench/jobs/{job_id}/result').status_code == 409
         assert client.get(f'/api/workbench/jobs/{job_id}/files/../../etc').status_code == 404
         assert client.get('/api/workbench/jobs/missing').status_code == 404
+
+
+def test_syncopated_kicks_do_not_fool_the_tempo():
+    """80 BPM with sixteenth hi-hats and kicks every three sixteenths once read as 106.65 BPM."""
+    beat, t0 = 60/80, .2
+    notes = []
+    for bar in range(24):
+        start = t0+bar*4*beat
+        for i in range(16):
+            notes.append({'start': start+i*beat/4, 'end': start+i*beat/4+.05, 'pitch': 42, 'instrument': 'drums'})
+        for i in (0, 3, 6, 10):
+            notes.append({'start': start+i*beat/4, 'end': start+i*beat/4+.1, 'pitch': 36, 'instrument': 'drums'})
+        for i in (4, 12):
+            notes.append({'start': start+i*beat/4, 'end': start+i*beat/4+.1, 'pitch': 38, 'instrument': 'drums'})
+        for i, pitch in enumerate((61, 63, 65, 66, 68, 66, 65, 63)):
+            notes.append({'start': start+i*beat/2, 'end': start+(i+1)*beat/2, 'pitch': pitch, 'instrument': 'voice'})
+        notes.append({'start': start, 'end': start+2*beat, 'pitch': 37, 'instrument': 'electric_bass'})
+    result = analyse(notes)
+    assert abs(result['bpm']-80) < .2
+    bar = 4*60/result['bpm']
+    assert abs((result['t0']-t0+bar/2) % bar-bar/2) < .03
+
+
+def test_stray_low_voice_notes_are_moved_up_and_every_group_is_pluckable():
+    notes = song()
+    for n in notes:
+        if n['instrument'] == 'voice' and 3 < n['start'] < 4:
+            n['pitch'] -= 24  # A two-octave transcription error.
+    state = arrange.arrange_rules(notes, analyse(notes), 'test', log=lambda _: None)
+    assert state['melody_info']['octave_fixes'] >= 1 and not state['problems']
+    assert min(e['pitch'] for e in state['placed'] if e['role'] == 'melody') >= 60
+
+
+def test_lyric_video_titles():
+    raw = '勇敢爱【歌词】- Mi2【不知不觉我爱上了他，想方法去表达，勇气你在哪】'
+    guess = media.suggest_song({'title': raw, 'channel': 'JLIM23 Music Channel'})
+    assert (guess['title'], guess['artist']) == ('勇敢爱', 'Mi2')
+    guess = media.suggest_song({'title': '周杰伦 Jay Chou【晴天 Sunny Day】Official MV', 'channel': 'x'})
+    assert (guess['title'], guess['artist']) == ('晴天 Sunny Day', '周杰伦 Jay Chou')

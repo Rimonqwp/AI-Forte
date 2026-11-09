@@ -8,7 +8,6 @@ import math
 
 import numpy as np
 
-RESOLUTION = .01  # seconds per onset-envelope bin
 KICK = {35, 36}
 SNARE = {38, 40, 37, 39}
 FLAT_KEYS = {5, 10, 3, 8, 1, 6}  # F Bb Eb Ab Db Gb major spell with flats
@@ -32,47 +31,57 @@ def onset_weight(note):
     return .5
 
 
-def envelope(notes):
-    length = int(max(n['end'] for n in notes)/RESOLUTION)+200
-    env = np.zeros(length)
-    for n in notes:
-        env[int(n['start']/RESOLUTION)] += onset_weight(n)
-    # A 30 ms Gaussian keeps slightly early or late onsets on the same beat.
-    kernel = np.exp(-.5*(np.arange(-6, 7)/3.)**2)
-    return np.convolve(env, kernel, mode='same')
+def grid_fit(times, weights, bpm):
+    """How tightly onsets sit on one tempo's sixteenth grid (0-1), and where that grid lies.
 
-
-def comb_score(env, period, phase, count):
-    idx = (phase+np.arange(count)*period)/RESOLUTION
-    idx = idx[idx < len(env)-1].astype(int)
-    return float(env[idx].sum())
+    Each onset becomes a unit vector at its angle within a sixteenth; on-grid onsets point the
+    same way, so the weighted mean vector is long. A grid twice as fine fits equally well,
+    which is why the caller only compares a tempo with its own doubles and halves.
+    """
+    period = 60/bpm/4
+    z = (weights*np.exp(2j*np.pi*times/period)).sum()/weights.sum()
+    return abs(z), (np.angle(z)/(2*np.pi)*period) % period
 
 
 def estimate_tempo(notes):
-    """Autocorrelation picks the beat period; a fine comb search fixes tempo and phase together."""
-    env = envelope(notes)
-    centered = env-env.mean()
-    corr = np.correlate(centered, centered, mode='full')[len(centered)-1:]
-    best = None
-    for bpm in np.arange(60, 200.01, .5):
-        lag = 60/bpm/RESOLUTION
-        value = np.interp(lag, np.arange(len(corr)), corr)+.5*np.interp(2*lag, np.arange(len(corr)), corr)
-        # Prefer the usual counting range; half or double time is a common octave error.
-        prior = math.exp(-.5*(math.log2(bpm/118)/.55)**2)
-        score = value*prior
-        if best is None or score > best[0]:
-            best = (score, bpm)
-    coarse = best[1]
-    duration = len(env)*RESOLUTION
-    best = None
-    for bpm in np.arange(coarse-1.5, coarse+1.51, .05):
-        period = 60/bpm
-        count = int(duration/period)
-        for phase in np.arange(0, period, RESOLUTION):
-            score = comb_score(env, period, phase, count)
-            if best is None or score > best[0]:
-                best = (score, float(bpm), float(phase))
-    _, bpm, phase = best
+    """Tempo from how onsets line up on a sixteenth grid, then the beat among the four sixteenths.
+
+    Autocorrelation was fooled by syncopation: kicks every three sixteenths made 4/3 of the
+    real tempo look strongest. Grid fit cannot pick such a tempo, because the real sixteenths
+    do not land on its grid.
+    """
+    times = np.array([n['start'] for n in notes])
+    weights = np.array([onset_weight(n) for n in notes])
+    tempos = np.arange(50, 220.01, .05)
+    fits = np.array([grid_fit(times, weights, bpm)[0] for bpm in tempos])
+    best = tempos[int(fits.argmax())]
+    # The best peak and its octave relatives; among those that fit nearly as well, prefer the
+    # usual counting range around 100 BPM (64 vs 128, 80 vs 160 are the same grid).
+    options = []
+    for factor in (.25, .5, 1, 2, 4):
+        target = best*factor
+        if not 60 <= target <= 180:
+            continue
+        near = (tempos > target*.985) & (tempos < target*1.015)
+        if near.any():
+            k = int(np.flatnonzero(near)[fits[near].argmax()])
+            options.append((tempos[k], fits[k]))
+    top = max(fit for _, fit in options) if options else 0
+    candidates = [bpm for bpm, fit in options if fit >= .8*top] or [best]
+    coarse = min(candidates, key=lambda bpm: abs(math.log2(bpm/100)))
+    fine = np.arange(coarse-.3, coarse+.301, .01)
+    bpm = float(fine[int(np.argmax([grid_fit(times, weights, b)[0] for b in fine]))])
+    _, offset = grid_fit(times, weights, bpm)
+    # The beat is the sixteenth position where drums and bass land most.
+    sixteenth = 60/bpm/4
+    strong = [0.]*4
+    for n in notes:
+        weight = (n['instrument'] == 'drums' and n['pitch'] in KICK | SNARE)*1. + is_bass(n['instrument'])*.6
+        if weight:
+            position = (n['start']-offset)/sixteenth
+            if abs(position-round(position)) < .3:
+                strong[round(position) % 4] += weight
+    phase = offset+max(range(4), key=lambda i: strong[i])*sixteenth
     return round(bpm, 2), phase
 
 
