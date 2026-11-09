@@ -147,6 +147,9 @@ def test_api_validates_links_and_options(monkeypatch, tmp_path):
     from workbench import jobs, main
 
     monkeypatch.setattr(jobs, 'RUNTIME', tmp_path)
+    from workbench import remote
+    monkeypatch.setattr(remote, 'config', lambda: None)
+    remote.forget()
     monkeypatch.setattr(jobs.Store.__init__, '__defaults__', (tmp_path,))
     submitted = []
     monkeypatch.setattr(jobs.Runner, 'submit', lambda self, job_id, key=None: submitted.append((job_id, key)))
@@ -158,6 +161,9 @@ def test_api_validates_links_and_options(monkeypatch, tmp_path):
         assert client.get('/api/workbench/video', params={'url': 'https://evil.example/x'}).status_code == 400
         assert client.post('/api/workbench/jobs', json={'url': info['url'], 'instrument': 'piano'}).status_code == 422
         assert client.post('/api/workbench/jobs', json={'url': info['url'], 'arranger': 'gpt'}).status_code == 422
+        assert client.post('/api/workbench/jobs', json={'url': info['url'], 'device': 'tpu'}).status_code == 422
+        offline = client.post('/api/workbench/jobs', json={'url': info['url'], 'device': 'gpu'})
+        assert offline.status_code == 422 and 'RTX 4060 Ti' in offline.json()['detail']
         created = client.post('/api/workbench/jobs', json={'url': info['url'], 'relay_key': 'only-in-memory'})
         assert created.status_code == 201
         job_id = created.json()['id']

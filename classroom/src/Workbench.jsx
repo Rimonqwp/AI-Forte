@@ -8,7 +8,7 @@ import { useAccount } from './account-context.js';
 import { writeContent } from './content-api.js';
 import { loadCatalog } from './useCatalog.js';
 import { useCloudState, localDay } from './useCloudState.js';
-import { MODEL_NAMES, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
+import { DEVICE_NAMES, MODEL_NAMES, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
 import './workbench.css';
 
 const assets = import.meta.env.BASE_URL + 'assets/';
@@ -51,8 +51,10 @@ function VideoCard({video}) {
   </section>;
 }
 
-function OptionsCard({health, instrument, setInstrument, arranger, setArranger, relayKey, setRelayKey, onStart, starting, disabled}) {
+function OptionsCard({health, instrument, setInstrument, device, setDevice, arranger, setArranger, relayKey, setRelayKey, onStart, starting, disabled}) {
   const needsKey = arranger !== 'rules' && !health?.relay_key;
+  const devices = health?.devices || [{id: 'mac', label: '本机 Mac（Apple 芯片）', available: true, detail: ''}];
+  const chosen = devices.find(item => item.id === device) || devices[0];
   return <section className="wb-options glass-panel" aria-labelledby="wb-options-heading">
     <h2 id="wb-options-heading"><ListChecks size={24}/>转换设置</h2>
     <div className="wb-field">
@@ -64,8 +66,10 @@ function OptionsCard({health, instrument, setInstrument, arranger, setArranger, 
     </div>
     <div className="wb-field-row">
       <div className="wb-field">
-        <span className="wb-label">转录模型</span>
-        <p className="wb-fixed"><MusicNotes size={18}/>MuScriptor large · 在本机运行</p>
+        <span className="wb-label">转录设备 · MuScriptor large</span>
+        <CustomSelect label="转录设备" value={chosen.id} onChange={setDevice}
+          options={devices.map(item => ({value: item.id, label: item.available ? item.label : `${item.label} · 未连接`, disabled: !item.available && item.id !== chosen.id}))}/>
+        {chosen.detail && <small className={`wb-device-detail${chosen.available ? '' : ' is-off'}`}>{chosen.detail}</small>}
       </div>
       <div className="wb-field">
         <span className="wb-label" id="wb-arranger-label">加花模型</span>
@@ -78,8 +82,9 @@ function OptionsCard({health, instrument, setInstrument, arranger, setArranger, 
       <input type="password" autoComplete="off" value={relayKey} onChange={event => setRelayKey(event.target.value)} placeholder="只用于这一次任务，不会保存"/>
       <small>本机服务没有配置 WORKBENCH_RELAY_KEY。留空也可以开始，加花会改用规则结果并在结果里注明。</small>
     </label>}
+    {chosen.id === 'gpu' && chosen.available && <p className="wb-note">音频会经局域网传到那台电脑转录，转好的音符和 MIDI 自动传回本机的任务文件夹。</p>}
     <p className="wb-note">只会把音符、和弦和加花候选发给中转站，不发送音频或链接。MuScriptor 权重为 CC BY-NC 4.0，仅限非商业用途；请只转换你有权使用的音乐。</p>
-    <button type="button" className="coral-button wb-start" onClick={onStart} disabled={disabled || starting}>{starting ? <CircleNotch size={18} className="wb-spin"/> : <Sparkle size={18} weight="fill"/>}开始转换</button>
+    <button type="button" className="coral-button wb-start" onClick={onStart} disabled={disabled || starting || !chosen.available}>{starting ? <CircleNotch size={18} className="wb-spin"/> : <Sparkle size={18} weight="fill"/>}开始转换</button>
   </section>;
 }
 
@@ -94,7 +99,8 @@ function Progress({job, onCancel}) {
     <ol className="wb-steps">
       {job.steps.map(step => <li key={step.id} className={`wb-step state-${step.state}`}>
         <StepIcon state={step.state}/>
-        <div><strong>{step.id === 'embellish' && job.options?.arranger !== 'rules' ? `加花模型挑选 · ${MODEL_NAMES[job.options?.arranger] || job.options?.arranger}` : step.label}</strong>
+        <div><strong>{step.id === 'embellish' && job.options?.arranger !== 'rules' ? `加花模型挑选 · ${MODEL_NAMES[job.options?.arranger] || job.options?.arranger}`
+          : step.id === 'transcribe' && job.options?.device === 'gpu' ? `${step.label} · ${DEVICE_NAMES.gpu}` : step.label}</strong>
           {step.detail && <small>{step.detail}</small>}
           {step.state === 'running' && <span className="wb-bar"><i style={{width: `${Math.round(step.progress * 100)}%`}}/></span>}</div>
       </li>)}
@@ -231,6 +237,7 @@ export default function Workbench({hash}) {
   const [offline, setOffline] = useState('');
   const [instrument, setInstrument] = useState('guitar');
   const [arranger, setArranger] = useState('claude-opus-5-5');
+  const [device, setDevice] = useState('mac');
   const [relayKey, setRelayKey] = useState('');
   const [starting, setStarting] = useState(false);
   const [jobId, setJobId] = useState(query.get('job') || null);
@@ -244,10 +251,11 @@ export default function Workbench({hash}) {
 
   useEffect(() => { const previous = document.title; document.title = '转谱工作台 · 谱芽岛'; return () => { document.title = previous; }; }, []);
   const refreshRecent = () => workbenchRequest('/jobs?limit=8').then(data => setRecent(data.items)).catch(() => {});
-  useEffect(() => {
-    workbenchRequest('/health').then(data => { setHealth(data); setOffline(''); }).catch(error => setOffline(error.message));
-    refreshRecent();
-  }, []);
+  const refreshHealth = () => workbenchRequest('/health').then(data => { setHealth(data); setOffline(''); }).catch(error => setOffline(error.message));
+  useEffect(() => { refreshHealth(); refreshRecent(); }, []);
+  // The GPU computer may be switched on while the settings are open.
+  const choosing = !!video && !job;
+  useEffect(() => { if (!choosing) return undefined; const timer = setInterval(refreshHealth, 8000); return () => clearInterval(timer); }, [choosing]);
 
   const lookUp = async text => {
     const value = (text ?? url).trim();
@@ -262,7 +270,7 @@ export default function Workbench({hash}) {
   const start = async () => {
     setStarting(true);
     try {
-      const created = await workbenchRequest('/jobs', {method: 'POST', body: JSON.stringify({url: video.url, instrument, arranger, relay_key: relayKey || null})});
+      const created = await workbenchRequest('/jobs', {method: 'POST', body: JSON.stringify({url: video.url, instrument, arranger, device, relay_key: relayKey || null})});
       setRelayKey('');
       setJob(created); setJobId(created.id); setHashQuietly('job=' + created.id); refreshRecent();
     } catch (error) { setVideoState({busy: false, error: error.message}); }
@@ -323,12 +331,12 @@ export default function Workbench({hash}) {
         <img className="wb-hero-art" src={assets + 'hero-classroom-v3.png'} alt="" aria-hidden="true" onError={event => { event.currentTarget.style.display = 'none'; }}/>
         <div className="wb-hero-inner">
           <h1 id="wb-title"><MusicNotes size={34} weight="duotone"/>转谱工作台</h1>
-          <p>贴上 YouTube 链接，本机 MuScriptor 转录，大模型（默认 Claude Opus 5.5）挑选加花，检查后发布到谱芽岛曲库。</p>
+          <p>贴上 YouTube 链接，MuScriptor 在本机 Mac 或 RTX 4060 Ti 上转录，大模型（默认 Claude Opus 5.5）挑选加花，检查后发布到谱芽岛曲库。</p>
           <form className="search-form wb-url-form" onSubmit={event => { event.preventDefault(); lookUp(); }}>
             <Link size={20}/><input value={url} onChange={event => setUrl(event.target.value)} placeholder="粘贴 YouTube 视频链接" aria-label="YouTube 视频链接" inputMode="url"/>
             <button type="submit" className="coral-button" disabled={videoState.busy}>{videoState.busy ? <CircleNotch size={18} className="wb-spin"/> : <MagnifyingGlass size={18}/>}读取</button>
           </form>
-          <ol className="wb-flow" aria-label="工作流程">{['读取视频信息', '选择乐器和加花模型', '本机转录与编配', '检查后发布'].map((text, i) => <li key={text}><b>{i + 1}</b>{text}</li>)}</ol>
+          <ol className="wb-flow" aria-label="工作流程">{['读取视频信息', '选择乐器和加花模型', '转录与编配', '检查后发布'].map((text, i) => <li key={text}><b>{i + 1}</b>{text}</li>)}</ol>
         </div>
       </section>
       <div className="wb-shell">
@@ -337,11 +345,11 @@ export default function Workbench({hash}) {
         <div className="wb-columns">
           <div className="wb-main">
             {video && <VideoCard video={video}/>}
-            {video && !job && <OptionsCard health={health} instrument={instrument} setInstrument={setInstrument} arranger={arranger} setArranger={setArranger}
+            {video && !job && <OptionsCard health={health} instrument={instrument} setInstrument={setInstrument} device={device} setDevice={setDevice} arranger={arranger} setArranger={setArranger}
               relayKey={relayKey} setRelayKey={setRelayKey} onStart={start} starting={starting} disabled={!video.allowed || !!offline}/>}
             {job && <Progress job={job} onCancel={cancel}/>}
             {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { setJob(null); setJobId(null); setHashQuietly('url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
-            {!video && !job && !videoState.busy && <section className="wb-empty glass-panel"><Guitar size={40} weight="duotone"/><h2>从一首喜欢的歌开始</h2><p>在上面粘贴 YouTube 链接，或在首页搜索框里粘贴链接，都会来到这里。整首歌（最长 10 分钟）在本机转录大约需要 3–10 分钟。</p></section>}
+            {!video && !job && !videoState.busy && <section className="wb-empty glass-panel"><Guitar size={40} weight="duotone"/><h2>从一首喜欢的歌开始</h2><p>在上面粘贴 YouTube 链接，或在首页搜索框里粘贴链接，都会来到这里。整首歌（最长 10 分钟）在 Mac 上转录大约需要 3–10 分钟，也可以交给局域网里的 RTX 4060 Ti。</p></section>}
           </div>
           <aside className="wb-side"><RecentJobs jobs={recent} current={jobId} onOpen={openJob}/></aside>
         </div>
