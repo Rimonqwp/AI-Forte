@@ -94,8 +94,8 @@ def relay_state():
 
 
 class Reply:
-    def __init__(self, status, body):
-        self.status_code, self.body = status, body
+    def __init__(self, status, body, text=''):
+        self.status_code, self.body, self.text = status, body, text
         self.ok = status < 400
 
     def json(self):
@@ -129,6 +129,7 @@ def test_relay_selection_sends_only_note_data(monkeypatch):
 @pytest.mark.parametrize('reply, message', [
     (Reply(401, {}), '拒绝了密钥'),
     (Reply(429, {}), '额度不足'),
+    (Reply(503, {}, '{"error":{"code":"model_not_found"}}'), '没有开通'),
     (Reply(200, answer('不是 JSON')), '格式无效'),
     (Reply(200, answer('{"keep":[999],"summary":"x"}')), '格式无效'),
     (Reply(200, answer('{"keep":[0,0],"summary":"x"}')), '格式无效'),
@@ -204,3 +205,14 @@ def test_lyric_video_titles():
     assert (guess['title'], guess['artist']) == ('勇敢爱', 'Mi2')
     guess = media.suggest_song({'title': '周杰伦 Jay Chou【晴天 Sunny Day】Official MV', 'channel': 'x'})
     assert (guess['title'], guess['artist']) == ('晴天 Sunny Day', '周杰伦 Jay Chou')
+
+
+def test_each_model_uses_its_own_relay_address(monkeypatch):
+    a, state = relay_state()
+    sent = []
+    keep = list(range(len(state['candidates'])))
+    monkeypatch.setattr(embellish.requests, 'post', lambda url, headers, json, **_: sent.append((url, json['model'])) or Reply(200, answer('{"keep":%s,"summary":"ok"}' % keep)))
+    embellish.request_selection('k', '测试', a, state, 'gemini-4-argon')
+    embellish.request_selection('k', '测试', a, state)
+    assert sent == [(embellish.MODELS['gemini-4-argon']['endpoint'], 'gemini-4-argon'), (embellish.MODELS['claude-opus-5-5']['endpoint'], 'claude-opus-5-5')]
+    assert sent[0][0] == 'https://cn.happyapi.org/v1/chat/completions'

@@ -8,7 +8,7 @@ import { useAccount } from './account-context.js';
 import { writeContent } from './content-api.js';
 import { loadCatalog } from './useCatalog.js';
 import { useCloudState, localDay } from './useCloudState.js';
-import { workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
+import { MODEL_NAMES, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
 import './workbench.css';
 
 const assets = import.meta.env.BASE_URL + 'assets/';
@@ -94,7 +94,7 @@ function Progress({job, onCancel}) {
     <ol className="wb-steps">
       {job.steps.map(step => <li key={step.id} className={`wb-step state-${step.state}`}>
         <StepIcon state={step.state}/>
-        <div><strong>{step.id === 'embellish' && job.options?.arranger !== 'rules' ? '加花模型挑选 · Claude Opus 5.5' : step.label}</strong>
+        <div><strong>{step.id === 'embellish' && job.options?.arranger !== 'rules' ? `加花模型挑选 · ${MODEL_NAMES[job.options?.arranger] || job.options?.arranger}` : step.label}</strong>
           {step.detail && <small>{step.detail}</small>}
           {step.state === 'running' && <span className="wb-bar"><i style={{width: `${Math.round(step.progress * 100)}%`}}/></span>}</div>
       </li>)}
@@ -128,7 +128,7 @@ function Summary({result}) {
     </dl>
     {tab.melody_info?.octave_shift ? <p className="wb-note">人声旋律整体{tab.melody_info.octave_shift > 0 ? '升高' : '降低'}一个八度，好让旋律落在低音之上。</p> : null}
     <div className={`wb-ai ${model ? '' : 'is-fallback'}`}>
-      <h3><Robot size={20}/>{model ? 'Claude Opus 5.5 的加花思路' : '加花说明'}</h3>
+      <h3><Robot size={20}/>{model ? `${MODEL_NAMES[embellish.model] || embellish.model} 的加花思路` : '加花说明'}</h3>
       {model ? <>
         <p>{embellish.summary}</p>
         {embellish.sections?.length > 0 && <ul>{embellish.sections.map(section => <li key={section.bars.join('-')}><strong>第 {section.bars[0]}–{section.bars[1]} 小节</strong>{section.note}</li>)}</ul>}
@@ -156,7 +156,7 @@ function PublishForm({result, onPublished}) {
   const [form, setForm] = useState(() => ({
     title: video.suggestion?.title || video.title, artist: video.suggestion?.artist || video.channel || '',
     lyricist: video.suggestion?.lyricist || '', composer: video.suggestion?.composer || '', language: '华语', style: '流行',
-    tags: '指弹, 流行', subtitle: embellish.status === 'model' ? '指弹版（AI 加花）' : '指弹版（规则加花）',
+    tags: '指弹, 流行', subtitle: embellish.status === 'model' ? `指弹版（${MODEL_NAMES[embellish.model] || 'AI'} 加花）` : '指弹版（规则加花）',
     description: '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。', level: tab.level, reviewed: false,
   }));
   const [state, setState] = useState({busy: false, error: ''});
@@ -173,7 +173,7 @@ function PublishForm({result, onPublished}) {
           duration: Math.round(video.duration), upload_date: video.upload_date, thumbnail: video.thumbnail},
         arrangement: {subtitle: form.subtitle, description: form.description, level: Number(form.level), key: analysis.key.name},
         score: tab,
-        models: {transcription: 'muscriptor-large', arrangement: embellish.status === 'model' ? 'claude-opus-5-5' : 'rules'},
+        models: {transcription: 'muscriptor-large', arrangement: embellish.status === 'model' ? embellish.model : 'rules'},
       };
       const published = await writeContent('/workbench/publish', 'POST', body);
       await workbenchRequest(`/jobs/${job.id}/published`, {method: 'POST', body: JSON.stringify({song_id: published.song_id, arrangement_id: published.arrangement_id})}).catch(() => {});
@@ -323,7 +323,7 @@ export default function Workbench({hash}) {
         <img className="wb-hero-art" src={assets + 'hero-classroom-v3.png'} alt="" aria-hidden="true" onError={event => { event.currentTarget.style.display = 'none'; }}/>
         <div className="wb-hero-inner">
           <h1 id="wb-title"><MusicNotes size={34} weight="duotone"/>转谱工作台</h1>
-          <p>贴上 YouTube 链接，本机 MuScriptor 转录，Claude Opus 5.5 挑选加花，检查后发布到谱芽岛曲库。</p>
+          <p>贴上 YouTube 链接，本机 MuScriptor 转录，大模型（默认 Claude Opus 5.5）挑选加花，检查后发布到谱芽岛曲库。</p>
           <form className="search-form wb-url-form" onSubmit={event => { event.preventDefault(); lookUp(); }}>
             <Link size={20}/><input value={url} onChange={event => setUrl(event.target.value)} placeholder="粘贴 YouTube 视频链接" aria-label="YouTube 视频链接" inputMode="url"/>
             <button type="submit" className="coral-button" disabled={videoState.busy}>{videoState.busy ? <CircleNotch size={18} className="wb-spin"/> : <MagnifyingGlass size={18}/>}读取</button>
