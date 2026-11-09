@@ -6,6 +6,12 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["classroom/node_modules/vite/bin/vite.js", "classroom", "--port", "5173", "--strictPort"],
       "port": 5173
+    },
+    {
+      "name": "workbench",
+      "runtimeExecutable": "sh",
+      "runtimeArgs": ["scripts/start_workbench.sh"],
+      "port": 8010
     }
   ]
 }

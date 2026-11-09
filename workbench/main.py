@@ -1,0 +1,154 @@
+"""Local workbench API: paste a YouTube link, transcribe here with MuScriptor, arrange, review.
+
+Run: python -m uvicorn workbench.main:app --host 127.0.0.1 --port 8010
+Listens on this machine only. The relay key comes from WORKBENCH_RELAY_KEY in .env, or from the
+page for one job; it is never written to disk or returned.
+"""
+import os
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field
+
+from . import jobs, media
+from .embellish import MODEL
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def load_env(path=ROOT/'.env'):
+    """Plain KEY=VALUE lines only; existing environment variables win."""
+    try:
+        lines = path.read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return
+    for line in lines:
+        name, sep, value = line.strip().partition('=')
+        if sep and name and not name.startswith('#'):
+            os.environ.setdefault(name.strip(), value.strip().strip('"\''))
+
+
+def relay_key():
+    return os.environ.get('WORKBENCH_RELAY_KEY') or os.environ.get('HAPPYAPI_KEY') or None
+
+
+@asynccontextmanager
+async def lifespan(app):
+    load_env()
+    app.state.store = jobs.Store()
+    app.state.runner = jobs.Runner(app.state.store, relay_key())
+    app.state.runner.recover()
+    yield
+
+
+app = FastAPI(title='谱芽岛转谱工作台', lifespan=lifespan)
+
+
+@app.middleware('http')
+async def private(request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault('Cache-Control', 'no-store')
+    return response
+
+
+@app.get('/api/workbench/health')
+def health():
+    return {'ok': True, 'weights': jobs.WEIGHTS.exists(), 'relay_key': bool(app.state.runner.relay_key),
+            'arrangers': [{'id': k, 'label': v, 'default': k == MODEL} for k, v in jobs.ARRANGERS.items()],
+            'instruments': [{'id': k, 'label': v} for k, v in jobs.INSTRUMENTS.items()],
+            'transcriber': 'muscriptor-large'}
+
+
+@app.get('/api/workbench/video')
+def video(url: str = Query(max_length=500)):
+    try:
+        info = media.fetch_info(url)
+    except media.MediaError as exc:
+        raise HTTPException(400, str(exc)) from None
+    info.pop('description', None)
+    return info
+
+
+class JobRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    url: str = Field(max_length=500)
+    instrument: str = 'guitar'
+    arranger: str = MODEL
+    relay_key: str | None = Field(default=None, max_length=300)
+
+
+@app.post('/api/workbench/jobs', status_code=201)
+def create(body: JobRequest):
+    if body.instrument not in jobs.INSTRUMENTS:
+        raise HTTPException(422, '暂时只支持吉他指弹六线谱。')
+    if body.arranger not in jobs.ARRANGERS:
+        raise HTTPException(422, '不支持的加花模型。')
+    try:
+        info = media.fetch_info(body.url)
+    except media.MediaError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if not info['allowed']:
+        raise HTTPException(422, info['reason'] or '这个视频不能转换。')
+    job = jobs.new_job(app.state.store, info, {'instrument': body.instrument, 'arranger': body.arranger,
+                                               'transcriber': 'muscriptor-large'})
+    app.state.runner.submit(job['id'], body.relay_key)
+    return job
+
+
+@app.get('/api/workbench/jobs')
+def list_jobs(limit: int = Query(12, ge=1, le=50)):
+    return {'items': app.state.store.list(limit)}
+
+
+def get_job(job_id):
+    try:
+        return app.state.store.get(job_id)
+    except KeyError:
+        raise HTTPException(404, '任务不存在。') from None
+
+
+@app.get('/api/workbench/jobs/{job_id}')
+def read(job_id: str):
+    return get_job(job_id)
+
+
+@app.get('/api/workbench/jobs/{job_id}/result')
+def read_result(job_id: str):
+    job = get_job(job_id)
+    if job['state'] != 'done':
+        raise HTTPException(409, '任务还没有完成。')
+    return jobs.result(app.state.store, job_id)
+
+
+@app.post('/api/workbench/jobs/{job_id}/cancel')
+def cancel(job_id: str):
+    job = get_job(job_id)
+    if job['state'] not in ('queued', 'running'):
+        raise HTTPException(409, '任务已经结束。')
+    app.state.runner.cancel(job_id)
+    return {'cancelling': True}
+
+
+class Published(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    song_id: str = Field(max_length=100)
+    arrangement_id: str = Field(max_length=100)
+
+
+@app.post('/api/workbench/jobs/{job_id}/published')
+def mark_published(job_id: str, body: Published):
+    get_job(job_id)
+    return app.state.store.update(job_id, lambda j: j.update(published=body.model_dump()))
+
+
+@app.get('/api/workbench/jobs/{job_id}/files/{name}')
+def file(job_id: str, name: str):
+    get_job(job_id)
+    if name not in jobs.FILES:
+        raise HTTPException(404, '文件不存在。')
+    path = app.state.store.folder(job_id)/jobs.FILES[name]
+    if not path.exists():
+        raise HTTPException(404, '文件还没有生成。')
+    return FileResponse(path, filename=f'{job_id}-{path.name}' if name not in ('audio', 'thumbnail') else None)

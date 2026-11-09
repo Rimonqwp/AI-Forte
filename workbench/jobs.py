@@ -1,0 +1,373 @@
+"""Workbench jobs: one at a time on this machine, every intermediate file kept in the job folder.
+
+Folder layout (.runtime/workbench/<job id>/):
+  job.json                      state, steps, options, errors (never the relay key)
+  source/info.json              YouTube metadata; original.* audio; song.wav; thumbnail.jpg
+  transcription/notes.json      MuScriptor notes (all instruments); muscriptor.mid; log.txt
+  analysis.json                 tempo, downbeat, key, diatonic chords
+  arrangement/rules/            rule draft with every technique: tab.json, txt, gp5, mid, check.json
+  arrangement/plain/            the same fingering without any embellishment
+  arrangement/final/            the version shown for review; embellish.json holds the model's choice
+"""
+import collections
+import json
+import os
+import queue
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import traceback
+import uuid
+from pathlib import Path
+
+from . import arrange, embellish, media
+from .analysis import analyse
+
+ROOT = Path(__file__).resolve().parents[1]
+RUNTIME = Path(os.environ.get('WORKBENCH_RUNTIME', ROOT/'.runtime'/'workbench'))
+WEIGHTS = Path(os.environ.get('MUSCRIPTOR_WEIGHTS', ROOT/'models'/'muscriptor-large'/'model.safetensors'))
+LOCAL_CACHE = Path(os.environ.get('WORKBENCH_MODEL_CACHE', Path.home()/'Library'/'Caches'/'puyadao-workbench'/'models'))
+STEPS = [('download', '获取视频音频'), ('model', '准备 MuScriptor 模型'), ('transcribe', 'MuScriptor 转录'),
+         ('analyse', '估计节拍与调性'), ('arrange', '规则编配指弹'), ('embellish', '加花模型挑选'), ('check', '可弹性检查与导出')]
+ARRANGERS = {'claude-opus-5-5': 'Claude Opus 5.5（中转站）', 'rules': '仅规则加花（不调用模型）'}
+INSTRUMENTS = {'guitar': '吉他 · 指弹六线谱'}
+FILES = {
+    'audio': 'source/song.wav', 'thumbnail': 'source/thumbnail.jpg', 'notes': 'transcription/notes.json',
+    'muscriptor-midi': 'transcription/muscriptor.mid', 'gp5': 'arrangement/final/fingerstyle.gp5',
+    'midi': 'arrangement/final/fingerstyle.mid', 'melody-midi': 'arrangement/final/melody.mid',
+    'accompaniment-midi': 'arrangement/final/accompaniment.mid', 'text': 'arrangement/final/fingerstyle_tab.txt',
+    'tab': 'arrangement/final/tab.json', 'rules-gp5': 'arrangement/rules/fingerstyle.gp5',
+    'rules-midi': 'arrangement/rules/fingerstyle.mid', 'rules-text': 'arrangement/rules/fingerstyle_tab.txt',
+}
+
+
+class Cancelled(Exception):
+    pass
+
+
+def write_json(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name+'.part')
+    partial.write_text(json.dumps(value, ensure_ascii=False, indent=1), encoding='utf-8')
+    os.replace(partial, path)
+
+
+def read_json(path, default=None):
+    try:
+        return json.loads(path.read_text(encoding='utf-8'))
+    except (OSError, ValueError):
+        return default
+
+
+class Store:
+    def __init__(self, root=RUNTIME):
+        self.root = Path(root)
+        self.root.mkdir(parents=True, exist_ok=True)
+        self.lock = threading.RLock()
+
+    def folder(self, job_id):
+        if not job_id.isalnum() or len(job_id) > 40:
+            raise KeyError(job_id)
+        return self.root/job_id
+
+    def get(self, job_id):
+        job = read_json(self.folder(job_id)/'job.json')
+        if job is None:
+            raise KeyError(job_id)
+        return job
+
+    def save(self, job):
+        with self.lock:
+            job['updated_at'] = time.time()
+            write_json(self.folder(job['id'])/'job.json', job)
+
+    def update(self, job_id, fn):
+        with self.lock:
+            job = self.get(job_id)
+            fn(job)
+            self.save(job)
+            return job
+
+    def list(self, limit=20):
+        jobs = [read_json(p/'job.json') for p in self.root.iterdir() if (p/'job.json').exists()]
+        jobs = [j for j in jobs if j]
+        jobs.sort(key=lambda j: -j['created_at'])
+        return jobs[:limit]
+
+
+def new_job(store, video, options):
+    job_id = uuid.uuid4().hex[:12]
+    job = {'id': job_id, 'state': 'queued', 'created_at': time.time(), 'video': {k: v for k, v in video.items() if k != 'description'},
+           'options': options, 'steps': [{'id': key, 'label': label, 'state': 'pending', 'progress': 0., 'detail': ''} for key, label in STEPS],
+           'error': None, 'published': None}
+    store.folder(job_id).mkdir(parents=True)
+    write_json(store.folder(job_id)/'source'/'info.json', video)
+    store.save(job)
+    return job
+
+
+class Runner:
+    """A single background worker: MuScriptor on this machine's GPU runs one song at a time."""
+
+    def __init__(self, store, relay_key=None):
+        self.store = store
+        self.relay_key = relay_key
+        self.queue = queue.Queue()
+        self.keys = {}       # job id -> relay key typed on the page; memory only, dropped after use
+        self.cancelled = set()
+        self.process = None
+        self.thread = threading.Thread(target=self.work, daemon=True)
+        self.thread.start()
+
+    def recover(self):
+        for job in self.store.list(200):
+            if job['state'] in ('queued', 'running'):
+                self.store.update(job['id'], lambda j: j.update(state='failed', error='本机服务重启，任务已中断，可重新开始。'))
+
+    def submit(self, job_id, key=None):
+        if key:
+            self.keys[job_id] = key
+        self.queue.put(job_id)
+
+    def cancel(self, job_id):
+        self.cancelled.add(job_id)
+        process = self.process
+        if process and process.poll() is None and getattr(process, 'job_id', None) == job_id:
+            process.kill()
+
+    def work(self):
+        while True:
+            job_id = self.queue.get()
+            try:
+                if job_id in self.cancelled:
+                    self.store.update(job_id, lambda j: j.update(state='cancelled'))
+                    continue
+                Pipeline(self, job_id).run()
+            except Exception:  # The worker must survive any single job.
+                traceback.print_exc()
+            finally:
+                self.keys.pop(job_id, None)
+
+
+class Pipeline:
+    def __init__(self, runner, job_id):
+        self.runner, self.store, self.id = runner, runner.store, job_id
+        self.folder = self.store.folder(job_id)
+        self.log_lines = []
+
+    def log(self, text):
+        line = f'{time.strftime("%H:%M:%S")} {text}'
+        self.log_lines.append(line)
+        with (self.folder/'log.txt').open('a', encoding='utf-8') as handle:
+            handle.write(line+'\n')
+
+    def step(self, key, state=None, progress=None, detail=None):
+        def change(job):
+            for item in job['steps']:
+                if item['id'] == key:
+                    if state: item['state'] = state
+                    if progress is not None: item['progress'] = round(min(1., max(0., progress)), 3)
+                    if detail is not None: item['detail'] = detail
+                    if state == 'running': item['started_at'] = time.time()
+                    if state in ('done', 'skipped', 'failed', 'warning'): item['finished_at'] = time.time()
+        self.store.update(self.id, change)
+        if self.id in self.runner.cancelled:
+            raise Cancelled()
+
+    def run(self):
+        job = self.store.update(self.id, lambda j: j.update(state='running', started_at=time.time()))
+        current = None
+        try:
+            for key, _ in STEPS:
+                current = key
+                getattr(self, 'do_'+key)(job)
+            self.store.update(self.id, lambda j: j.update(state='done', finished_at=time.time()))
+        except Cancelled:
+            self.store.update(self.id, lambda j: j.update(state='cancelled', error='已取消。'))
+        except Exception as exc:
+            traceback.print_exc()
+            message = str(exc) if isinstance(exc, (media.MediaError, arrange.ArrangeError, RuntimeError, ValueError)) else f'内部错误：{type(exc).__name__}'
+            self.log('失败：'+message)
+            try:
+                self.step(current, 'failed', detail=message)
+            except Cancelled:
+                pass
+            self.store.update(self.id, lambda j: j.update(state='failed', error=message))
+
+    # 1. Audio and cover.
+    def do_download(self, job):
+        vid = job['video']['video_id']
+        self.step('download', 'running', 0, '正在下载音频')
+        source = self.folder/'source'
+        reused = self.reuse(vid, ['source/song.wav'])
+        if reused:
+            self.step('download', 'done', 1, '沿用之前下载的音频')
+        else:
+            media.download_audio(vid, source, lambda f: self.step('download', progress=f*.9))
+            self.step('download', 'done', 1, '音频已下载并转换为 WAV')
+        media.save_thumbnail(job['video']['thumbnail'], source/'thumbnail.jpg')
+
+    def reuse(self, vid, paths):
+        """Copy files from the newest earlier job of the same video, so a rerun skips slow steps."""
+        for other in self.store.list(200):
+            if other['id'] == self.id or other['video'].get('video_id') != vid:
+                continue
+            folder = self.store.folder(other['id'])
+            if all((folder/p).exists() for p in paths):
+                for p in paths:
+                    (self.folder/p).parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copy2(folder/p, self.folder/p)
+                self.log(f'沿用任务 {other["id"]} 的 {", ".join(paths)}')
+                return other['id']
+        return None
+
+    # 2. Model weights: a local-disk copy loads far faster than the network share.
+    def do_model(self, job):
+        self.step('model', 'running', 0, '检查权重文件')
+        if not WEIGHTS.exists():
+            raise RuntimeError(f'找不到 MuScriptor 权重：{WEIGHTS}')
+        LOCAL_CACHE.mkdir(parents=True, exist_ok=True)
+        local = LOCAL_CACHE/'muscriptor-large.safetensors'
+        size = WEIGHTS.stat().st_size
+        if not local.exists() or local.stat().st_size != size:
+            partial = local.with_suffix('.part')
+            with WEIGHTS.open('rb') as src, partial.open('wb') as dst:
+                copied = 0
+                while chunk := src.read(64 << 20):
+                    dst.write(chunk)
+                    copied += len(chunk)
+                    self.step('model', progress=copied/size, detail=f'首次使用，复制权重到本机硬盘 {copied >> 20}/{size >> 20} MB')
+            os.replace(partial, local)
+        self.weights = local
+        self.step('model', 'done', 1, 'muscriptor-large（1.37B 参数，CC BY-NC 4.0）')
+
+    # 3. Transcription in a separate process.
+    def do_transcribe(self, job):
+        out = self.folder/'transcription'
+        out.mkdir(exist_ok=True)
+        if self.reuse(job['video']['video_id'], ['transcription/notes.json', 'transcription/muscriptor.mid']):
+            notes = read_json(out/'notes.json')['notes']
+            self.step('transcribe', 'done', 1, f'沿用之前的转录结果：{len(notes)} 个音')
+            return
+        self.step('transcribe', 'running', 0, '载入模型')
+        command = [sys.executable, '-m', 'workbench.transcribe_runner', str(self.weights), str(self.folder/'source'/'song.wav'), str(out)]
+        started = time.time()
+        with (out/'log.txt').open('w', encoding='utf-8') as log:
+            process = subprocess.Popen(command, cwd=str(Path(__file__).resolve().parents[1]), stdout=subprocess.PIPE,
+                                       stderr=log, text=True, bufsize=1)
+            process.job_id = self.id
+            self.runner.process = process
+            for line in process.stdout:
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue
+                if message.get('stage') == 'loaded':
+                    self.step('transcribe', detail=f'模型已载入（{message["seconds"]} 秒），开始逐段转录')
+                elif 'completed' in message:
+                    done, total = message['completed'], message['total']
+                    elapsed = time.time()-started
+                    remaining = elapsed/done*(total-done) if done else 0
+                    self.step('transcribe', progress=done/total, detail=f'第 {done}/{total} 段（每段 5 秒），约剩 {remaining/60:.1f} 分钟')
+            process.wait()
+            self.runner.process = None
+        if self.id in self.runner.cancelled:
+            raise Cancelled()
+        if process.returncode or not (out/'notes.json').exists():
+            tail = (out/'log.txt').read_text(encoding='utf-8', errors='replace').strip().splitlines()[-3:]
+            raise RuntimeError('MuScriptor 转录失败：'+(' / '.join(tail)[-300:] or f'退出码 {process.returncode}'))
+        notes = read_json(out/'notes.json')['notes']
+        counts = collections.Counter(n['instrument'] for n in notes)
+        self.step('transcribe', 'done', 1, f'{len(notes)} 个音，用时 {(time.time()-started)/60:.1f} 分钟；'+'、'.join(f'{k} {v}' for k, v in counts.most_common(5)))
+
+    # 4. Tempo, downbeat and key.
+    def do_analyse(self, job):
+        self.step('analyse', 'running', .2)
+        self.notes = read_json(self.folder/'transcription'/'notes.json')['notes']
+        self.analysis = analyse(self.notes)
+        write_json(self.folder/'analysis.json', self.analysis)
+        a = self.analysis
+        self.step('analyse', 'done', 1, f"{a['bpm']:g} BPM，{a['key']['name']} 调（{'大调' if a['key']['mode'] == 'major' else '小调'}）")
+
+    # 5. Rule draft (and the plain fingering) for comparison and as the model's candidates.
+    def do_arrange(self, job):
+        self.step('arrange', 'running', .1, '搜索变调夹和指位')
+        title = job['video']['suggestion']['title'] or job['video']['title']
+        self.title = f'{title} - fingerstyle'
+        state = arrange.arrange_rules(self.notes, self.analysis, self.title, log=self.log)
+        state['candidates'] = arrange.embellishment_candidates(state['placed'], state['grid'])
+        self.state = state
+        g = state['grid']
+        for name, placed in (('rules', state['placed']), ('plain', state['plain'])):
+            data, text, problems, fingering = arrange.checked(placed, state['capo'], state['bars'], state['chords'], g, self.title)
+            folder = self.folder/'arrangement'/name
+            arrange.export(folder, placed, data, text, state['capo'], state['bars'], state['chords'], g, self.title)
+            write_json(folder/'tab.json', data)
+            write_json(folder/'check.json', arrange.report_for(data, problems, fingering))
+        write_json(self.folder/'arrangement'/'candidates.json', state['candidates'])
+        roles = collections.Counter(e['role'] for e in state['placed'])
+        self.step('arrange', 'done', 1, f"变调夹 {state['capo']} 品，{state['bars']} 小节；旋律 {roles['melody']}、低音 {roles['bass']}、"
+                  f"内声部 {roles['fill']}、装饰音 {roles['ornament']}；加花候选 {len(state['candidates'])} 个")
+
+    # 6. The arranging model picks embellishments; without a key the rule draft is used as is.
+    def do_embellish(self, job):
+        arranger = job['options']['arranger']
+        candidates = self.state['candidates']
+        all_ids = [c['id'] for c in candidates]
+        self.selection = {'model': arranger, 'status': 'rules', 'keep': all_ids, 'sections': [], 'summary': '', 'error': None}
+        if arranger == 'rules':
+            self.step('embellish', 'skipped', 1, '未调用模型：保留全部规则加花')
+            return
+        key = self.runner.keys.pop(self.id, None) or self.runner.relay_key
+        if not key:
+            self.selection.update(status='no_key', error='没有中转站密钥，已改用规则加花。')
+            self.step('embellish', 'warning', 1, '没有中转站密钥：保留全部规则加花')
+            return
+        self.step('embellish', 'running', .3, f'把 {len(candidates)} 个候选发送给 {embellish.MODEL}')
+        try:
+            result = embellish.request_selection(key, job['video']['suggestion']['title'] or job['video']['title'], self.analysis, self.state)
+        except embellish.EmbellishError as exc:
+            self.selection.update(status='failed', error=str(exc))
+            self.step('embellish', 'warning', 1, str(exc))
+            return
+        finally:
+            key = None
+        write_json(self.folder/'arrangement'/'embellish_request.json', result.pop('request'))
+        self.selection.update(status='model', keep=result['keep'], sections=result['sections'], summary=result['summary'],
+                              usage=result.get('usage', {}))
+        self.step('embellish', 'done', 1, f"模型保留 {len(result['keep'])}/{len(candidates)} 个加花")
+
+    # 7. Apply, re-check, export and report.
+    def do_check(self, job):
+        self.step('check', 'running', .2, '应用加花并重新检查')
+        state = self.state
+        chosen = arrange.apply_selection(state, self.selection['keep'], self.title, log=self.log)
+        g = state['grid']
+        folder = self.folder/'arrangement'/'final'
+        problems = arrange.check(chosen['data'], chosen['text'])[0]
+        report = arrange.report_for(chosen['data'], problems, chosen['fingering'])
+        arrange.export(folder, chosen['placed'], chosen['data'], chosen['text'], state['capo'], state['bars'], state['chords'], g, self.title)
+        kept = set(chosen['kept'])
+        candidates = [dict(c, kept=c['id'] in kept, restored=c['id'] in set(chosen['restored'])) for c in state['candidates']]
+        seconds = state['bars']*16*g.step
+        level = arrange.difficulty_level(report, state['bars'], seconds)
+        data = dict(chosen['data'], title=self.title, key=self.analysis['key']['name'], level=level,
+                    melody_info=state['melody_info'])
+        write_json(folder/'tab.json', data)
+        write_json(folder/'check.json', report)
+        write_json(folder/'embellish.json', dict(self.selection, kept=chosen['kept'], restored=chosen['restored'], candidates=candidates))
+        detail = '0 个问题，按规则判断可以弹奏' if not problems else f'{len(problems)} 个问题'
+        self.step('check', 'done' if not problems else 'warning', 1, detail)
+
+
+def result(store, job_id):
+    """Everything the review page needs, read back from the files on disk."""
+    job = store.get(job_id)
+    folder = store.folder(job_id)
+    final = folder/'arrangement'/'final'
+    return {'job': job, 'analysis': read_json(folder/'analysis.json'), 'tab': read_json(final/'tab.json'),
+            'rules_tab': read_json(folder/'arrangement'/'rules'/'tab.json'), 'check': read_json(final/'check.json'),
+            'embellish': read_json(final/'embellish.json'), 'video': read_json(folder/'source'/'info.json'),
+            'files': {name: (folder/path).exists() for name, path in FILES.items()}}
