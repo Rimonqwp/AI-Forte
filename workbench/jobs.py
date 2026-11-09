@@ -4,6 +4,7 @@ Folder layout (.runtime/workbench/<job id>/):
   job.json                      state, steps, options, errors (never the relay key)
   source/info.json              YouTube metadata; original.* audio; song.wav; thumbnail.jpg
   transcription/notes.json      MuScriptor notes (all instruments); muscriptor.mid; log.txt
+  transcription/remote.json     when the RTX 4060 Ti computer transcribed: its device and worker job id
   analysis.json                 tempo, downbeat, key, diatonic chords
   arrangement/rules/            rule draft with every technique: tab.json, txt, gp5, mid, check.json
   arrangement/plain/            the same fingering without any embellishment
@@ -22,7 +23,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import arrange, embellish, media
+from . import arrange, embellish, media, remote
 from .analysis import analyse
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,6 +34,7 @@ STEPS = [('download', '获取视频音频'), ('model', '准备 MuScriptor 模型
          ('analyse', '估计节拍与调性'), ('arrange', '规则编配指弹'), ('embellish', '加花模型挑选'), ('check', '可弹性检查与导出')]
 ARRANGERS = {**{key: value['label']+'（中转站）' for key, value in embellish.MODELS.items()}, 'rules': '仅规则加花（不调用模型）'}
 INSTRUMENTS = {'guitar': '吉他 · 指弹六线谱'}
+DEVICES = {'mac': '本机 Mac（Apple 芯片）', 'gpu': remote.LABEL+'（局域网另一台电脑）'}
 FILES = {
     'audio': 'source/song.wav', 'thumbnail': 'source/thumbnail.jpg', 'notes': 'transcription/notes.json',
     'muscriptor-midi': 'transcription/muscriptor.mid', 'gp5': 'arrangement/final/fingerstyle.gp5',
@@ -225,6 +227,15 @@ class Pipeline:
 
     # 2. Model weights: a local-disk copy loads far faster than the network share.
     def do_model(self, job):
+        if job['options'].get('device') == 'gpu':
+            self.step('model', 'running', .3, f'连接 {remote.LABEL} 电脑')
+            found = remote.find(max_age=0)
+            if not found['available']:
+                raise RuntimeError(f"{remote.LABEL} 不可用：{found['detail']}")
+            self.remote = found
+            self.step('model', 'done', 1, f"{found['detail']}；权重在那台电脑的硬盘上")
+            return
+        self.remote = None
         self.step('model', 'running', 0, '检查权重文件')
         if not WEIGHTS.exists():
             raise RuntimeError(f'找不到 MuScriptor 权重：{WEIGHTS}')
@@ -251,6 +262,8 @@ class Pipeline:
             notes = read_json(out/'notes.json')['notes']
             self.step('transcribe', 'done', 1, f'沿用之前的转录结果：{len(notes)} 个音')
             return
+        if self.remote:
+            return self.transcribe_remote(job, out)
         self.step('transcribe', 'running', 0, '载入模型')
         command = [sys.executable, '-m', 'workbench.transcribe_runner', str(self.weights), str(self.folder/'source'/'song.wav'), str(out)]
         started = time.time()
@@ -281,6 +294,75 @@ class Pipeline:
         notes = read_json(out/'notes.json')['notes']
         counts = collections.Counter(n['instrument'] for n in notes)
         self.step('transcribe', 'done', 1, f'{len(notes)} 个音，用时 {(time.time()-started)/60:.1f} 分钟；'+'、'.join(f'{k} {v}' for k, v in counts.most_common(5)))
+
+    def transcribe_remote(self, job, out):
+        """Upload song.wav to the GPU computer, mirror its progress, then copy its files back here."""
+        client, name = self.remote['client'], self.remote['device'].get('name', remote.LABEL)
+        wav = self.folder/'source'/'song.wav'
+        size = wav.stat().st_size >> 20
+        self.step('transcribe', 'running', 0, f'上传音频到 {name}（{size} MB）')
+        started = time.time()
+        shown = [0.]
+
+        def uploaded(fraction):
+            if fraction-shown[0] >= .1 or fraction >= 1:
+                shown[0] = fraction
+                self.step('transcribe', detail=f'上传音频到 {name}：{fraction*100:.0f}%')
+        try:
+            worker_job = client.upload(wav, job['video'].get('video_id', ''), uploaded)
+        except remote.RemoteError as exc:
+            raise RuntimeError(f'上传失败：{exc}') from None
+        worker_id = worker_job['id']
+        self.log(f'{name} 任务 {worker_id}：已上传 {size} MB，用时 {time.time()-started:.1f} 秒')
+        write_json(out/'remote.json', {'device': self.remote['device'], 'host': self.remote.get('host'), 'url': self.remote.get('url'),
+                                       'worker_job': worker_id, 'state': 'running'})
+        failures, began = 0, None
+        try:
+            while True:
+                time.sleep(1)
+                try:
+                    status = client.status(worker_id)
+                    failures = 0
+                except remote.RemoteError as exc:
+                    failures += 1
+                    if failures >= 30:
+                        raise RuntimeError(f'与 {name} 的连接中断：{exc}') from None
+                    self.step('transcribe', detail=f'暂时连接不到 {name}，重试中（{failures}/30）')
+                    continue
+                state = status['state']
+                if state == 'queued':
+                    self.step('transcribe', detail=f'{name} 正在转录别的歌，排在第 {max(1, status.get("position", 1))} 位')
+                elif state == 'running' and not status['total']:
+                    self.step('transcribe', detail=f'{name} 载入模型' if status['stage'] == 'loading' else f'{name}：模型已载入（{status["load_seconds"]} 秒），开始逐段转录')
+                elif state == 'running':
+                    done, total = status['completed'], status['total']
+                    began = began or time.time()-.001
+                    remaining = (time.time()-began)/done*(total-done) if done else 0
+                    self.step('transcribe', progress=done/total, detail=f'{name}：第 {done}/{total} 段（每段 5 秒），约剩 {remaining/60:.1f} 分钟')
+                elif state == 'done':
+                    break
+                elif state in ('failed', 'cancelled'):
+                    raise RuntimeError(f"{name} 转录失败：{status.get('error') or state}")
+        except Cancelled:
+            try:
+                client.cancel(worker_id)
+            except remote.RemoteError:
+                pass
+            raise
+        self.step('transcribe', detail=f'从 {name} 取回转录结果')
+        for file_name in ('log.txt', 'muscriptor.mid', 'notes.json'):  # notes.json last: its presence means complete.
+            try:
+                client.download(worker_id, file_name, out/file_name)
+            except remote.RemoteError as exc:
+                raise RuntimeError(f'取回 {file_name} 失败：{exc}') from None
+        body = read_json(out/'notes.json')
+        write_json(out/'remote.json', {'device': self.remote['device'], 'host': self.remote.get('host'), 'url': self.remote.get('url'),
+                                       'worker_job': worker_id, 'state': 'done', 'gpu_seconds': body.get('elapsed_seconds'),
+                                       'load_seconds': status.get('load_seconds'), 'total_seconds': round(time.time()-started, 1)})
+        notes = body['notes']
+        counts = collections.Counter(n['instrument'] for n in notes)
+        self.step('transcribe', 'done', 1, f'{name} 转录 {len(notes)} 个音，用时 {(time.time()-started)/60:.1f} 分钟（含传输）；'
+                  + '、'.join(f'{k} {v}' for k, v in counts.most_common(5)))
 
     # 4. Tempo, downbeat and key.
     def do_analyse(self, job):

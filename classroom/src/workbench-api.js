@@ -35,4 +35,6 @@ export function youtubeId(text) {
 
 export const openWorkbench = url => { window.location.hash = 'workbench?url=' + encodeURIComponent(url.trim()); };
 
+export const DEVICE_NAMES = {mac: '本机 Mac', gpu: 'RTX 4060 Ti'};
+
 export const MODEL_NAMES = {'muscriptor-large': 'MuScriptor large', 'claude-opus-5-5': 'Claude Opus 5.5', 'gemini-4-argon': 'Gemini 4 Argon', rules: '规则加花'};

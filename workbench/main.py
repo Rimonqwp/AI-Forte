@@ -12,7 +12,7 @@ from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
-from . import jobs, media
+from . import jobs, media, remote
 from .embellish import MODEL
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,7 +58,14 @@ def health():
     return {'ok': True, 'weights': jobs.WEIGHTS.exists(), 'relay_key': bool(app.state.runner.relay_key),
             'arrangers': [{'id': k, 'label': v, 'default': k == MODEL} for k, v in jobs.ARRANGERS.items()],
             'instruments': [{'id': k, 'label': v} for k, v in jobs.INSTRUMENTS.items()],
-            'transcriber': 'muscriptor-large'}
+            'transcriber': 'muscriptor-large', 'devices': devices()}
+
+
+def devices():
+    gpu = remote.find()
+    return [{'id': 'mac', 'label': jobs.DEVICES['mac'], 'available': jobs.WEIGHTS.exists(), 'default': True,
+             'detail': 'Apple MPS · 在这台 Mac 上运行' if jobs.WEIGHTS.exists() else '找不到 MuScriptor 权重'},
+            {'id': 'gpu', 'label': jobs.DEVICES['gpu'], 'available': gpu['available'], 'default': False, 'detail': gpu['detail']}]
 
 
 @app.get('/api/workbench/video')
@@ -76,6 +83,7 @@ class JobRequest(BaseModel):
     url: str = Field(max_length=500)
     instrument: str = 'guitar'
     arranger: str = MODEL
+    device: str = 'mac'
     relay_key: str | None = Field(default=None, max_length=300)
 
 
@@ -85,6 +93,10 @@ def create(body: JobRequest):
         raise HTTPException(422, '暂时只支持吉他指弹六线谱。')
     if body.arranger not in jobs.ARRANGERS:
         raise HTTPException(422, '不支持的加花模型。')
+    if body.device not in jobs.DEVICES:
+        raise HTTPException(422, '不支持的转录设备。')
+    if body.device == 'gpu' and not (found := remote.find(max_age=0))['available']:
+        raise HTTPException(422, f"{remote.LABEL} 不可用：{found['detail']}")
     try:
         info = media.fetch_info(body.url)
     except media.MediaError as exc:
@@ -92,7 +104,7 @@ def create(body: JobRequest):
     if not info['allowed']:
         raise HTTPException(422, info['reason'] or '这个视频不能转换。')
     job = jobs.new_job(app.state.store, info, {'instrument': body.instrument, 'arranger': body.arranger,
-                                               'transcriber': 'muscriptor-large'})
+                                               'transcriber': 'muscriptor-large', 'device': body.device})
     app.state.runner.submit(job['id'], body.relay_key)
     return job
 
