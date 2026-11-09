@@ -1,0 +1,36 @@
+// Local transcription workbench (workbench/main.py on 127.0.0.1:8010, proxied by Vite).
+const base = import.meta.env.VITE_WORKBENCH_API_BASE || '/api/workbench';
+
+export async function workbenchRequest(path, options = {}) {
+  let response;
+  try {
+    response = await fetch(base + path, {...options, headers: {'Content-Type': 'application/json', ...options.headers}});
+  } catch {
+    throw Object.assign(new Error('连接不到本机工作台服务，请先运行 scripts/start_workbench.sh。'), {offline: true});
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = Array.isArray(data?.detail) ? data.detail.map(item => item.msg).join('；') : data?.detail;
+    const offline = response.status >= 500 && !data;
+    throw Object.assign(new Error(offline ? '连接不到本机工作台服务，请先运行 scripts/start_workbench.sh。' : detail || '工作台暂时不可用，请稍后重试。'), {status: response.status, offline});
+  }
+  return data;
+}
+
+export const workbenchFile = (jobId, name) => `${base}/jobs/${encodeURIComponent(jobId)}/files/${name}`;
+
+export function youtubeId(text) {
+  try {
+    const url = new URL(text.trim());
+    const host = url.hostname.toLowerCase().replace(/^www\.|^m\.|^music\./, '');
+    if (host === 'youtu.be') return url.pathname.split('/')[1]?.match(/^[\w-]{11}$/)?.[0] || null;
+    if (host !== 'youtube.com') return null;
+    if (url.pathname === '/watch') return url.searchParams.get('v')?.match(/^[\w-]{11}$/)?.[0] || null;
+    const [kind, id] = url.pathname.split('/').filter(Boolean);
+    return ['shorts', 'live', 'embed'].includes(kind) && /^[\w-]{11}$/.test(id || '') ? id : null;
+  } catch {
+    return null;
+  }
+}
+
+export const openWorkbench = url => { window.location.hash = 'workbench?url=' + encodeURIComponent(url.trim()); };

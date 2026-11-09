@@ -1,4 +1,5 @@
 import { songCatalog } from './library-catalog.js';
+import { songCover } from './song-cover.js';
 
 export const contentTypes = [
   { id: 'score', name: '乐谱收藏', unit: '首' },
@@ -40,7 +41,7 @@ export function normalizePlaylists(value) {
 export function favoriteEntries({ scores = [], videos = [], courses = [], works = [] }, assets) {
   const entries = [...new Set(scores)].reverse().flatMap(id => {
     const song = songCatalog.find(item => item.id === id);
-    return song ? [{ ...song, key: `score:${id}`, kind: 'score', notation: song.types?.[0] || '', image: `${assets}score-${id}.png` }] : [];
+    return song ? [{ ...song, key: `score:${id}`, kind: 'score', notation: song.types?.[0] || '', image: songCover(song) }] : [];
   });
   for (const [kind, records] of [['video', videos], ['course', courses], ['work', works]]) {
     const seen = new Set();
