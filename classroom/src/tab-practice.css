@@ -1,0 +1,7 @@
+.tab-practice-paper { flex: 1; min-height: 0; overflow: auto; margin-top: 10px; padding: 14px clamp(10px, 2vw, 24px) 28px; border: 1px solid var(--practice-line); border-radius: 22px; background: var(--practice-paper); }
+.tab-practice-credits { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; color: var(--muted); font-size: 12px; }
+.tab-practice-error, .tab-practice-loading { display: flex; align-items: center; gap: 6px; padding: 24px 0; color: #a4573f; }
+.detail-real-tab { position: relative; display: flex; align-items: center; justify-content: center; height: 58px; border: 1px solid #f0dccd; border-radius: 10px; background: repeating-linear-gradient(to bottom, transparent 0 8px, #e2c8b7 8px 9px) 0 6px / 100% 54px no-repeat, #fffdf8; }
+.detail-real-tab span { position: relative; padding: 2px 10px; border-radius: 10px; background: #fff3e6; border: 1px solid #f1c9b0; color: #9a4b35; font-size: 12px; font-weight: 700; }
+[data-theme=dark] .detail-real-tab { background: repeating-linear-gradient(to bottom, transparent 0 8px, #5c4a41 8px 9px) 0 6px / 100% 54px no-repeat, #2b2629; border-color: #4d3e37; }
+[data-theme=dark] .detail-real-tab span { background: #3a2c28; border-color: #6d4a3d; color: #f1c6ad; }
