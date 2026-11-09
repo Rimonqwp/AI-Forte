@@ -1,5 +1,5 @@
 """Queryable community/catalog tables, independent of account-state migrations."""
-from sqlalchemy import (Boolean, CheckConstraint, Column, ForeignKey, Index,
+from sqlalchemy import (Boolean, CheckConstraint, Column, ForeignKey, ForeignKeyConstraint, Index,
                         Integer, JSON, MetaData, String, Table, Text)
 
 metadata = MetaData()
@@ -22,6 +22,24 @@ arrangements = Table('catalog_arrangements', metadata,
     Column('level', Integer, nullable=False), Column('certified', Boolean, nullable=False),
     Column('authorLevel', Integer), Column('demo', Boolean, nullable=False),
     Column('created_at', Text, nullable=False), CheckConstraint('level BETWEEN 1 AND 5'))
+# Where a workbench score came from and who is credited; one row per song, kept apart from the
+# original catalogue columns so existing rows and migrations stay unchanged.
+song_sources = Table('catalog_song_sources', metadata,
+    Column('song_id', String(100), ForeignKey('catalog_songs.id', ondelete='CASCADE'), primary_key=True),
+    Column('platform', Text, nullable=False), Column('video_id', Text, nullable=False),
+    Column('source_url', Text, nullable=False), Column('video_title', Text, nullable=False),
+    Column('channel', Text, nullable=False), Column('channel_url', Text, nullable=False),
+    Column('duration_seconds', Integer), Column('upload_date', Text), Column('thumbnail', Text, nullable=False),
+    Column('lyricist', Text, nullable=False), Column('composer', Text, nullable=False),
+    Column('published_by', String(128), nullable=False), Column('published_by_name', Text, nullable=False),
+    Column('created_at', Text, nullable=False))
+# The playable tab behind a workbench arrangement, with the models that made it.
+scores = Table('catalog_scores', metadata,
+    Column('song_id', String(100), primary_key=True), Column('arrangement_id', String(100), primary_key=True),
+    Column('format', Text, nullable=False), Column('body', JSON, nullable=False),
+    Column('transcription_model', Text, nullable=False), Column('arrangement_model', Text, nullable=False),
+    Column('uid', String(128), nullable=False), Column('created_at', Text, nullable=False),
+    ForeignKeyConstraint(['song_id', 'arrangement_id'], ['catalog_arrangements.song_id', 'catalog_arrangements.id'], ondelete='CASCADE'))
 posts = Table('community_posts', metadata,
     Column('id', String(100), primary_key=True),
     Column('song_id', String(100), ForeignKey('catalog_songs.id'), nullable=True),
@@ -49,3 +67,4 @@ Index('ix_catalog_search', songs.c.search_text)
 Index('ix_community_song_date', posts.c.song_id, posts.c.created_at, posts.c.id)
 Index('ix_community_posts_uid', posts.c.uid)
 Index('ix_community_comments_post', comments.c.post_id, comments.c.created_at, comments.c.id)
+Index('ix_catalog_sources_video', song_sources.c.platform, song_sources.c.video_id, unique=True)
