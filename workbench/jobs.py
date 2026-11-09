@@ -31,7 +31,7 @@ WEIGHTS = Path(os.environ.get('MUSCRIPTOR_WEIGHTS', ROOT/'models'/'muscriptor-la
 LOCAL_CACHE = Path(os.environ.get('WORKBENCH_MODEL_CACHE', Path.home()/'Library'/'Caches'/'puyadao-workbench'/'models'))
 STEPS = [('download', '获取视频音频'), ('model', '准备 MuScriptor 模型'), ('transcribe', 'MuScriptor 转录'),
          ('analyse', '估计节拍与调性'), ('arrange', '规则编配指弹'), ('embellish', '加花模型挑选'), ('check', '可弹性检查与导出')]
-ARRANGERS = {'claude-opus-5-5': 'Claude Opus 5.5（中转站）', 'rules': '仅规则加花（不调用模型）'}
+ARRANGERS = {**{key: value['label']+'（中转站）' for key, value in embellish.MODELS.items()}, 'rules': '仅规则加花（不调用模型）'}
 INSTRUMENTS = {'guitar': '吉他 · 指弹六线谱'}
 FILES = {
     'audio': 'source/song.wav', 'thumbnail': 'source/thumbnail.jpg', 'notes': 'transcription/notes.json',
@@ -325,9 +325,9 @@ class Pipeline:
             self.selection.update(status='no_key', error='没有中转站密钥，已改用规则加花。')
             self.step('embellish', 'warning', 1, '没有中转站密钥：保留全部规则加花')
             return
-        self.step('embellish', 'running', .3, f'把 {len(candidates)} 个候选发送给 {embellish.MODEL}')
+        self.step('embellish', 'running', .3, f'把 {len(candidates)} 个候选发送给 {arranger}')
         try:
-            result = embellish.request_selection(key, job['video']['suggestion']['title'] or job['video']['title'], self.analysis, self.state)
+            result = embellish.request_selection(key, job['video']['suggestion']['title'] or job['video']['title'], self.analysis, self.state, arranger)
         except embellish.EmbellishError as exc:
             self.selection.update(status='failed', error=str(exc))
             self.step('embellish', 'warning', 1, str(exc))

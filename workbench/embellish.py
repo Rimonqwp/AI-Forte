@@ -1,16 +1,23 @@
-"""Ask Claude Opus 5.5 (through the relay) which rule-placed embellishments to keep.
+"""Ask an arranging model (through the relay) which rule-placed embellishments to keep.
 
 The model only selects candidate ids; it cannot add or move notes, and the result is re-checked
 for playability afterwards. Only note data and the song title are sent: no audio, URL or account data.
 """
 import json
+import os
 import re
 from pathlib import Path
 
 import requests
 
-ENDPOINT = 'https://happyapi.org/v1/chat/completions'
 MODEL = 'claude-opus-5-5'
+# Each model is reached through the relay address where its channel is enabled; both can be
+# overridden in .env. Every model gets the same prompt and candidates, so results compare fairly.
+MODELS = {
+    'claude-opus-5-5': {'label': 'Claude Opus 5.5', 'endpoint': os.environ.get('WORKBENCH_OPUS_ENDPOINT', 'https://happyapi.org/v1/chat/completions')},
+    'gemini-4-argon': {'label': 'Gemini 4 Argon', 'endpoint': os.environ.get('WORKBENCH_GEMINI_ENDPOINT', 'https://cn.happyapi.org/v1/chat/completions')},
+}
+ENDPOINT = MODELS[MODEL]['endpoint']
 SYSTEM = (Path(__file__).parent/'prompts'/'embellish.txt').read_text(encoding='utf-8').strip()
 NAMES = 'C C# D Eb E F F# G Ab A Bb B'.split()
 
@@ -23,7 +30,7 @@ def note_name(pitch):
     return f'{NAMES[pitch % 12]}{pitch//12-1}'
 
 
-def build_request(title, analysis, state):
+def build_request(title, analysis, state, model=MODEL):
     g, chords, placed = state['grid'], state['chords'], state['placed']
     bars = []
     for bar in range(state['bars']):
@@ -34,7 +41,8 @@ def build_request(title, analysis, state):
                    'notes': ' '.join(f"{n['string']}弦{n['fret']}品" for n in c['notes'])} for c in state['candidates']]
     draft = {'song': {'title': title, 'key': analysis['key']['name'], 'bpm': g.bpm, 'capo': state['capo'], 'bars': state['bars']},
              'bars': bars, 'candidates': candidates}
-    return {'model': MODEL, 'max_tokens': 4000,
+    # Generous output budget: reasoning models spend part of it before the JSON answer.
+    return {'model': model, 'max_tokens': 8000,
             'messages': [{'role': 'system', 'content': SYSTEM},
                          {'role': 'user', 'content': json.dumps(draft, ensure_ascii=False, separators=(',', ':'))}]}
 
@@ -65,15 +73,17 @@ def parse_response(data, count):
         raise EmbellishError('模型返回的格式无效，已改用规则加花。') from exc
 
 
-def request_selection(key, title, analysis, state, timeout=(15, 300)):
-    payload = build_request(title, analysis, state)
+def request_selection(key, title, analysis, state, model=MODEL, timeout=(15, 300)):
+    payload = build_request(title, analysis, state, model)
     try:
-        response = requests.post(ENDPOINT, headers={'Authorization': 'Bearer '+key}, json=payload,
+        response = requests.post(MODELS[model]['endpoint'], headers={'Authorization': 'Bearer '+key}, json=payload,
                                  timeout=timeout, allow_redirects=False)
     except requests.RequestException as exc:
         raise EmbellishError('无法连接中转站，已改用规则加花。') from exc
     if response.status_code in (401, 403):
         raise EmbellishError('中转站拒绝了密钥，已改用规则加花。')
+    if response.status_code in (404, 503) and 'model_not_found' in response.text:
+        raise EmbellishError(f'这个密钥在中转站上没有开通 {model}，已改用规则加花。')
     if response.status_code == 429:
         raise EmbellishError('中转站额度不足或请求过于频繁，已改用规则加花。')
     if not response.ok:

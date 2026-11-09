@@ -3,12 +3,13 @@ import { ArrowLeft, Guitar, MusicNotes, Warning } from '@phosphor-icons/react';
 import { useMotionSurface } from './Motion.jsx';
 import { contentRequest } from './content-api.js';
 import { TabSheet } from './TabSheet.jsx';
+import { MODEL_NAMES } from './workbench-api.js';
 import { useAccount } from './account-context.js';
 import { useTrackPracticeTime } from './favorites-store.js';
 import './score-practice.css';
 import './tab-practice.css';
 
-const MODEL_LABEL = {'muscriptor-large': 'MuScriptor large', 'claude-opus-5-5': 'Claude Opus 5.5', rules: '规则加花'};
+const MODEL_LABEL = MODEL_NAMES;
 
 // Practice view for a workbench arrangement: the stored tab itself, not the demonstration notation.
 export default function TabPractice({song, version, onClose, dialogRef}) {

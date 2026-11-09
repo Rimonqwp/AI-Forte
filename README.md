@@ -17,6 +17,7 @@
 cd classroom && npm run dev            # Vite 把 /api/workbench 转到 127.0.0.1:8010
 ```
 
+- 加花模型可选 Claude Opus 5.5（默认，`https://happyapi.org`）或 Gemini 4 Argon（`https://cn.happyapi.org`），两者用同一份提示和候选，结果可直接对比；地址可用 `.env` 的 `WORKBENCH_OPUS_ENDPOINT`、`WORKBENCH_GEMINI_ENDPOINT` 修改。不同密钥开通的模型不同，没开通时会注明并改用规则加花。
 - 中转站密钥：写在 `.env` 的 `WORKBENCH_RELAY_KEY=...`，或在页面上只为一次任务输入；密钥不写入磁盘和任务记录。没有密钥时保留全部规则加花，并在结果中注明。
 - 全部中间文件保存在 `.runtime/workbench/<任务ID>/`：原始音频、WAV、封面、MuScriptor 音符和 MIDI、节拍调性分析、规则全加花版、不加花版、最终版、模型请求与选择结果。同一视频再次转换会沿用已下载的音频和转录。
 - 曲库新表 `catalog_song_sources`、`catalog_scores` 需在部署数据服务前由管理员执行 `scripts/prepare_content_database.py --grant-role <服务账号角色>` 建立。本机试发布可运行 `scripts/dev_content_service.py`（SQLite，测试账号），再用 `PUYADAO_CONTENT_PROXY=http://127.0.0.1:8020 npm run dev`。
