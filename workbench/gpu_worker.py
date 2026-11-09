@@ -312,7 +312,9 @@ def main():
     print('如果 Mac 读不到这个文件，在 Mac 项目的 .env 里加上：', flush=True)
     print(f'  WORKBENCH_GPU_URL={urls[0] if urls else f"http://<这台电脑的局域网 IP>:{PORT}"}', flush=True)
     print(f'  WORKBENCH_GPU_TOKEN={secret}', flush=True)
-    print('Windows 防火墙第一次询问时，请允许 Python 在“专用网络”上通信。按 Ctrl+C 停止服务。', flush=True)
+    if os.name == 'nt':
+        print('Windows 防火墙第一次询问时，请允许 Python 在“专用网络”上通信。', flush=True)
+    print('按 Ctrl+C 停止服务。', flush=True)
     worker = Worker()
     uvicorn.run(create_app(worker, secret, device), host=os.environ.get('GPU_WORKER_BIND', '0.0.0.0'), port=PORT, log_level='warning')
 

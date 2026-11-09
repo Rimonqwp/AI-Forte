@@ -138,3 +138,49 @@ def test_the_gpu_option_is_offered_only_when_the_computer_answers(tmp_path, monk
     found = remote.find(max_age=0)
     assert found['configured'] and not found['available'] and '没有开机' in found['detail']
     remote.forget()
+
+
+def test_cloud_server_is_offered_only_when_set_and_explains_ssh_failures(tmp_path, monkeypatch):
+    monkeypatch.delenv('WORKBENCH_CLOUD_SSH', raising=False)
+    remote.forget()
+    assert remote.config('cloud') is None and not remote.find('cloud', max_age=0)['configured']
+    fake = tmp_path/'bin'
+    fake.mkdir()
+    (fake/'ssh').write_text('#!/bin/sh\necho "ssh: connect to host example port 49226: Connection refused" >&2\nexit 255\n')
+    (fake/'ssh').chmod(0o755)
+    monkeypatch.setenv('PATH', f'{fake}:/usr/bin:/bin')
+    monkeypatch.setenv('WORKBENCH_CLOUD_SSH', 'root@example.invalid:49226')
+    monkeypatch.setenv('WORKBENCH_CLOUD_PORT', '18999')
+    remote.forget()
+    tunnel = remote.config('cloud')['tunnel']
+    assert (tunnel.target, tunnel.port, tunnel.url) == ('root@example.invalid', '49226', 'http://127.0.0.1:18999')
+    found = remote.find('cloud', max_age=0)
+    assert found['configured'] and not found['available'] and 'Connection refused' in found['detail']
+    # The page's background check never blocks: it answers at once and fills in the result later.
+    remote.forget()
+    assert remote.find('cloud', wait=False)['detail'] == '正在检测…'
+    assert wait(lambda: 'Connection refused' in remote.find('cloud', wait=False)['detail'], 10)
+    remote.forget()
+
+
+def test_a_restarted_workbench_waits_for_the_job_already_on_the_gpu_computer(tmp_path, served_worker):
+    found = remote.find(max_age=0)
+    store = jobs.Store(tmp_path/'mac')
+    video = {'video_id': '160VInRK-Gs', 'title': 't', 'thumbnail': '', 'suggestion': {'title': 't', 'artist': 'a'}}
+    job = jobs.new_job(store, video, {'instrument': 'guitar', 'arranger': 'rules', 'device': 'gpu'})
+    folder = store.folder(job['id'])
+    (folder/'source').mkdir(exist_ok=True)
+    (folder/'source'/'song.wav').write_bytes(WAV)
+    sent = found['client'].upload(folder/'source'/'song.wav', 'x', lambda f: None)
+    (folder/'transcription').mkdir()
+    jobs.write_json(folder/'transcription'/'remote.json', {'url': found['url'], 'worker_job': sent['id'], 'state': 'running', 'device': {}})
+    store.update(job['id'], lambda j: j.update(state='running'))
+    runner = jobs.Runner.__new__(jobs.Runner)
+    runner.store, runner.queue, runner.cancelled, runner.keys, runner.relay_key, runner.process = store, __import__('queue').Queue(), set(), {}, None, None
+    runner.recover()
+    assert store.get(job['id'])['state'] == 'queued' and runner.queue.get_nowait() == job['id']
+    pipeline = jobs.Pipeline(runner, job['id'])
+    pipeline.do_model(job)
+    pipeline.do_transcribe(job)
+    assert len(served_worker.jobs) == 1  # Not uploaded a second time.
+    assert json.loads((folder/'transcription'/'notes.json').read_text())['notes']

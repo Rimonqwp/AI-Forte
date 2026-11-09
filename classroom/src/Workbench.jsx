@@ -83,6 +83,7 @@ function OptionsCard({health, instrument, setInstrument, device, setDevice, arra
       <small>本机服务没有配置 WORKBENCH_RELAY_KEY。留空也可以开始，加花会改用规则结果并在结果里注明。</small>
     </label>}
     {chosen.id === 'gpu' && chosen.available && <p className="wb-note">音频会经局域网传到那台电脑转录，转好的音符和 MIDI 自动传回本机的任务文件夹。</p>}
+    {chosen.id === 'cloud' && chosen.available && <p className="wb-note">音频会经加密的 SSH 隧道上传到云服务器转录，转好的音符和 MIDI 自动传回本机的任务文件夹；云服务器按开机时间计费，用完记得关机。</p>}
     <p className="wb-note">只会把音符、和弦和加花候选发给中转站，不发送音频或链接。MuScriptor 权重为 CC BY-NC 4.0，仅限非商业用途；请只转换你有权使用的音乐。</p>
     <button type="button" className="coral-button wb-start" onClick={onStart} disabled={disabled || starting || !chosen.available}>{starting ? <CircleNotch size={18} className="wb-spin"/> : <Sparkle size={18} weight="fill"/>}开始转换</button>
   </section>;
@@ -100,7 +101,7 @@ function Progress({job, onCancel}) {
       {job.steps.map(step => <li key={step.id} className={`wb-step state-${step.state}`}>
         <StepIcon state={step.state}/>
         <div><strong>{step.id === 'embellish' && job.options?.arranger !== 'rules' ? `加花模型挑选 · ${MODEL_NAMES[job.options?.arranger] || job.options?.arranger}`
-          : step.id === 'transcribe' && job.options?.device === 'gpu' ? `${step.label} · ${DEVICE_NAMES.gpu}` : step.label}</strong>
+          : step.id === 'transcribe' && DEVICE_NAMES[job.options?.device] && job.options.device !== 'mac' ? `${step.label} · ${DEVICE_NAMES[job.options.device]}` : step.label}</strong>
           {step.detail && <small>{step.detail}</small>}
           {step.state === 'running' && <span className="wb-bar"><i style={{width: `${Math.round(step.progress * 100)}%`}}/></span>}</div>
       </li>)}

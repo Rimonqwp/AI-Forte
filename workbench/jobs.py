@@ -34,7 +34,7 @@ STEPS = [('download', '获取视频音频'), ('model', '准备 MuScriptor 模型
          ('analyse', '估计节拍与调性'), ('arrange', '规则编配指弹'), ('embellish', '加花模型挑选'), ('check', '可弹性检查与导出')]
 ARRANGERS = {**{key: value['label']+'（中转站）' for key, value in embellish.MODELS.items()}, 'rules': '仅规则加花（不调用模型）'}
 INSTRUMENTS = {'guitar': '吉他 · 指弹六线谱'}
-DEVICES = {'mac': '本机 Mac（Apple 芯片）', 'gpu': remote.LABEL+'（局域网另一台电脑）'}
+DEVICES = {'mac': '本机 Mac（Apple 芯片）', 'gpu': remote.LABEL+'（局域网另一台电脑）', 'cloud': '云 GPU 服务器（SSH 隧道）'}
 FILES = {
     'audio': 'source/song.wav', 'thumbnail': 'source/thumbnail.jpg', 'notes': 'transcription/notes.json',
     'muscriptor-midi': 'transcription/muscriptor.mid', 'gp5': 'arrangement/final/fingerstyle.gp5',
@@ -124,8 +124,16 @@ class Runner:
         self.thread.start()
 
     def recover(self):
+        """After a restart, a job whose audio is on another computer's worker carries on from there;
+        anything else that was interrupted is marked failed."""
         for job in self.store.list(200):
-            if job['state'] in ('queued', 'running'):
+            if job['state'] not in ('queued', 'running'):
+                continue
+            sent = read_json(self.store.folder(job['id'])/'transcription'/'remote.json', {})
+            if sent.get('state') == 'running' and sent.get('worker_job') and job['options'].get('device') in remote.TARGETS:
+                self.store.update(job['id'], lambda j: j.update(state='queued', error=None))
+                self.queue.put(job['id'])
+            else:
                 self.store.update(job['id'], lambda j: j.update(state='failed', error='本机服务重启，任务已中断，可重新开始。'))
 
     def submit(self, job_id, key=None):
@@ -203,8 +211,9 @@ class Pipeline:
         vid = job['video']['video_id']
         self.step('download', 'running', 0, '正在下载音频')
         source = self.folder/'source'
-        reused = self.reuse(vid, ['source/song.wav'])
-        if reused:
+        if (source/'song.wav').exists():  # A job resumed after a restart.
+            self.step('download', 'done', 1, '音频已在任务文件夹里')
+        elif self.reuse(vid, ['source/song.wav']):
             self.step('download', 'done', 1, '沿用之前下载的音频')
         else:
             media.download_audio(vid, source, lambda f: self.step('download', progress=f*.9))
@@ -227,13 +236,14 @@ class Pipeline:
 
     # 2. Model weights: a local-disk copy loads far faster than the network share.
     def do_model(self, job):
-        if job['options'].get('device') == 'gpu':
-            self.step('model', 'running', .3, f'连接 {remote.LABEL} 电脑')
-            found = remote.find(max_age=0)
+        target = job['options'].get('device', 'mac')
+        if target in remote.TARGETS:
+            self.step('model', 'running', .3, f'连接{remote.LABELS[target]}')
+            found = remote.find(target, max_age=0)
             if not found['available']:
-                raise RuntimeError(f"{remote.LABEL} 不可用：{found['detail']}")
+                raise RuntimeError(f"{remote.LABELS[target]}不可用：{found['detail']}")
             self.remote = found
-            self.step('model', 'done', 1, f"{found['detail']}；权重在那台电脑的硬盘上")
+            self.step('model', 'done', 1, f"{found['detail']}；权重在那台机器的硬盘上")
             return
         self.remote = None
         self.step('model', 'running', 0, '检查权重文件')
@@ -308,12 +318,16 @@ class Pipeline:
             if fraction-shown[0] >= .1 or fraction >= 1:
                 shown[0] = fraction
                 self.step('transcribe', detail=f'上传音频到 {name}：{fraction*100:.0f}%')
-        try:
-            worker_job = client.upload(wav, job['video'].get('video_id', ''), uploaded)
-        except remote.RemoteError as exc:
-            raise RuntimeError(f'上传失败：{exc}') from None
-        worker_id = worker_job['id']
-        self.log(f'{name} 任务 {worker_id}：已上传 {size} MB，用时 {time.time()-started:.1f} 秒')
+        worker_id = self.resumable(client, out)
+        if worker_id:
+            self.log(f'本机服务重启后，继续等待 {name} 任务 {worker_id}')
+            self.step('transcribe', detail=f'继续等待 {name} 上的转录')
+        else:
+            try:
+                worker_id = client.upload(wav, job['video'].get('video_id', ''), uploaded)['id']
+            except remote.RemoteError as exc:
+                raise RuntimeError(f'上传失败：{exc}') from None
+            self.log(f'{name} 任务 {worker_id}：已上传 {size} MB，用时 {time.time()-started:.1f} 秒')
         write_json(out/'remote.json', {'device': self.remote['device'], 'host': self.remote.get('host'), 'url': self.remote.get('url'),
                                        'worker_job': worker_id, 'state': 'running'})
         failures, began = 0, None
@@ -363,6 +377,17 @@ class Pipeline:
         counts = collections.Counter(n['instrument'] for n in notes)
         self.step('transcribe', 'done', 1, f'{name} 转录 {len(notes)} 个音，用时 {(time.time()-started)/60:.1f} 分钟（含传输）；'
                   + '、'.join(f'{k} {v}' for k, v in counts.most_common(5)))
+
+    def resumable(self, client, out):
+        """The worker job this Mac job already sent, when the same worker still has it."""
+        sent = read_json(out/'remote.json', {})
+        if sent.get('state') != 'running' or sent.get('url') != self.remote.get('url'):
+            return None
+        try:
+            status = client.status(sent['worker_job'])
+        except remote.RemoteError:
+            return None
+        return sent['worker_job'] if status['state'] in ('queued', 'running', 'done') else None
 
     # 4. Tempo, downbeat and key.
     def do_analyse(self, job):

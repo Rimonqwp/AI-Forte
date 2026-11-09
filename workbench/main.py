@@ -62,10 +62,15 @@ def health():
 
 
 def devices():
-    gpu = remote.find()
-    return [{'id': 'mac', 'label': jobs.DEVICES['mac'], 'available': jobs.WEIGHTS.exists(), 'default': True,
-             'detail': 'Apple MPS · 在这台 Mac 上运行' if jobs.WEIGHTS.exists() else '找不到 MuScriptor 权重'},
-            {'id': 'gpu', 'label': jobs.DEVICES['gpu'], 'available': gpu['available'], 'default': False, 'detail': gpu['detail']}]
+    items = [{'id': 'mac', 'label': jobs.DEVICES['mac'], 'available': jobs.WEIGHTS.exists(), 'default': True,
+              'detail': 'Apple MPS · 在这台 Mac 上运行' if jobs.WEIGHTS.exists() else '找不到 MuScriptor 权重'}]
+    for target in remote.TARGETS:
+        found = remote.find(target, wait=False)
+        if target == 'cloud' and not remote.config('cloud'):
+            continue  # Offered only once WORKBENCH_CLOUD_SSH is set.
+        items.append({'id': target, 'label': jobs.DEVICES[target], 'available': found['available'], 'default': False,
+                      'detail': found['detail'], 'device': (found.get('device') or {}).get('name')})
+    return items
 
 
 @app.get('/api/workbench/video')
@@ -95,8 +100,8 @@ def create(body: JobRequest):
         raise HTTPException(422, '不支持的加花模型。')
     if body.device not in jobs.DEVICES:
         raise HTTPException(422, '不支持的转录设备。')
-    if body.device == 'gpu' and not (found := remote.find(max_age=0))['available']:
-        raise HTTPException(422, f"{remote.LABEL} 不可用：{found['detail']}")
+    if body.device in remote.TARGETS and not (found := remote.find(body.device, max_age=0))['available']:
+        raise HTTPException(422, f"{remote.LABELS[body.device]}不可用：{found['detail']}")
     try:
         info = media.fetch_info(body.url)
     except media.MediaError as exc:

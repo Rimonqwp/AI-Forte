@@ -148,7 +148,7 @@ def test_api_validates_links_and_options(monkeypatch, tmp_path):
 
     monkeypatch.setattr(jobs, 'RUNTIME', tmp_path)
     from workbench import remote
-    monkeypatch.setattr(remote, 'config', lambda: None)
+    monkeypatch.setattr(remote, 'config', lambda target='gpu': None)
     remote.forget()
     monkeypatch.setattr(jobs.Store.__init__, '__defaults__', (tmp_path,))
     submitted = []
