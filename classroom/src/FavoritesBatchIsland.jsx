@@ -1,4 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useMotionPresence } from './Motion.jsx';
+import React, { useLayoutEffect, useRef } from 'react';
 import { FolderPlus, Heart, MinusCircle, Plus, X } from '@phosphor-icons/react';
 import { CustomSelect } from './CustomSelect.jsx';
 import { FavoritesCheckbox } from './FavoritesCheckbox.jsx';
@@ -6,15 +7,9 @@ import { tr } from './language.js';
 import './favorites-batch-island.css';
 
 export function FavoritesBatchIsland({ open, count, allSelected, partiallySelected, hasItems, onSelectAll, playlists, destination, setDestination, onAdd, onRemove, onUnsave, onCreate, onExit }) {
-  const [present, setPresent] = useState(open), [closing, setClosing] = useState(false);
+  const { present, phase } = useMotionPresence(open);
+  const closing = phase === 'exit';
   const island = useRef(null);
-  useEffect(() => {
-    if (open) { setPresent(true); setClosing(false); return; }
-    if (!present) return;
-    setClosing(true);
-    const timer = setTimeout(() => setPresent(false), 160);
-    return () => clearTimeout(timer);
-  }, [open, present]);
   useLayoutEffect(() => {
     if (!present) return;
     const node = island.current;

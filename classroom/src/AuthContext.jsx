@@ -1,3 +1,4 @@
+import { MotionPresence } from './Motion.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { onIdTokenChanged, updateProfile, setPersistence, browserLocalPersistence, browserSessionPersistence } from 'firebase/auth';
 import { auth, ensureVisitor, readGuestState, signInProvider, signOutAccount, resumeAccountData, saveAccountProfile, accountBindingService, signInPassword, resetLoginPassword } from './firebase.js';
@@ -104,7 +105,7 @@ export function AuthProvider({ children }) {
   }, []);
   return <AccountContext.Provider value={{ user: displayedUser, ready, busy, login, logout, openSettings, openLogin: () => { setError(null); setOpened(true); } }}>
     {ready ? <React.Fragment key={user?.uid || 'offline'}>{children}</React.Fragment> : <div className="account-bootstrap" role="status">正在打开谱芽岛…</div>}
-    {settingsSection && user && !user.isAnonymous && <AccountSettings key={`settings-${user.uid}-${settingsSection}`} initialSection={settingsSection} user={displayedUser} onSaveProfile={saveProfile} bindings={bindings} returnFocus={settingsTrigger.current} onClose={() => setSettingsSection(null)}/>}
-    {opened && <AuthDialog user={user} busy={busy} error={error} onLogin={login} onPasswordLogin={loginPassword} onPasswordReset={requestPasswordReset} onRetry={retry} onClose={() => { if (!busy) closeLogin(); }}/>}
+    <MotionPresence show={!!settingsSection && !!user && !user.isAnonymous}>{settingsSection && user && !user.isAnonymous && <AccountSettings key={`settings-${user.uid}-${settingsSection}`} initialSection={settingsSection} user={displayedUser} onSaveProfile={saveProfile} bindings={bindings} returnFocus={settingsTrigger.current} onClose={() => setSettingsSection(null)}/>}</MotionPresence>
+    <MotionPresence show={opened}>{opened && <AuthDialog user={user} busy={busy} error={error} onLogin={login} onPasswordLogin={loginPassword} onPasswordReset={requestPasswordReset} onRetry={retry} onClose={() => { if (!busy) closeLogin(); }}/>}</MotionPresence>
   </AccountContext.Provider>;
 }

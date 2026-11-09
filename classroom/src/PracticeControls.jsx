@@ -1,12 +1,16 @@
+import { useMotionPresence, useMotionSurface } from './Motion.jsx';
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {CaretDown, Check, Metronome, Minus, Plus, Play, Stop} from '@phosphor-icons/react';
 
 function Popover({anchor,open,onClose,dark,side='bottom',label,children,menu=false}) {
+  const presence=useMotionPresence(open);
+  const parentMotion=useMotionSurface('menu');
+  const closing=!open||parentMotion['data-motion-state']==='exit';
   const panel=useRef(null);
   const [placement,setPlacement]=useState(null);
   useLayoutEffect(()=>{
-    if(!open)return;
+    if(!presence.present)return;
     const place=()=>{
       const trigger=anchor.current?.getBoundingClientRect(),popup=panel.current;
       if(!trigger||!popup)return;
@@ -16,7 +20,7 @@ function Popover({anchor,open,onClose,dark,side='bottom',label,children,menu=fal
     };
     place();window.addEventListener('resize',place);window.addEventListener('scroll',place,true);
     return()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true);};
-  },[open,side,anchor]);
+  },[presence.present,side,anchor]);
   useEffect(()=>{
     if(!open)return;
     panel.current?.querySelector('[aria-checked="true"],input,button')?.focus({preventScroll:true});
@@ -24,8 +28,8 @@ function Popover({anchor,open,onClose,dark,side='bottom',label,children,menu=fal
     document.addEventListener('pointerdown',outside,true);
     return()=>document.removeEventListener('pointerdown',outside,true);
   },[open,anchor,onClose]);
-  if(!open)return null;
-  return createPortal(<div ref={panel} className={`practice-popover ${dark?'practice-popover-dark':''}`} role={menu?'menu':'dialog'} aria-label={label} style={{...placement,visibility:placement?'visible':'hidden'}} onKeyDown={event=>{
+  if(!presence.present)return null;
+  return createPortal(<div data-motion={side==='top'?'menu-up':'menu'} data-motion-state={closing?'exit':presence.phase} inert={closing} aria-hidden={closing || undefined} ref={panel} className={`practice-popover ${dark?'practice-popover-dark':''}`} role={menu?'menu':'dialog'} aria-label={label} style={{...placement,visibility:placement?'visible':'hidden'}} onKeyDown={event=>{
     if(event.key==='Escape'){event.preventDefault();event.stopPropagation();onClose(true);return;}
     const controls=[...panel.current.querySelectorAll('button:not(:disabled),input')];
     if(menu&&['ArrowDown','ArrowUp','Home','End'].includes(event.key)){

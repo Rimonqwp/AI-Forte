@@ -1,3 +1,4 @@
+import { useMotionPresence } from './Motion.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { X, Check, EnvelopeSimple, Phone, LockKey, ArrowsClockwise } from '@phosphor-icons/react';
@@ -15,6 +16,10 @@ export function AccountBindings({ user, service, profileSaving, onBusyChange }) 
   const [captchaAttempt, setCaptchaAttempt] = useState(0);
   const [captchaReady, setCaptchaReady] = useState(false);
   const [panel, setPanel] = useState(null), [phone, setPhone] = useState('+852 '), [email, setEmail] = useState(user.email || '');
+  const presence = useMotionPresence(!!panel);
+  const lastPanel = useRef(panel);
+  if (panel) lastPanel.current = panel;
+  const displayedPanel = panel || lastPanel.current;
   const [code, setCode] = useState(''), [busy, setBusy] = useState(false), [notice, setNotice] = useState(null);
   const [emailShown, setEmailShown] = useState(false), [phoneShown, setPhoneShown] = useState(false);
   const [emailSent, setEmailSent] = useState(null), [phoneSent, setPhoneSent] = useState(null);
@@ -29,7 +34,7 @@ export function AccountBindings({ user, service, profileSaving, onBusyChange }) 
     return () => { alive.current = false; clearInterval(timer); clearVerifier(); pendingPhone.current = null; };
   }, []);
   useEffect(() => {
-    if (!panel) return;
+    if (!presence.present) return;
     const node = modal.current;
     if (!node.open) node.showModal();
     input.current?.focus({ preventScroll: true });
@@ -46,7 +51,8 @@ export function AccountBindings({ user, service, profileSaving, onBusyChange }) 
       if (opener.current?.isConnected) opener.current.focus({ preventScroll: true });
       else rows.current?.querySelector('button')?.focus({ preventScroll: true });
     };
-  }, [panel]);
+  }, [presence.present]);
+  useEffect(() => { if (panel) input.current?.focus({preventScroll:true}); }, [panel]);
   const needCaptcha = panel === 'phone' && (!phoneSent || phoneWait === 0);
   useEffect(() => {
     if (!needCaptcha) return;
@@ -129,7 +135,7 @@ export function AccountBindings({ user, service, profileSaving, onBusyChange }) 
     <div className="binding-row"><EnvelopeSimple size={23} aria-hidden="true"/><div className="binding-row-main"><strong>{tr('绑定邮箱')}</strong><span>{emailShown ? user.email || tr('未绑定') : maskedEmail}{user.emailVerified && <span className="binding-verified"><Check size={14}/>{tr('已验证')}</span>}</span><small>{tr('通过验证邮件确认邮箱归属，Google 登录保持不变。')}</small></div><div className="binding-row-actions">{user.email && <button type="button" className="binding-link" aria-pressed={emailShown} onClick={() => setEmailShown(!emailShown)}>{tr(emailShown ? '隐藏' : '显示')}</button>}<button type="button" className="binding-outline" disabled={disabled} aria-haspopup="dialog" aria-expanded={panel === 'email'} onClick={() => open(panel === 'email' ? null : 'email')}>{tr(user.emailVerified ? '更换邮箱' : '绑定邮箱')}</button></div></div>
     <div className="binding-row"><LockKey size={23} aria-hidden="true"/><div className="binding-row-main"><strong>{tr('登录密码')}</strong><span className={hasPassword ? 'binding-verified' : 'binding-muted'}>{tr(hasPassword ? '已设置' : '未设置')}</span><small>{tr(hasGoogle ? hasPassword ? '使用绑定邮箱和密码登录，也可继续使用 Google。' : '设置后可用绑定邮箱和密码登录，也可继续使用 Google。' : '使用绑定邮箱和密码登录。')}</small></div><button type="button" className="binding-outline" disabled={disabled} aria-haspopup="dialog" aria-expanded={panel === 'password'} onClick={() => open('password')}>{tr(passwordTitle)}</button></div>
     {!panel && feedback}
-    {panel && createPortal(<dialog ref={modal} className="binding-modal" aria-labelledby="binding-modal-title" aria-describedby="binding-modal-description" aria-busy={busy}
+    {presence.present && createPortal(<dialog data-motion="dialog" data-motion-state={presence.phase} inert={!panel} aria-hidden={!panel || undefined} ref={modal} className="binding-modal" aria-labelledby="binding-modal-title" aria-describedby="binding-modal-description" aria-busy={busy}
       onCancel={event => { event.preventDefault(); open(null); }}
       onKeyDown={event => {
         event.stopPropagation();
@@ -147,8 +153,8 @@ export function AccountBindings({ user, service, profileSaving, onBusyChange }) 
         const box = event.currentTarget.getBoundingClientRect();
         if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) open(null);
       }}>
-      <header className="binding-modal-header"><div><h3 id="binding-modal-title">{tr(panel === 'phone' ? '绑定手机' : panel === 'password' ? passwordTitle : user.emailVerified ? '更换邮箱' : '绑定邮箱')}</h3><p id="binding-modal-description">{tr(panel === 'phone' ? '验证手机号，关联到当前账号。' : panel === 'password' ? hasPassword ? '验证当前密码后更新，仅影响本站登录密码。' : '设置后可使用已验证的绑定邮箱和密码登录。保存前需验证 Google 身份。' : '验证完成后才会更新绑定邮箱。请在邮件中点击验证链接。')}</p></div><button type="button" className="binding-modal-close" aria-label={tr('关闭绑定窗口')} disabled={disabled} onClick={() => open(null)}><X size={22}/></button></header>
-    {panel === 'phone' && <fieldset className="binding-panel" disabled={disabled} aria-label={tr('绑定手机')}>
+      <header className="binding-modal-header"><div><h3 id="binding-modal-title">{tr(displayedPanel === 'phone' ? '绑定手机' : displayedPanel === 'password' ? passwordTitle : user.emailVerified ? '更换邮箱' : '绑定邮箱')}</h3><p id="binding-modal-description">{tr(displayedPanel === 'phone' ? '验证手机号，关联到当前账号。' : displayedPanel === 'password' ? hasPassword ? '验证当前密码后更新，仅影响本站登录密码。' : '设置后可使用已验证的绑定邮箱和密码登录。保存前需验证 Google 身份。' : '验证完成后才会更新绑定邮箱。请在邮件中点击验证链接。')}</p></div><button type="button" className="binding-modal-close" aria-label={tr('关闭绑定窗口')} disabled={disabled} onClick={() => open(null)}><X size={22}/></button></header>
+    {displayedPanel === 'phone' && <fieldset className="binding-panel" disabled={disabled} aria-label={tr('绑定手机')}>
       <label htmlFor="binding-phone">{tr('手机号码（含国家或地区代码）')}</label>
       <div className="binding-input-action"><input ref={input} id="binding-phone" type="tel" autoComplete="tel" placeholder="+852 9123 4567" value={phone} disabled={!!phoneSent || disabled} onChange={event => setPhone(event.target.value)}/><button type="button" onClick={sendPhone} disabled={disabled || phoneWait > 0 || !captchaReady}>{busy ? tr('处理中…') : phoneWait ? `${phoneWait}s` : tr(phoneSent ? '重新发送' : '发送验证码')}</button></div>
       <p>{tr('手机号将发送至 Google，用于身份验证与防滥用。')}</p>
@@ -156,11 +162,11 @@ export function AccountBindings({ user, service, profileSaving, onBusyChange }) 
       {phoneSent && <><label htmlFor="binding-code">{tr('短信验证码')}</label><div className="binding-input-action"><input id="binding-code" inputMode="numeric" autoComplete="one-time-code" maxLength={6} placeholder={tr('输入 6 位验证码')} value={code} onChange={event => setCode(event.target.value.replace(/\D/g, ''))}/><button type="button" className="binding-primary" disabled={disabled || code.length !== 6} onClick={confirmPhone}>{tr('验证并绑定')}</button></div><button type="button" className="binding-link" disabled={disabled} onClick={() => { pendingPhone.current = null; setPhoneSent(null); setCode(''); }}>{tr('修改手机号')}</button></>}
       <button type="button" className="binding-link binding-cancel" onClick={() => open(null)}>{tr('取消')}</button>
     </fieldset>}
-    {panel === 'email' && <fieldset className="binding-panel" disabled={disabled} aria-label={tr('绑定邮箱')}>
+    {displayedPanel === 'email' && <fieldset className="binding-panel" disabled={disabled} aria-label={tr('绑定邮箱')}>
       <label htmlFor="binding-email">{tr('要绑定的邮箱')}</label><div className="binding-input-action"><input ref={input} id="binding-email" type="email" autoComplete="email" maxLength={254} value={email} placeholder="name@example.com" onChange={event => setEmail(event.target.value)}/><button type="button" onClick={sendEmail} disabled={disabled || emailWait > 0 || (user.emailVerified && email.trim().toLowerCase() === user.email?.toLowerCase())}>{busy ? tr('处理中…') : emailWait ? `${emailWait}s` : tr('发送验证邮件')}</button></div>
       <div className="binding-panel-actions"><button type="button" className="binding-link" onClick={refresh}><ArrowsClockwise size={17}/>{tr('刷新绑定状态')}</button><button type="button" className="binding-link" onClick={() => open(null)}>{tr('取消')}</button></div>
     </fieldset>}
-      {panel === 'password' && <PasswordFields hasPassword={hasPassword} verifiedEmail={!!user.email && user.emailVerified} busy={disabled} resetWait={resetWait} inputRef={input} onSave={savePassword} onReset={resetPassword} onCancel={() => open(null)} onEdit={() => setNotice(null)} onVerifyEmail={() => open('email')}/>}
+      {displayedPanel === 'password' && <PasswordFields hasPassword={hasPassword} verifiedEmail={!!user.email && user.emailVerified} busy={disabled} resetWait={resetWait} inputRef={input} onSave={savePassword} onReset={resetPassword} onCancel={() => open(null)} onEdit={() => setNotice(null)} onVerifyEmail={() => open('email')}/>}
       {feedback}
     </dialog>, document.body)}
   </div>;

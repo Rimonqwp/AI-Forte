@@ -1,3 +1,4 @@
+import { MotionPresence, useMotionPresence, useCompactNavigation } from './Motion.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { MusicNotes, Globe, Bell, CaretDown, Heart, Check, List, PianoKeys, Guitar, UserCircle, SignOut, GearSix } from '@phosphor-icons/react';
 import { useAccount } from './account-context.js';
@@ -19,6 +20,8 @@ export function ClassroomHeader({ idPrefix = 'header', userName = '音乐同学'
   const signedIn = !isAuthPage && !!account.user && !account.user.isAnonymous;
   const [menu, setMenu] = useState(null);
   const [mobileNav, setMobileNav] = useState(false);
+  const navMotion = useMotionPresence(mobileNav);
+  const compact = useCompactNavigation();
   const header = useRef(null);
   const profile = useRef(null);
   const course = useRef(null);
@@ -54,7 +57,7 @@ export function ClassroomHeader({ idPrefix = 'header', userName = '音乐同学'
   return <header className="site-header" ref={header}>
     <div className="header-inner">
       <a href="#" className="brand" aria-label={tr('谱芽岛') + ' · ' + tr('首页')} onClick={event => { event.preventDefault(); run(onHome); }}><BrandIdentity showTagline={false}/></a>
-      <nav aria-label={tr('主导航')} className={mobileNav ? 'open' : ''}>
+      <nav aria-label={tr('主导航')} className={navMotion.present ? 'open' : ''} data-nav-motion={compact && navMotion.present ? navMotion.phase : undefined} inert={compact && !mobileNav ? true : undefined}>
         <button className={!isAuthPage && !isSearchPage ? 'nav-active' : ''} onClick={() => run(onHome)}>{tr('首页')}</button>
         <button className={isSearchPage ? 'nav-active' : ''} onClick={() => run(() => onResults(''))}>{tr('乐谱')}</button>
         <button onClick={() => run(() => onResults(''))}>{tr('乐谱练习')}</button>
@@ -65,19 +68,19 @@ export function ClassroomHeader({ idPrefix = 'header', userName = '音乐同学'
       <div className="header-actions">
         <div className="dropdown-wrap language-wrap" ref={languageMenu}>
           <button className="icon-button language-trigger" aria-label={tr('语言')} title={languages.find(item => item.code === language).label} aria-expanded={menu === 'language'} aria-controls={`${idPrefix}-language-menu`} onClick={() => toggle('language')}><Globe size={23}/></button>
-          {menu === 'language' && <div className="dropdown language-menu" id={`${idPrefix}-language-menu`} role="group" aria-label={tr('语言')}>{languages.map(item => <button key={item.code} lang={item.code} aria-pressed={language === item.code} onClick={() => { setLanguage(item.code); setMenu(null); languageMenu.current?.querySelector('button')?.focus(); }}><span>{item.label}</span>{language === item.code && <Check size={16}/>}</button>)}</div>}
+          <MotionPresence show={menu === 'language'}>{menu === 'language' && <div className="dropdown language-menu" id={`${idPrefix}-language-menu`} role="group" aria-label={tr('语言')}>{languages.map(item => <button key={item.code} lang={item.code} aria-pressed={language === item.code} onClick={() => { setLanguage(item.code); setMenu(null); languageMenu.current?.querySelector('button')?.focus(); }}><span>{item.label}</span>{language === item.code && <Check size={16}/>}</button>)}</div>}</MotionPresence>
         </div>
         <div className="dropdown-wrap notification-wrap" ref={notifications}>
           <button className="icon-button notification" aria-label={tr('学习通知')} aria-expanded={menu === 'notification'} aria-controls={`${idPrefix}-notification-menu`} onClick={() => toggle('notification')}><Bell size={23}/><span>1</span></button>
-          {menu === 'notification' && <section className="dropdown notification-menu" id={`${idPrefix}-notification-menu`} aria-labelledby={`${idPrefix}-notification-heading`}>
+          <MotionPresence show={menu === 'notification'}>{menu === 'notification' && <section className="dropdown notification-menu" id={`${idPrefix}-notification-menu`} aria-labelledby={`${idPrefix}-notification-heading`}>
             <h2 id={`${idPrefix}-notification-heading`}>{tr('学习通知')}</h2>
             <div className="notification-message"><MusicNotes size={26} weight="duotone" aria-hidden="true"/><div><h3>{tr('欢迎来到谱芽岛')}</h3><p>{tr('你的音乐旅程从这里开始。试试收藏一首喜欢的曲子，完成今天的第一段练习吧。')}</p></div></div>
             <button className="notification-discover" onClick={() => run(() => onResults(''))}>{tr('发现我的第一首乐谱')}</button>
-          </section>}
+          </section>}</MotionPresence>
         </div>
         <div className="dropdown-wrap" ref={profile}>
           <button className={`profile ${signedIn ? '' : 'login-trigger'}`} title={fullName} aria-label={fullName} aria-expanded={signedIn ? menu === 'profile' : undefined} aria-controls={signedIn ? `${idPrefix}-profile-menu` : undefined} onClick={() => signedIn ? toggle('profile') : run(account.openLogin)}>{signedIn ? <img src={account.user.photoURL || assets + 'avatar-musician.png'} referrerPolicy="no-referrer" onError={event => { event.currentTarget.onerror = null; event.currentTarget.src = assets + 'avatar-musician.png'; }} alt={tr('我的头像')}/> : <UserCircle size={25}/>}<span>{signedIn ? shortenName(fullName) : fullName}</span>{signedIn && <CaretDown size={13}/>}</button>
-          {menu === 'profile' && signedIn && <div className="dropdown profile-menu" id={`${idPrefix}-profile-menu`}><strong>{tr('你好，')}{fullName}</strong><small className="account-email">{account.user.email}</small><button onClick={() => run(() => openSettings('favorites'))}><Heart size={18}/>{tr('我的收藏')}{Number.isFinite(savedCount) && `（${savedCount}）`}</button><button onClick={() => run(openSettings)}><GearSix size={18}/>{tr('设定')}</button><div className="account-menu-divider" role="separator"/><button className="account-signout" disabled={account.busy} onClick={() => run(account.logout)}><SignOut size={18}/>{tr('退出登录')}</button></div>}
+          <MotionPresence show={menu === 'profile' && signedIn}>{menu === 'profile' && signedIn && <div className="dropdown profile-menu" id={`${idPrefix}-profile-menu`}><strong>{tr('你好，')}{fullName}</strong><small className="account-email">{account.user.email}</small><button onClick={() => run(() => openSettings('favorites'))}><Heart size={18}/>{tr('我的收藏')}{Number.isFinite(savedCount) && `（${savedCount}）`}</button><button onClick={() => run(openSettings)}><GearSix size={18}/>{tr('设定')}</button><div className="account-menu-divider" role="separator"/><button className="account-signout" disabled={account.busy} onClick={() => run(account.logout)}><SignOut size={18}/>{tr('退出登录')}</button></div>}</MotionPresence>
         </div>
         <button className="icon-button mobile-toggle" aria-label={tr('展开导航')} aria-expanded={mobileNav} onClick={() => { setMenu(null); setMobileNav(previous => !previous); }}><List size={25}/></button>
       </div>

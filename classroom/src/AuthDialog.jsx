@@ -1,3 +1,5 @@
+import { lockPageScroll, restoreOverlayFocus } from './overlay-lifecycle.js';
+import { MotionPresence, MotionSwap, useMotionSurface } from './Motion.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpen, EnvelopeSimple, Eye, EyeSlash, Heart, LockKey, X } from '@phosphor-icons/react';
@@ -12,6 +14,7 @@ const assets = import.meta.env.BASE_URL + 'assets/';
 const artwork = assets + 'login/';
 export function AuthDialog({ user, busy, error, onLogin, onPasswordLogin, onPasswordReset, onRetry, onClose }) {
   useLanguage();
+  const motion = useMotionSurface('login');
   const account = useAccount();
   const [email, setEmail] = useState(''), [password, setPassword] = useState('');
   const [visiblePassword, setVisiblePassword] = useState(false), [remember, setRemember] = useState(true);
@@ -22,9 +25,8 @@ export function AuthDialog({ user, busy, error, onLogin, onPasswordLogin, onPass
   const retry = !!user && !user.isAnonymous && !!error;
 
   useEffect(() => {
-    const previous = document.activeElement, overflow = document.body.style.overflow;
+    const previous = document.activeElement, unlock = lockPageScroll(), closingRoot = page.current;
     const root = document.getElementById('root'), previousInert = root?.inert;
-    document.body.style.overflow = 'hidden';
     if (root) root.inert = true;
     page.current?.focus({ preventScroll: true });
     const keydown = event => {
@@ -48,10 +50,10 @@ export function AuthDialog({ user, busy, error, onLogin, onPasswordLogin, onPass
     };
     document.addEventListener('keydown', keydown, true);
     return () => {
-      document.body.style.overflow = overflow;
+      unlock();
       if (root) root.inert = previousInert;
       document.removeEventListener('keydown', keydown, true);
-      previous?.focus({ preventScroll: true });
+      restoreOverlayFocus(previous, closingRoot);
     };
   }, []);
 
@@ -71,7 +73,7 @@ export function AuthDialog({ user, busy, error, onLogin, onPasswordLogin, onPass
     });
   };
 
-  return createPortal(<section className="login-page" role="dialog" aria-modal="true" aria-labelledby="login-page-title" aria-busy={busy} tabIndex={-1} ref={page}>
+  return createPortal(<section {...motion} className="login-page" role="dialog" aria-modal="true" aria-labelledby="login-page-title" aria-busy={busy} tabIndex={-1} ref={page}>
     <div className="login-page-shell" inert={help ? true : undefined}>
       <ClassroomHeader idPrefix="login-header" assets={assets} isSearchPage={false} isAuthPage
         onHome={() => navigate('home')} onResults={value => navigate('scores', value)}
@@ -107,7 +109,7 @@ export function AuthDialog({ user, busy, error, onLogin, onPasswordLogin, onPass
         </section>
       </main>
     </div>
-    {help && <div className="login-help-backdrop" onPointerDown={event => { if (!busy && event.target === event.currentTarget) setHelp(null); }}><section className="login-help-dialog" role="dialog" aria-modal="true" aria-labelledby="login-help-title" ref={helpDialog} tabIndex={-1}>
+    <MotionPresence show={!!help} preset="dialog">{help && <MotionSwap motionKey={help} preset="dialog" onReady={()=>helpDialog.current?.focus({preventScroll:true})}><div className="login-help-backdrop" onPointerDown={event => { if (!busy && event.target === event.currentTarget) setHelp(null); }}><section className="login-help-dialog" role="dialog" aria-modal="true" aria-labelledby="login-help-title" ref={helpDialog} tabIndex={-1}>
       <button className="login-close" aria-label={tr('关闭')} disabled={busy} onClick={() => setHelp(null)}><X size={21}/></button>
       <h2 id="login-help-title">{tr(help === 'reset' ? '找回密码' : '服务条款')}</h2>
       {help === 'reset' ? <form onSubmit={async event => { event.preventDefault(); setPassword(''); setResetSent(await onPasswordReset(email)); }}>
@@ -117,6 +119,6 @@ export function AuthDialog({ user, busy, error, onLogin, onPasswordLogin, onPass
         {resetSent && <p className="login-message" role="status">{tr('如该邮箱支持密码登录，你会收到密码重置邮件。')}</p>}
         <button className="login-submit" disabled={busy || resetSent}>{tr(busy ? '正在发送…' : resetSent ? '邮件已发送' : '发送重置邮件')}</button>
       </form> : <div className="login-terms"><p>{tr('谱芽岛目前提供音乐学习体验演示，部分乐谱、社区内容和展示数据为示例。')}</p><p>{tr('登录用于关联账号、收藏和学习进度；请妥善保管账号，并仅上传或使用你有权使用的内容。')}</p><p>{tr('“记住我”会在此浏览器保留登录状态；不勾选时，登录状态仅在当前会话内保留。')}</p><p>{tr('此处为演示使用说明，正式服务条款以网站后续公布的版本为准。')}</p><button className="login-submit" onClick={() => setHelp(null)}>{tr('返回登录')}</button></div>}
-    </section></div>}
+    </section></div></MotionSwap>}</MotionPresence>
   </section>, document.body);
 }

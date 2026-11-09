@@ -284,3 +284,8 @@ Database integration must preserve the homepage community's existing title and c
 ## Preserve all interfaces during data integration
 
 Keep the existing header, hero, shared footer, search-card layout and responsive breakpoints, arrangement controls, discussion-card anatomy, practice toolbar and account-settings shell when connecting data sources. Preserve the latest user-approved button fixes and all pending design edits. Data changes may change counts and empty states; retain the original icon/statistic slots and use clear unavailable values instead of fabricated activity or ratings. Verify each affected surface against a pre-change render before delivery.
+
+
+## Coordinated opening and closing motion
+
+Animate both entry and exit for routes, dialogs, login/help, account sections, native binding dialogs, dropdowns, search suggestions, mobile navigation, practice controls and folder disclosures/editors. Keep motion quiet and consistent: a short page drift, a restrained dialog lift/scale, and a small menu reveal, with roughly 160–300ms durations. Preserve all existing layout, colors and illustrations. Retain exiting content until it finishes, make it inert immediately, handle rapid reversals safely, and respect both the site and OS reduced-motion preferences without a lingering exit wait.

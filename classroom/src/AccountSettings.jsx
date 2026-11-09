@@ -1,3 +1,5 @@
+import { lockPageScroll, restoreOverlayFocus } from './overlay-lifecycle.js';
+import { MotionSwap, useMotionSurface } from './Motion.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { BookOpen, Camera, CaretRight, Check, ClockCounterClockwise, GoogleLogo, Heart, SignIn, UserCircle, X } from '@phosphor-icons/react';
@@ -24,6 +26,7 @@ const sections = [
 const providerNames = { 'google.com': 'Google', 'github.com': 'GitHub', 'apple.com': 'Apple', 'phone': '手机号码', 'password': '邮箱' };
 
 export function AccountSettings({ user, onClose, returnFocus, onSaveProfile, bindings, initialSection = 'profile' }) {
+  const motion = useMotionSurface('dialog');
   const language = useLanguage(), dialog = useRef(null), close = useRef(onClose), content = useRef(null);
   const [favorites, setFavorites] = useCloudState('favorites', []);
   const [videos, setVideos] = useMediaFavorites(user.uid, 'video');
@@ -108,8 +111,7 @@ export function AccountSettings({ user, onClose, returnFocus, onSaveProfile, bin
     finally { savePending.current = false; setSaving(false); finishAction(success); }
   };
   useEffect(() => {
-    const overflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
+    const unlock = lockPageScroll(), closingRoot = dialog.current;
     dialog.current?.focus();
     const keydown = event => {
       if (event.key === 'Escape') { event.preventDefault(); close.current(); }
@@ -121,12 +123,12 @@ export function AccountSettings({ user, onClose, returnFocus, onSaveProfile, bin
     };
     document.addEventListener('keydown', keydown);
     return () => {
-      document.body.style.overflow = overflow;
+      unlock();
       document.removeEventListener('keydown', keydown);
-      returnFocus?.focus();
+      restoreOverlayFocus(returnFocus, closingRoot);
     };
   }, [returnFocus]);
-  return createPortal(<div className="account-backdrop settings-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) requestClose(); }}>
+  return createPortal(<div {...motion} className="account-backdrop settings-backdrop" onPointerDown={event => { if (event.target === event.currentTarget) requestClose(); }}>
     <section className={`account-settings${section === 'recent' ? ' account-settings-recent' : ''}`} role="dialog" aria-modal="true" aria-labelledby="account-settings-title" tabIndex={-1} ref={dialog}>
       <aside className="settings-sidebar">
         <button type="button" className="settings-identity" aria-label={`${name} · ${tr('账号资料')}`} aria-controls="settings-content" onClick={() => selectSection('profile')}>
@@ -146,7 +148,7 @@ export function AccountSettings({ user, onClose, returnFocus, onSaveProfile, bin
       <div className="settings-workspace">
         <header className="settings-topbar"><div><span id="account-settings-title">{tr('账号设定')}</span><span className="settings-breadcrumb">/</span><strong>{tr(current.title)}</strong></div><button className="settings-close" aria-label={tr('关闭账号设定')} disabled={saving || bindingBusy} onClick={requestClose}><X size={20}/></button></header>
         <div className="settings-scroll" ref={content}>
-          <div className={`settings-content${section === 'profile' ? ' settings-profile-content' : section === 'recent' ? ' settings-recent-content' : section === 'favorites' ? ' settings-favorites-content' : ''}`} id="settings-content" key={section}>
+          <MotionSwap motionKey={section}><div className={`settings-content${section === 'profile' ? ' settings-profile-content' : section === 'recent' ? ' settings-recent-content' : section === 'favorites' ? ' settings-favorites-content' : ''}`} id="settings-content" key={section}>
             <div className="settings-page-heading"><h2>{tr(current.title)}</h2>
             <p className="settings-description">{tr(section === 'favorites' ? '喜欢的歌曲，随时回来继续练习。' : section === 'scores' ? '收藏编配、重拾练习，让你的乐谱井井有条。' : section === 'recent' ? '找回刚刚听见、看过的旋律。' : section === 'profile' ? '让音乐伙伴认识你。' : section === 'security' ? '查看当前会话与此浏览器保存的成功登录记录。' : '选择你习惯的语言，让每一次练习更自在。')}</p>{section === 'profile' && <img className="settings-profile-art" src={import.meta.env.BASE_URL + 'assets/account-settings/score-sprout.png'} alt="" aria-hidden="true"/>}</div>
             {section === 'favorites' && <FavoritesLibrary collections={{ score: favorites, video: videos, course: courses, work: works }} setCollections={{ score: setFavorites, video: setVideos, course: setCourses, work: setWorks }} entries={entries} folders={folders} playlists={playlists} setPlaylists={setPlaylists} active={favoriteFolder} setActive={selectFavoriteFolder} editor={playlistEditor} setEditor={setPlaylistEditor} onClose={onClose}/>}
@@ -173,7 +175,7 @@ export function AccountSettings({ user, onClose, returnFocus, onSaveProfile, bin
             </div>}
             {section === 'security' && <LoginHistory uid={user.uid}/>}
 
-          </div>
+          </div></MotionSwap>
         </div>
       </div>
     </section>

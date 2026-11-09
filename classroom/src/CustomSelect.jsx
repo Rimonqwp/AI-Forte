@@ -1,3 +1,4 @@
+import { useMotionPresence, useMotionSurface } from './Motion.jsx';
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { CaretDown, Check } from '@phosphor-icons/react';
 import './custom-select.css';
@@ -13,6 +14,9 @@ export function CustomSelect({ id, label, options, value, defaultValue, onChange
   const selectedValue = value === undefined ? internalValue : value;
   const selected = items.find(item => item.value === selectedValue);
   const [open, setOpen] = useState(false), [active, setActive] = useState(-1);
+  const presence = useMotionPresence(open);
+  const parentMotion = useMotionSurface('menu');
+  const closing = !open || parentMotion['data-motion-state'] === 'exit';
   const enabled = items.map((item, index) => item.disabled ? -1 : index).filter(index => index >= 0);
   const close = () => setOpen(false);
   const choose = index => {
@@ -29,7 +33,7 @@ export function CustomSelect({ id, label, options, value, defaultValue, onChange
   };
 
   useLayoutEffect(() => {
-    if (!open) return;
+    if (!presence.present) return;
     const popup = panel.current;
     popup.showPopover?.();
     const place = () => {
@@ -59,7 +63,7 @@ export function CustomSelect({ id, label, options, value, defaultValue, onChange
       window.visualViewport?.removeEventListener('resize', place);
       window.visualViewport?.removeEventListener('scroll', place);
     };
-  }, [open]);
+  }, [presence.present]);
   useEffect(() => {
     if (open) panel.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({ block: 'nearest' });
   }, [open, active]);
@@ -106,7 +110,7 @@ export function CustomSelect({ id, label, options, value, defaultValue, onChange
         if (match !== undefined) setActive(match);
       }
     }}><span>{selected?.label ?? placeholder}</span><CaretDown size={14} aria-hidden="true"/></button>
-    {open && <span ref={panel} id={`${controlId}-options`} popover="manual" role="listbox" aria-label={label} className={`custom-select-menu ${className}`} onPointerDown={event => event.preventDefault()} onClick={event => { event.preventDefault(); event.stopPropagation(); }}>
+    {presence.present && <span data-motion="menu" data-motion-state={closing ? 'exit' : presence.phase} inert={closing} aria-hidden={closing || undefined} ref={panel} id={`${controlId}-options`} popover="manual" role="listbox" aria-label={label} className={`custom-select-menu ${className}`} onPointerDown={event => event.preventDefault()} onClick={event => { event.preventDefault(); event.stopPropagation(); }}>
       {items.map((item, index) => <button key={item.value} id={`${controlId}-option-${index}`} type="button" role="option" tabIndex={-1} data-index={index} aria-selected={item.value === selectedValue} disabled={item.disabled} className={`custom-select-option ${active === index ? 'is-active' : ''}`} onPointerMove={() => !item.disabled && setActive(index)} onClick={() => choose(index)}><span>{item.label}</span>{item.value === selectedValue && <Check size={16} aria-hidden="true"/>}</button>)}
     </span>}
   </span>;

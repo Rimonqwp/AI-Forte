@@ -1,3 +1,4 @@
+import { MotionPresence, useMotionPresence, useMotionSurface } from './Motion.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { ChartBar, CheckSquare, CaretDown, CaretRight, DotsThree, Fire, Folder, FolderOpen, GraduationCap, Guitar, Heart, ImageSquare, ListBullets, MusicNotes, PianoKeys, Play, Plus, Star, User, Video, X } from '@phosphor-icons/react';
 import { consecutiveDays, usePracticeTime } from './favorites-store.js';
@@ -18,20 +19,14 @@ function scoreImageFallback(event, id, failed = () => {}) {
 }
 
 export function FavoritesSidebar({ expanded, folders, entries, active, onSelect }) {
-  const [present, setPresent] = useState(expanded);
+  const presence = useMotionPresence(expanded, 280);
   const [more, setMore] = useState(false);
-  useEffect(() => {
-    if (expanded) { setPresent(true); return; }
-    if (!present) return;
-    const timer = setTimeout(() => setPresent(false), 280);
-    return () => clearTimeout(timer);
-  }, [expanded, present]);
   useEffect(() => { if (folders.findIndex(item => item.id === active) >= 6) setMore(true); }, [active, folders.length]);
-  if (!expanded && !present) return null;
+  if (!presence.present) return null;
   return <div className={`favorites-sidebar-disclosure${expanded ? ' is-expanded' : ''}`} id="favorites-folders" inert={!expanded} aria-hidden={!expanded || undefined}><div className="favorites-sidebar-clip"><div className="favorites-sidebar">
-    {(more ? folders : folders.slice(0, 6)).map(item => {
+    {folders.map((item, index) => {
       const Icon = item.id === 'default' ? Heart : item.id === active ? FolderOpen : Folder;
-      return <button key={item.id} className="favorites-folder-link" aria-current={active === item.id ? 'page' : undefined} onClick={() => onSelect(item.id)}><Icon size={20}/><strong>{item.system ? tr(item.name) : item.name}</strong><span>{folderEntries(item, entries).length}</span></button>;
+      return <MotionPresence key={item.id} show={more || index < 6} preset="panel"><button className="favorites-folder-link" aria-current={active === item.id ? 'page' : undefined} onClick={() => onSelect(item.id)}><Icon size={20}/><strong>{item.system ? tr(item.name) : item.name}</strong><span>{folderEntries(item, entries).length}</span></button></MotionPresence>;
     })}
     {folders.length > 6 && <button className="favorites-folders-more" aria-expanded={more} onClick={() => setMore(!more)}>{tr(more ? '收起更多' : '展开更多')}<CaretDown size={13} style={{ transform: more ? 'rotate(180deg)' : undefined }}/></button>}
   </div></div></div>;
@@ -48,10 +43,11 @@ export function MusicFootprint({ uid, count }) {
 }
 
 function FolderCard({ item, entries, active, onSelect, onMenu, menuOpen, onEdit }) {
+  const motion = useMotionSurface('panel');
   const cover = folderCover(item, entries), [failed, setFailed] = useState(false);
   useEffect(() => setFailed(false), [cover?.src]);
   const name = item.system ? tr(item.name) : item.name;
-  return <article className={`favorite-playlist${active ? ' is-active' : ''}`}>
+  return <article {...motion} className={`favorite-playlist${active ? ' is-active' : ''}`}>
     <button className="favorite-playlist-open" onClick={onSelect} aria-label={`${tr('打开收藏夹')}：${name}`} aria-pressed={active}>
       <span className={`favorite-playlist-image${!cover || failed ? ' is-empty' : cover.kind === 'score' ? '' : ' is-art-only'}`}>
         {cover && !failed ? <img src={cover.src} alt="" onError={event => cover.kind === 'score' ? scoreImageFallback(event, entries.find(entry => entry.kind === 'score')?.id, () => setFailed(true)) : setFailed(true)}/> : <Folder size={42} weight="thin" aria-hidden="true"/>}
@@ -59,7 +55,7 @@ function FolderCard({ item, entries, active, onSelect, onMenu, menuOpen, onEdit 
       <strong>{name}</strong><span><MusicNotes size={15}/>{entries.length} {tr(entries.every(entry => entry.kind === 'score') && entries.length ? '首' : '项')}</span>
     </button>
     <button className="favorite-playlist-menu" aria-label={`${tr('收藏夹选项')}：${name}`} aria-expanded={menuOpen} onClick={onMenu}><DotsThree size={22} weight="bold"/></button>
-    {menuOpen && <div className="favorite-playlist-popover"><button onClick={onSelect}>{tr('查看收藏夹')}</button>{!item.system && <button onClick={onEdit}>{tr('编辑收藏夹')}</button>}</div>}
+    <MotionPresence show={menuOpen}>{menuOpen && <div className="favorite-playlist-popover"><button onClick={onSelect}>{tr('查看收藏夹')}</button>{!item.system && <button onClick={onEdit}>{tr('编辑收藏夹')}</button>}</div>}</MotionPresence>
   </article>;
 }
 
@@ -177,14 +173,14 @@ export function FavoritesLibrary({ collections, setCollections, entries, folders
       <h3 id="favorite-playlists-heading"><ListBullets size={27}/><span className="favorites-heading-label">{tr('我的收藏夹')}</span><small>{tr('共')} {folders.length} {tr('个')}</small></h3>
       <div className="favorites-top-actions">{folders.length > 5 && <button className="favorites-section-more" onClick={() => setExpanded(!expanded)}>{tr(expanded ? '收起收藏夹' : '查看全部')}<CaretRight size={16}/></button>}<button ref={manageButton} className="favorites-manage" aria-pressed={managing} aria-controls={managing ? 'favorites-batch-island' : undefined} disabled={(!managing && !source.length) || phase === 'is-leaving'} onClick={() => { if (managing) exitManaging(); else { setManaging(true); setSelected([]); } }}><CheckSquare size={17}/>{tr(managing ? '完成管理' : '批量管理')}</button><button className="favorites-create" ref={createButton} onClick={() => setEditor({})}><Plus size={24}/>{tr('创建收藏夹')}</button></div>
     </div>
-    {editor && <form className="favorites-editor" onSubmit={saveFolder} aria-label={tr(editor.id ? '编辑收藏夹' : '创建收藏夹')}>
+    <MotionPresence show={!!editor} preset="panel">{editor && <form className="favorites-editor" onSubmit={saveFolder} aria-label={tr(editor.id ? '编辑收藏夹' : '创建收藏夹')}>
       <label htmlFor="favorite-folder-name">{tr('收藏夹名称')}</label><input id="favorite-folder-name" ref={nameInput} maxLength={30} placeholder={tr('输入收藏夹名称')} value={name} onChange={event => { setName(event.target.value); setNameError(''); }} aria-invalid={!!nameError} aria-describedby={nameError ? 'favorite-folder-error' : undefined}/>
       <div className="favorites-cover-editor" aria-busy={readingCover}><span className="favorites-cover-preview">{coverImage ? <img src={coverImage} alt={tr('收藏夹封面预览')}/> : <ImageSquare size={30}/>}</span><div><strong>{tr('封面图片（可选）')}</strong><p>{tr('未上传时，使用收藏夹内第一首乐谱的图片。')}</p><div className="favorites-cover-actions"><button type="button" disabled={readingCover} onClick={() => coverInput.current?.click()}>{tr(readingCover ? '正在读取…' : coverImage ? '更换图片' : '上传图片')}</button>{coverImage && <button type="button" disabled={readingCover} onClick={() => { setCoverImage(null); setCoverError(''); }}>{tr('移除封面')}</button>}</div></div><input ref={coverInput} type="file" accept="image/jpeg,image/png,image/webp" aria-label={tr('选择收藏夹封面')} onChange={chooseCover} hidden/>{coverError && <p className="favorites-cover-error" role="alert">{tr(coverError)}</p>}</div>
       <div className="favorites-editor-actions"><button className="favorites-create" type="submit" disabled={readingCover}>{tr('保存')}</button><button type="button" onClick={closeEditor}>{tr('取消')}</button></div>{nameError && <p id="favorite-folder-error" role="alert">{tr(nameError)}</p>}
-    </form>}
+    </form>}</MotionPresence>
     {notice && <div className="favorites-notice" role="status">{notice}<button aria-label={tr('关闭提示')} onClick={() => setNotice('')}><X size={15}/></button></div>}
     <section className="favorites-playlists-section" aria-labelledby="favorite-playlists-heading">
-      <div className="favorites-playlists" ref={gallery}>{(expanded ? folders : folders.slice(0, 5)).map(item => <FolderCard key={item.id} item={item} entries={folderEntries(item, entries)} active={item.id === active} onSelect={() => { setActive(item.id); setMenu(null); }} onMenu={() => setMenu(menu === item.id ? null : item.id)} menuOpen={menu === item.id} onEdit={() => { setEditor({ id: item.id }); setMenu(null); }}/>)}</div>
+      <div className="favorites-playlists" ref={gallery}>{folders.map((item, index) => <MotionPresence key={item.id} show={expanded || index < 5}><FolderCard item={item} entries={folderEntries(item, entries)} active={item.id === active} onSelect={() => { setActive(item.id); setMenu(null); }} onMenu={() => setMenu(menu === item.id ? null : item.id)} menuOpen={menu === item.id} onEdit={() => { setEditor({ id: item.id }); setMenu(null); }}/></MotionPresence>)}</div>
     </section>
     <section key={current.id} className={`favorites-scores-section favorites-folder-content ${phase}`} aria-labelledby="favorite-scores-heading" aria-busy={phase === 'is-leaving'} onAnimationEnd={event => { if (event.target === event.currentTarget && phase === 'is-entering') finishTransition(); }}>
       <div className="favorites-section-heading favorites-scores-heading"><h3 id="favorite-scores-heading"><MusicNotes size={29}/>{current.id === 'default' ? tr(scoresOnly ? '最近收藏的乐谱' : '最近收藏') : current.system ? tr(current.name) : current.name}<small>{tr('共')} {source.length} {tr(scoresOnly ? '首' : '项')}</small></h3>{scoresOnly && <><div className="favorites-score-filters" role="group" aria-label={tr('收藏乐谱类型')}>{['全部', '五线谱', '简谱', '和弦谱'].map(item => <button key={item} aria-pressed={type === item} onClick={() => { setType(item); setSelected([]); }}>{tr(item)}</button>)}</div><button className="favorites-section-more favorites-more-scores" onClick={browse}>{tr('更多乐谱')}<CaretRight size={16}/></button></>}</div>

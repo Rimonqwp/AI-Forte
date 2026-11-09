@@ -1,3 +1,4 @@
+import { MotionPresence } from './Motion.jsx';
 import { useContentSearch } from './useContentSearch.js';
 import { tr, useLanguage } from './language.js';
 import React, { useEffect, useRef, useState } from 'react';
@@ -141,7 +142,7 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
         }}><X size={15}/></button>}
         <button className="coral-button" type="submit">{tr("搜索")}</button>
       </form>
-      {expanded && <div className="search-suggestions" aria-label={tr("搜索建议")}>
+      <MotionPresence show={expanded}>{expanded && <div className="search-suggestions" aria-label={tr("搜索建议")}>
         <section className="suggestion-section" aria-labelledby="popular-search-heading">
           <div className="suggestion-heading"><h3 id="popular-search-heading"><Fire size={17} weight="duotone"/>{tr("热门搜索")}</h3><button className="suggestion-close" aria-label={tr("关闭搜索建议")} onClick={() => setExpanded(false)}><X size={17}/></button></div>
           <div className="suggestion-chips popular-chips">{popularSearches.map((text, index) => <button key={text} onClick={() => submit(text)}><span>{index + 1}</span>{text}</button>)}</div>
@@ -169,7 +170,7 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
           {isLink ? <button className="search-link-action" onClick={() => submit(term)}><Link size={19}/><span>{tr("已识别音乐链接")}<small>{tr("继续前往旋律转谱工作台")}</small></span><CaretRight size={16}/></button> : !search.loading && !search.error && !results.length && <p className="search-no-results" role="status">{tr("没有找到相关乐谱，试试其他歌曲名、歌手或乐器")}</p>}
           {search.error && <p role="alert">{search.error}<button type="button" onClick={search.retry}>重试</button></p>}
         </section>}
-      </div>}
+      </div>}</MotionPresence>
     </div>
     <p className="search-help">{tr("支持歌曲名、歌手、乐器或粘贴音乐链接（如 YouTube / Bilibili 等）")}</p>
   </div>;
