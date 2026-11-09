@@ -1,0 +1,684 @@
+"""Fingerstyle guitar arrangement from a MuScriptor transcription.
+
+The melody keeps the sung pitches (or the lead instrument's top line between phrases); bass and inner
+notes are arranged from an estimated diatonic chord per half bar. Techniques (harmonics, legato,
+vibrato, between-phrase ornaments) are added by rules and then each is a candidate that the
+arranging model may keep or drop. Every version is re-checked by the independent playability check.
+"""
+import collections
+import copy
+import itertools
+from dataclasses import dataclass
+
+import guitarpro as gp
+import mido
+
+from .playability import HARMONIC_INTERVAL, LEGATO, check, hand_shapes, shift_needs, summary
+
+OPEN = {1: 64, 2: 59, 3: 55, 4: 50, 5: 45, 6: 40}
+VELOCITY = {'melody': 95, 'bass': 63, 'fill': 63, 'ornament': 63}  # Per voice, so MIDI and GP5 agree.
+EVENT_FIELDS = ('step', 'string', 'fret', 'pitch', 'role', 'steps', 'source', 'tech', 'vibrato')
+
+
+class ArrangeError(Exception):
+    pass
+
+
+@dataclass
+class Grid:
+    bpm: float
+    t0: float
+    chords: dict  # name -> (root, third, fifth) pitch classes
+    tonic: str
+
+    @property
+    def step(self):
+        return 60/self.bpm/4
+
+    def to_step(self, t):
+        return round((t-self.t0)/self.step)
+
+
+def is_bass(instrument):
+    return 'bass' in instrument
+
+
+def build_melody(notes, g):
+    """Sung notes where there is singing; elsewhere the top line of the other pitched instruments."""
+    voice = sorted((n for n in notes if n['instrument'] == 'voice'), key=lambda n: n['start'])
+    octave = 0
+    if voice:
+        median = sorted(n['pitch'] for n in voice)[len(voice)//2]
+        # A low (or very high) voice is moved by octaves so the tune sits above the bass on the guitar.
+        if median < 60: octave = 12
+        elif median > 79: octave = -12
+    zones = []
+    for n in voice:
+        if zones and n['start']-zones[-1][1] < 3.:
+            zones[-1][1] = n['end']
+        else:
+            zones.append([n['start'], n['end']])
+    picked = {}
+    for n in voice:
+        step = g.to_step(n['start'])
+        pitch = n['pitch']+octave
+        if step not in picked or pitch > picked[step]['pitch']:
+            picked[step] = {'step': step, 'pitch': pitch, 'end': g.to_step(n['end']), 'source': 'voice'}
+    lead = {}
+    for n in notes:
+        if n['instrument'] in ('drums', 'voice') or is_bass(n['instrument']):
+            continue
+        if any(a-.2 <= n['start'] <= b+.2 for a, b in zones):
+            continue
+        step = g.to_step(n['start'])
+        pitch = n['pitch']
+        while pitch > 76: pitch -= 12
+        while pitch < 55: pitch += 12
+        if step not in lead or pitch > lead[step]['pitch']:
+            lead[step] = {'step': step, 'pitch': pitch, 'end': g.to_step(n['end']), 'source': n['instrument']}
+    last = -9
+    for step in sorted(lead):
+        # An eighth-note grid keeps instrumental passages plain enough to play under the hand.
+        if step-last >= 2:
+            picked[step] = lead[step]
+            last = step
+    melody = [picked[s] for s in sorted(picked) if s >= 0]
+    if len(melody) < 8:
+        raise ArrangeError('没有识别到足够的旋律音，无法编配。')
+    for a, b in zip(melody, melody[1:]):
+        a['end'] = b['step'] if b['step']-a['step'] <= 16 else max(a['end'], a['step']+1)
+    melody[-1]['end'] = max(melody[-1]['end'], melody[-1]['step']+1)
+    return melody, {'octave_shift': octave, 'voice_notes': sum(m['source'] == 'voice' for m in melody),
+                    'instrument_notes': sum(m['source'] != 'voice' for m in melody)}
+
+
+def estimate_chords(notes, bars, g):
+    """Best diatonic triad per half bar from everything except drums, with a little inertia."""
+    chords = []
+    previous = g.tonic if g.tonic in g.chords else next(iter(g.chords))
+    for half in range(bars*2):
+        a, b = g.t0+half*8*g.step, g.t0+(half+1)*8*g.step
+        weight = collections.Counter()
+        root_weight = collections.Counter()
+        for n in notes:
+            if n['instrument'] == 'drums': continue
+            overlap = min(n['end'], b)-max(n['start'], a)
+            if overlap <= 0: continue
+            bass = is_bass(n['instrument']) and n['pitch'] < 60
+            factor = .5 if n['instrument'] == 'voice' else 3. if bass else .5 if is_bass(n['instrument']) else 1.
+            weight[n['pitch'] % 12] += overlap*factor
+            if bass:
+                root_weight[n['pitch'] % 12] += overlap
+
+        def score(name):
+            tones = g.chords[name]
+            return (sum(v for k, v in weight.items() if k in tones)-.6*sum(v for k, v in weight.items() if k not in tones)
+                    +2.*root_weight[tones[0]]+.15*(name == previous))
+        current = max(g.chords, key=score) if weight else previous
+        chords.append(current)
+        previous = current
+    return chords
+
+
+def build_events(melody, chords, capo, notes, g):
+    """Candidate notes per step: melody first, bass on beats 1 and 3, an inner note on beats 2 and 4."""
+    low = 40+capo
+    first, last = melody[0]['step'], melody[-1]['end']
+    bass_notes = {}
+    for n in notes:
+        if is_bass(n['instrument']) and n['pitch'] < 60:
+            bass_notes.setdefault(g.to_step(n['start']), n['pitch'] % 12)
+    events = collections.defaultdict(list)
+    for m in melody:
+        events[m['step']].append({'role': 'melody', 'pitch': m['pitch'], 'end': m['end'], 'source': m['source']})
+    sounding = {}
+    for m in melody:
+        for s in range(m['step'], m['end']):
+            sounding[s] = m['pitch']
+    for half, name in enumerate(chords):
+        step = half*8
+        if step+8 < first or step > last: continue
+        tones = g.chords[name]
+        pc = bass_notes.get(step, tones[0])
+        if pc not in tones: pc = tones[0]
+        pitch = low+((pc-low) % 12)
+        events[step].append({'role': 'bass', 'pitch': pitch, 'end': step+8, 'chord': name})
+        fill_step = step+4
+        ceiling = sounding.get(fill_step, 200)-3
+        options = [low+12+((t-(low+12)) % 12) for t in tones[1:]]
+        options = [p for p in options if p <= ceiling]
+        if options:
+            events[fill_step].append({'role': 'fill', 'pitch': min(options, key=lambda p: abs(p-57)), 'end': fill_step+4})
+    return events
+
+
+def placements(pitch, capo, role):
+    result = []
+    for string, tuned in OPEN.items():
+        fret = pitch-tuned-capo
+        if not 0 <= fret <= 15: continue
+        # Accompaniment stays low on the neck: bass on strings 4-6, inner notes on strings 2-5.
+        if role == 'bass' and (string < 4 or fret > 7): continue
+        if role == 'fill' and (not 2 <= string <= 5 or fret > 7): continue
+        result.append((string, fret))
+    return result
+
+
+PENALTY = {'bass': 8., 'fill': 2.5}
+
+
+def candidates(group, capo):
+    """Every playable way to place this step's notes; only bass and fill may be left out."""
+    melody = [n for n in group if n['role'] == 'melody']
+    others = [n for n in group if n['role'] != 'melody']
+    found = []
+    for keep in itertools.product(*[(True, False)]*len(others)):
+        chosen = melody+[n for n, k in zip(others, keep) if k]
+        cost = sum(PENALTY[n['role']] for n, k in zip(others, keep) if not k)
+        for spots in itertools.product(*[placements(n['pitch'], capo, n['role']) for n in chosen]):
+            if len({s for s, _ in spots}) != len(spots): continue
+            # Higher pitch stays on a higher string, so the hands never cross.
+            order = sorted(zip(chosen, spots), key=lambda x: -x[0]['pitch'])
+            if any(a[1][0] >= b[1][0] for a, b in zip(order, order[1:])): continue
+            if not hand_shapes(list(spots), capo): continue
+            own = cost
+            for n, (string, fret) in zip(chosen, spots):
+                own += .06*fret+.2*max(0, fret-7)
+                if n['role'] == 'melody': own += .5*max(0, string-3)
+            found.append((own, tuple(spots), tuple(chosen)))
+    return found
+
+
+def solve(events, capo, g):
+    """Global fingering by dynamic programming: minimise hand travel, never exceed the shift limits."""
+    states = {None: (0., None, None, None)}
+    layers = []
+    previous_step = None
+    for step in sorted(events):
+        options = candidates(events[step], capo)
+        if not options:
+            return None
+        dt = (step-previous_step)*g.step if previous_step is not None else 9.
+        layer = {}
+        for own, spots, chosen in options:
+            fretted = [f for _, f in spots if f]
+            position = min(fretted) if fretted else None
+            for key, (cost, last_position, _, _) in states.items():
+                moved = abs(position-last_position) if position is not None and last_position is not None else 0
+                if dt < shift_needs(moved): continue
+                carried = position if position is not None else last_position
+                new_key = (spots, carried)
+                total = cost+own+2*moved
+                if new_key not in layer or total < layer[new_key][0]:
+                    layer[new_key] = (total, carried, key, chosen)
+        if not layer:
+            return None
+        layers.append((step, layer))
+        states = layer
+        previous_step = step
+    key = min(states, key=lambda k: states[k][0])
+    total = states[key][0]
+    placed = []
+    for step, layer in reversed(layers):
+        _, _, back, chosen = layer[key]
+        for n, (string, fret) in zip(chosen, key[0]):
+            placed.append({'step': step, 'string': string, 'fret': fret, 'pitch': n['pitch'], 'role': n['role'],
+                           'end': n['end'], 'source': n.get('source'), 'tech': None, 'vibrato': False})
+        key = back
+    placed.sort(key=lambda e: (e['step'], e['string']))
+    return total, placed
+
+
+def resolve_sustain(placed, capo, release_at=frozenset()):
+    """Let notes ring only while the hand can still hold them; a note stops when its string is reused."""
+    for e in placed:
+        e['steps'] = max(1, e['end']-e['step'])
+    by_step = collections.defaultdict(list)
+    for e in placed:
+        by_step[e['step']].append(e)
+    active = []
+    for step in sorted(by_step):
+        active = [e for e in active if e['step']+e['steps'] > step]
+        new = by_step[step]
+        taken = {e['string'] for e in new}
+        for e in list(active):
+            if e['string'] in taken:
+                e['steps'] = step-e['step']; active.remove(e)
+        if step in release_at:
+            for e in active: e['steps'] = step-e['step']
+            active = []
+        # A ringing harmonic needs no finger, so it never blocks a shape.
+        held = [e for e in active if e['tech'] != 'harmonic']
+        # Release the least important held notes until the shape is legal.
+        for e in sorted(held, key=lambda x: {'ornament': 0, 'fill': 0, 'bass': 1, 'melody': 2}[x['role']]):
+            if hand_shapes([(x['string'], x['fret']) for x in held+new], capo):
+                break
+            e['steps'] = step-e['step']; active.remove(e); held.remove(e)
+        active += new
+    return placed
+
+
+def nearest_fretted(placed, step, direction, g):
+    """Closest fretted attack before (-1) or after (+1) a step, as (seconds away, fret)."""
+    options = [e for e in placed if e['fret'] and (e['step']-step)*direction > 0]
+    if not options:
+        return None
+    e = min(options, key=lambda x: abs(x['step']-step))
+    return abs(e['step']-step)*g.step, e['fret']
+
+
+def add_harmonics(placed, capo, g, limit=14):
+    """Turn phrase-ending melody notes into natural harmonics when the same pitch exists on an open string."""
+    melody = [e for e in placed if e['role'] == 'melody']
+    last = -99
+    count = 0
+    for a, b in zip(melody, melody[1:]+[None]):
+        if count >= limit or (b and b['step']-a['step'] < 4) or a['step']-last < 16:
+            continue
+        others = [e for e in placed if e['step'] == a['step'] and e is not a]
+        if any(e['fret'] > 0 for e in others):
+            continue
+        options = [(s, fret) for fret, interval in sorted(HARMONIC_INTERVAL.items(), reverse=True) for s in (1, 2, 3, 4, 5)
+                   if OPEN[s]+capo+interval == a['pitch'] and all(e['string'] != s for e in others)]
+        around = [x for x in (nearest_fretted(placed, a['step'], -1, g), nearest_fretted(placed, a['step'], 1, g)) if x]
+        options = [o for o in options if all(dt >= shift_needs(abs(o[1]-fret)) for dt, fret in around)]
+        if options:
+            a['plain'] = (a['string'], a['fret'])
+            a['string'], a['fret'] = min(options, key=lambda o: sum(abs(o[1]-fret) for _, fret in around))
+            a['tech'] = 'harmonic'
+            a['end'] = min(a['end'], a['step']+12)
+            last = a['step']
+            count += 1
+
+
+def add_ornaments(placed, chords, capo, g):
+    """In melody rests of at least three eighths, add up to three rising chord tones on the top strings."""
+    melody = [e for e in placed if e['role'] == 'melody']
+    attacks = {e['step'] for e in placed}
+    added = []
+    for a, b in zip(melody, melody[1:]):
+        if b['step']-a['step'] < 6:
+            continue
+        floor = 0
+        count = 0
+        start = a['step']+2+a['step'] % 2
+        for step in range(start, b['step']-1, 2):
+            if count == 3 or step in attacks or step//8 >= len(chords):
+                continue
+            tones = g.chords[chords[step//8]]
+            ringing = a if a['step']+a['steps' if 'steps' in a else 'end']-(0 if 'steps' in a else a['step']) > step else None
+            options = []
+            for string in (4, 3, 2, 1):
+                for fret in range(0, 4):
+                    pitch = OPEN[string]+capo+fret
+                    if pitch % 12 not in tones or pitch <= floor or pitch > 72:
+                        continue
+                    if ringing and (ringing['string'] == string or (ringing['fret'] and fret and abs(ringing['fret']-fret) > 3)):
+                        continue
+                    options.append((fret > 0, pitch, string, fret))
+            if options:
+                _, pitch, string, fret = min(options)
+                added.append({'step': step, 'string': string, 'fret': fret, 'pitch': pitch, 'role': 'ornament',
+                              'end': step+2, 'source': None, 'tech': None, 'vibrato': False})
+                floor = pitch
+                count += 1
+    placed += added
+    placed.sort(key=lambda e: (e['step'], e['string']))
+
+
+def add_legato(placed, blocked):
+    """Slides, hammer-ons and pull-offs between neighbouring melody notes on one string."""
+    for e in placed:
+        if e['tech'] in LEGATO: e['tech'] = None
+        e['vibrato'] = False
+    melody = [e for e in placed if e['role'] == 'melody']
+    per_bar = collections.Counter()
+    use_slide = True
+    sources = set()
+    for a, b in zip(melody, melody[1:]):
+        gap = b['step']-a['step']
+        delta = b['fret']-a['fret']
+        if b['step'] in blocked or a['tech'] or b['tech'] or id(a) in sources or per_bar[b['step']//16] >= 2:
+            continue
+        if a['string'] != b['string'] or a['step']+a['steps'] != b['step'] or not 2 <= gap <= 4 or not 1 <= abs(delta) <= 4:
+            continue
+        if any(e['step'] == b['step'] and e is not b for e in placed):
+            continue
+        held = [e for e in placed if e is not a and e is not b and e['step'] < b['step'] < e['step']+e['steps'] and e['fret'] > 0 and e['tech'] != 'harmonic']
+        if a['fret'] and b['fret'] and use_slide and all(e['role'] != 'melody' for e in held):
+            for e in held: e['steps'] = b['step']-e['step']
+            b['tech'] = 'slide'
+        elif delta > 0:
+            b['tech'] = 'hammer'
+        elif a['fret']:
+            b['tech'] = 'pull'
+        else:
+            continue
+        use_slide = not use_slide
+        sources.add(id(b))
+        per_bar[b['step']//16] += 1
+    source_ids = set()
+    for a, b in zip(melody, melody[1:]):
+        if b['tech'] in LEGATO: source_ids.add(id(a))
+    for e in melody:
+        if e['steps'] >= 6 and e['fret'] and not e['tech'] and id(e) not in source_ids and e['step'] not in blocked:
+            e['vibrato'] = True
+
+
+def cell_text(e, previous_fret):
+    if e['tech'] == 'slide':
+        mark = '/' if e['fret'] > previous_fret else '\\'
+    else:
+        mark = {'hammer': 'h', 'pull': 'p', 'harmonic': '*'}.get(e['tech'], '')
+    text = f"{mark}{e['fret']}{'~' if e['vibrato'] else ''}"
+    return text.rjust(2, '-').ljust(3, '-')
+
+
+def render_text(placed, chords, capo, bars, title, g):
+    grid = {}
+    previous = {}
+    for e in sorted(placed, key=lambda x: x['step']):
+        grid[(e['step'], e['string'])] = cell_text(e, previous.get(e['string'], 0))
+        previous[e['string']] = e['fret']
+    lines = [title, f'调弦：标准（E A D G B E），变调夹第 {capo} 品；谱上品位从变调夹算起，0 = 空弦',
+             f'速度：约 {g.bpm:g} BPM，4/4（自动估计）。每小节 16 格，一格是十六分音符。',
+             '同一竖列同时拨弦。右手：4-6 弦低音用拇指，1-3 弦旋律和内声部用 i m a。',
+             '技巧：h 击弦  p 勾弦  / 上滑  \\ 下滑（这三种都不再拨弦）  *12 自然泛音（轻触弦，不按下）  ~ 揉弦', '']
+    for start in range(0, bars, 2):
+        pair = [b for b in (start, start+1) if b < bars]
+        lines.append(''.join(f'小节 {b+1}'.ljust(49) for b in pair))
+        lines.append('  '+''.join((chords[b*2].ljust(24)+chords[b*2+1].ljust(25)) for b in pair))
+        lines.append('  '+''.join('1  .  &  .  2  .  &  .  3  .  &  .  4  .  &  . '+' ' for _ in pair))
+        for string, label in zip(range(1, 7), 'eBGDAE'):
+            cells = [''.join(grid.get((b*16+i, string), '---') for i in range(16)) for b in pair]
+            lines.append(f'{label}|'+'|'.join(cells)+'|')
+        lines.append('')
+    return '\n'.join(lines)
+
+
+def bend_value(semitones):
+    return max(-8192, min(8191, round(semitones/12*8191)))  # Bend range is set to 12 semitones below.
+
+
+def write_midi(path, placed, g, roles=None):
+    """One channel per string, as guitar MIDI does, so a slide or vibrato bends only its own string."""
+    ticks = 120
+    midi = mido.MidiFile(ticks_per_beat=480)
+    track = mido.MidiTrack()
+    midi.tracks.append(track)
+    points = [(0, 0, mido.MetaMessage('set_tempo', tempo=mido.bpm2tempo(g.bpm))),
+              (0, 0, mido.MetaMessage('time_signature', numerator=4, denominator=4))]
+    for channel in range(6):
+        points.append((0, 1, mido.Message('program_change', channel=channel, program=25)))
+        for control, value in ((101, 0), (100, 0), (6, 12), (38, 0)):
+            points.append((0, 1, mido.Message('control_change', channel=channel, control=control, value=value)))
+    by_string = collections.defaultdict(list)
+    for e in placed:
+        if roles is None or e['role'] in roles:
+            by_string[e['string']].append(e)
+    for string, notes in by_string.items():
+        channel = string-1
+        notes.sort(key=lambda e: e['step'])
+        for e, after in zip(notes, notes[1:]+[None]):
+            if e['tech'] == 'slide' and roles is None:
+                continue
+            start, stop = e['step']*ticks, (e['step']+e['steps'])*ticks
+            velocity = VELOCITY[e['role']]-(16 if e['tech'] in LEGATO else 0)
+            end = stop
+            if after and after['tech'] == 'slide' and roles is None:
+                semitones = after['fret']-e['fret']
+                end = (after['step']+after['steps'])*ticks
+                ramp = min(ticks, stop-start)
+                for i in range(1, 7):
+                    points.append((stop-ramp+ramp*i//6-1, 2, mido.Message('pitchwheel', channel=channel, pitch=bend_value(semitones*i/6))))
+                points.append((end, 1, mido.Message('pitchwheel', channel=channel, pitch=0)))
+            # Order at one tick: note off, bend reset, note on.
+            points.append((end, 0, mido.Message('note_off', channel=channel, note=e['pitch'], velocity=0)))
+            points.append((start, 3, mido.Message('note_on', channel=channel, note=e['pitch'], velocity=velocity)))
+            if e['vibrato']:
+                begin = start+(stop-start)//4
+                for i, tick in enumerate(range(begin, stop-20, 20)):
+                    swing = [0, .25, 0, -.25][i % 4]
+                    points.append((tick, 2, mido.Message('pitchwheel', channel=channel, pitch=bend_value(swing))))
+                points.append((stop, 1, mido.Message('pitchwheel', channel=channel, pitch=0)))
+    now = 0
+    for tick, _, message in sorted(points, key=lambda p: (p[0], p[1])):
+        track.append(message.copy(time=tick-now))
+        now = tick
+    midi.save(path)
+
+
+NOTE_VALUES = ((16, 1, False), (12, 2, True), (8, 2, False), (6, 4, True), (4, 4, False), (3, 8, True), (2, 8, False), (1, 16, False))
+
+
+def split_length(position, length):
+    """Note values for a span: largest value that fits and sits on its own grid."""
+    values = []
+    while length > 0:
+        for steps, value, dotted in NOTE_VALUES:
+            if steps <= length and position % min(steps, 4 if steps > 4 else steps) == 0:
+                values.append((value, dotted, steps))
+                position += steps; length -= steps
+                break
+    return values
+
+
+def write_voice(voice, notes, bar, sources):
+    """Write one bar of one voice exactly: a note held across a beat continues as a tie."""
+    start, stop = bar*16, (bar+1)*16
+    cuts = {start, stop}
+    for e in notes:
+        for point in (e['step'], e['step']+e['steps']):
+            if start < point < stop: cuts.add(point)
+    voice.beats.clear()
+    points = sorted(cuts)
+    for a, c in zip(points, points[1:]):
+        sounding = [e for e in notes if e['step'] <= a < e['step']+e['steps']]
+        pieces = split_length(a-start, c-a)
+        at = a
+        for value, dotted, steps in pieces:
+            beat = gp.Beat(voice, status=gp.BeatStatus.normal if sounding else gp.BeatStatus.rest)
+            beat.duration = gp.Duration(value=value, isDotted=dotted)
+            for e in sounding:
+                note = gp.Note(beat, value=e['fret'], string=e['string'], velocity=VELOCITY[e['role']],
+                               type=gp.NoteType.normal if at == e['step'] else gp.NoteType.tie)
+                if e['tech'] == 'harmonic':
+                    note.effect.harmonic = gp.NaturalHarmonic()
+                note.effect.vibrato = e['vibrato']
+                # A legato technique belongs to the last sounding piece of the note before it.
+                if at+steps == e['step']+e['steps'] and id(e) in sources:
+                    if sources[id(e)] == 'slide':
+                        note.effect.slides = [gp.SlideType.legatoSlideTo]
+                    else:
+                        note.effect.hammer = True
+                beat.notes.append(note)
+            voice.beats.append(beat)
+            at += steps
+
+
+def write_gp5(path, placed, capo, bars, title, g):
+    """Melody in voice 1, accompaniment in voice 2, so neither cuts the other short."""
+    # GP5 stores text in cp1252, so characters it cannot hold (such as Chinese) are left out of the title.
+    song = gp.Song(title=title.encode('cp1252', 'ignore').decode('cp1252').strip(' -') or 'Fingerstyle guitar', tempo=round(g.bpm))
+    track = song.tracks[0]
+    track.name = 'Fingerstyle guitar'
+    track.offset = capo
+    track.channel.instrument = 25
+    while len(track.measures) < bars:
+        song.newMeasure()
+    sources = {}
+    by_string = collections.defaultdict(list)
+    for e in placed:
+        by_string[e['string']].append(e)
+    for notes in by_string.values():
+        notes.sort(key=lambda e: e['step'])
+        for a, b in zip(notes, notes[1:]):
+            if b['tech'] in LEGATO:
+                sources[id(a)] = b['tech']
+    melody = [e for e in placed if e['role'] == 'melody']
+    others = [e for e in placed if e['role'] != 'melody']
+    for bar in range(bars):
+        voices = track.measures[bar].voices
+        write_voice(voices[0], [e for e in melody if e['step'] < (bar+1)*16 and e['step']+e['steps'] > bar*16], bar, sources)
+        write_voice(voices[1], [e for e in others if e['step'] < (bar+1)*16 and e['step']+e['steps'] > bar*16], bar, sources)
+    gp.write(song, str(path))
+    gp.parse(str(path))  # Round-trip: a file Guitar Pro cannot read fails here, not for the player.
+
+
+def tab_data(placed, capo, bars, chords, g, extra=None):
+    data = {'format': 'guitar-tab-v1', 'capo': capo, 'bpm': g.bpm, 'step_seconds': g.step, 't0': g.t0, 'bars': bars,
+            'chords': chords, 'events': [{k: e[k] for k in EVENT_FIELDS} for e in placed]}
+    data.update(extra or {})
+    return data
+
+
+def checked(placed, capo, bars, chords, g, title):
+    data = tab_data(placed, capo, bars, chords, g)
+    text = render_text(placed, chords, capo, bars, title, g)
+    problems, fingering = check(data, text)
+    return data, text, problems, fingering
+
+
+def arrange_rules(notes, analysis, title, log=print):
+    """Rule-based draft with every technique the rules can place; returns everything later steps need."""
+    notes = [n for n in notes if n['end'] > n['start']]
+    g = Grid(analysis['bpm'], analysis['t0'], {k: tuple(v) for k, v in analysis['chords'].items()}, analysis['tonic_chord'])
+    melody, melody_info = build_melody(notes, g)
+    bars = (max(m['end'] for m in melody)+15)//16+1
+    chords = estimate_chords(notes, bars, g)
+    results = []
+    for capo in range(0, 6):
+        events = build_events(melody, chords, capo, notes, g)
+        solved = solve(events, capo, g)
+        if solved is None:
+            log(f'变调夹 {capo}：找不到可弹的指位')
+            continue
+        total, placed = solved
+        results.append((total, capo, placed))
+        log(f'变调夹 {capo}：代价 {total:.0f}，最高 {max(e["fret"] for e in placed)} 品')
+    if not results:
+        raise ArrangeError('这首歌的旋律在任何变调夹位置都排不出可弹的指位。')
+    total, capo, placed = min(results, key=lambda r: r[0])
+    plain = copy.deepcopy(placed)
+    resolve_sustain(plain, capo)
+    add_harmonics(placed, capo, g)
+    add_ornaments(placed, chords, capo, g)
+    blocked = set()
+    removed = collections.Counter()
+    for _ in range(80):
+        resolve_sustain(placed, capo, frozenset(blocked))
+        add_legato(placed, blocked)
+        _, _, problems, _ = checked(placed, capo, bars, chords, g, title)
+        if not problems:
+            break
+        changed = False
+        for kind, step, _ in problems:
+            for e in [x for x in placed if x['step'] == step]:
+                if e['role'] == 'ornament':
+                    placed.remove(e); removed['ornament'] += 1; changed = True
+                elif e['tech'] == 'harmonic':
+                    e['string'], e['fret'] = e.pop('plain'); e['tech'] = None; removed['harmonic'] += 1; changed = True
+            if kind == 'left_hand_transition':
+                for e in [x for x in placed if x['tech'] == 'harmonic' and abs(x['step']-step) <= 16]:
+                    e['string'], e['fret'] = e.pop('plain'); e['tech'] = None; removed['harmonic'] += 1; changed = True
+            if step not in blocked:
+                blocked.add(step); changed = True
+        if not changed:
+            break
+    data, text, problems, fingering = checked(placed, capo, bars, chords, g, title)
+    if problems:
+        # Fall back to the plain fingering, which the solver proved playable step by step.
+        log(f'规则加花后仍有 {len(problems)} 处问题，改用不加花的版本')
+        placed = plain
+        data, text, problems, fingering = checked(placed, capo, bars, chords, g, title)
+    return {'grid': g, 'capo': capo, 'bars': bars, 'chords': chords, 'placed': placed, 'plain': plain,
+            'melody_info': melody_info, 'removed_by_check': dict(removed), 'problems': problems,
+            'text': text, 'data': data, 'fingering': fingering}
+
+
+def embellishment_candidates(placed, g):
+    """Each technique or ornament group the rules placed, as something the model may keep or drop."""
+    found = []
+    ornaments = sorted((i for i, e in enumerate(placed) if e['role'] == 'ornament'), key=lambda i: placed[i]['step'])
+    group = []
+    for i in ornaments:
+        if group and placed[i]['step']-placed[group[-1]]['step'] > 4:
+            found.append({'kind': 'ornament', 'events': group}); group = []
+        group.append(i)
+    if group:
+        found.append({'kind': 'ornament', 'events': group})
+    for i, e in enumerate(placed):
+        if e['tech'] in ('harmonic', 'hammer', 'pull', 'slide'):
+            found.append({'kind': e['tech'], 'events': [i]})
+        if e['vibrato']:
+            found.append({'kind': 'vibrato', 'events': [i]})
+    found.sort(key=lambda c: (placed[c['events'][0]]['step'], c['kind']))
+    for cid, c in enumerate(found):
+        first = placed[c['events'][0]]
+        c['id'] = cid
+        c['step'] = first['step']
+        c['bar'] = first['step']//16+1
+        c['beat'] = round(first['step'] % 16/4+1, 2)
+        c['notes'] = [{'string': placed[i]['string'], 'fret': placed[i]['fret'], 'pitch': placed[i]['pitch']} for i in c['events']]
+    return found
+
+
+def apply_selection(state, chosen_ids, title, log=print):
+    """Drop the candidates not chosen; re-check and restore nearby candidates until the tab is playable."""
+    g, capo, bars, chords = state['grid'], state['capo'], state['bars'], state['chords']
+    base = state['placed']
+    found = state['candidates']
+    keep = set(chosen_ids)
+    restored = []
+    for _ in range(12):
+        placed = copy.deepcopy(base)
+        drop = set()
+        for c in found:
+            if c['id'] in keep: continue
+            for i in c['events']:
+                e = placed[i]
+                if c['kind'] == 'ornament':
+                    drop.add(i)
+                elif c['kind'] == 'harmonic' and e.get('plain'):
+                    e['string'], e['fret'] = e['plain']; e['tech'] = None
+                    # A fretted note needs the hand, so it may not ring over the next melody attack.
+                    following = [x['step'] for x in placed if x['step'] > e['step'] and x['role'] == 'melody']
+                    if following: e['steps'] = min(e['steps'], following[0]-e['step'])
+                elif c['kind'] in LEGATO:
+                    e['tech'] = None
+                elif c['kind'] == 'vibrato':
+                    e['vibrato'] = False
+        placed = [e for i, e in enumerate(placed) if i not in drop]
+        data, text, problems, fingering = checked(placed, capo, bars, chords, g, title)
+        if not problems:
+            return {'placed': placed, 'data': data, 'text': text, 'fingering': fingering,
+                    'kept': sorted(keep), 'restored': sorted(restored)}
+        steps = {p[1] for p in problems}
+        near = [c['id'] for c in found if c['id'] not in keep and any(abs(c['step']-s) <= 16 for s in steps)]
+        if not near:
+            break
+        keep.update(near); restored += near
+        log(f'有 {len(problems)} 处可弹性问题，恢复附近 {len(near)} 个加花')
+    log('筛选后的版本无法通过检查，保留全部规则加花')
+    return {'placed': base, 'data': state['data'], 'text': state['text'], 'fingering': state['fingering'],
+            'kept': [c['id'] for c in found], 'restored': [c['id'] for c in found if c['id'] not in set(chosen_ids)]}
+
+
+def difficulty_level(report, bars, seconds):
+    """A 1-5 star estimate for the catalogue, from attack rate, reach and technique count."""
+    rate = report['events']/max(seconds, 1)
+    score = 1+(rate > 2.5)+(rate > 4)+(report['max_fret'] > 7)+(report['max_plucks'] >= 3)
+    return max(1, min(5, score))
+
+
+def export(out_dir, placed, data, text, capo, bars, chords, g, title):
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir/'fingerstyle_tab.txt').write_text(text, encoding='utf-8')
+    write_midi(out_dir/'fingerstyle.mid', placed, g)
+    write_midi(out_dir/'melody.mid', placed, g, roles={'melody'})
+    write_midi(out_dir/'accompaniment.mid', placed, g, roles={'bass', 'fill', 'ornament'})
+    write_gp5(out_dir/'fingerstyle.gp5', placed, capo, bars, title, g)
+
+
+def report_for(data, problems, fingering):
+    return summary(data, problems, fingering)
