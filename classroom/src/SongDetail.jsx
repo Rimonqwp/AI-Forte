@@ -75,7 +75,7 @@ export function ClassroomApp() {
   const isDetail=hash.startsWith('#song?');
   const params=new URLSearchParams(hash.split('?')[1]);
   // The workbench runs against the local service and must open even while the catalogue is unavailable.
-  if (hash.startsWith('#workbench')) return <MotionSwap motionKey="workbench"><div className="classroom-route"><Suspense fallback={<div className="account-bootstrap" role="status">正在打开转谱工作台…</div>}><Workbench hash={hash}/></Suspense></div></MotionSwap>;
+  if (hash.startsWith('#workbench')) return <MotionSwap motionKey="workbench"><div className="classroom-route"><Suspense fallback={<div className="account-bootstrap" role="status">正在打开转谱工作台…</div>}><Workbench key={hash} hash={hash}/></Suspense></div></MotionSwap>;
   if (catalog.loading) return <div className="account-bootstrap" role="status">正在加载曲库…</div>;
   if (catalog.error) return <div className="account-bootstrap" role="alert">{catalog.error}<button onClick={catalog.retry}>重试</button></div>;
   if (!songCatalog.length) return <p role="status">曲库暂时没有乐谱。</p>;
