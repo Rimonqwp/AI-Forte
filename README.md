@@ -1,5 +1,27 @@
 # 弦迹 · YouTube 旋律转吉他谱
 
+## 谱芽岛转谱工作台（本机 MuScriptor + Claude Opus 5.5）
+
+在网站首页或曲库搜索框粘贴 YouTube 链接，会打开 `#workbench` 工作台：先显示视频信息，选择乐器（目前只有吉他指弹六线谱）和加花模型（默认 Claude Opus 5.5），然后在本机运行：
+
+1. yt-dlp 下载音频，转成 44.1 kHz WAV；
+2. MuScriptor large 在本机转录全部乐器（Apple MPS，约 3–10 分钟一首；首次会把 `models/muscriptor-large` 权重复制到本机硬盘缓存）；
+3. 从转录音符估计速度、小节起点和调性，按顺阶和弦编出旋律 + 低音 + 内声部，规则放入泛音、击勾滑、揉弦和乐句间装饰音；
+4. 把这些加花候选（只有音符、和弦和候选编号，不含音频或链接）经中转站 `https://happyapi.org/v1/chat/completions` 发给 `claude-opus-5-5` 挑选；模型只能保留或去掉候选，不能改音；
+5. 重新做可弹性检查，导出 GP5、MIDI（整体 / 旋律 / 伴奏）和文字谱，在页面上显示六线谱，可与原曲对照试听。
+
+检查无误后填写歌名、原唱、作词、作曲等信息并发布：歌曲、来源视频、编配作者、模型和完整六线谱写入曲库数据库，封面使用视频缩略图，之后可以在曲库搜索并在歌曲页面练习。发布需要登录正式账号。
+
+```sh
+./scripts/start_workbench.sh          # 首次运行会在 ~/Library/Caches/puyadao-workbench/venv 建立环境
+cd classroom && npm run dev            # Vite 把 /api/workbench 转到 127.0.0.1:8010
+```
+
+- 中转站密钥：写在 `.env` 的 `WORKBENCH_RELAY_KEY=...`，或在页面上只为一次任务输入；密钥不写入磁盘和任务记录。没有密钥时保留全部规则加花，并在结果中注明。
+- 全部中间文件保存在 `.runtime/workbench/<任务ID>/`：原始音频、WAV、封面、MuScriptor 音符和 MIDI、节拍调性分析、规则全加花版、不加花版、最终版、模型请求与选择结果。同一视频再次转换会沿用已下载的音频和转录。
+- 曲库新表 `catalog_song_sources`、`catalog_scores` 需在部署数据服务前由管理员执行 `scripts/prepare_content_database.py --grant-role <服务账号角色>` 建立。本机试发布可运行 `scripts/dev_content_service.py`（SQLite，测试账号），再用 `PUYADAO_CONTENT_PROXY=http://127.0.0.1:8020 npm run dev`。
+- MuScriptor 权重为 CC BY-NC 4.0，仅限非商业用途；只转换你有权使用的音乐。速度、调性、和弦和旋律都是自动估计，可弹性检查是经验规则，未经真人试弹。
+
 ## 整曲分轨与指弹工作台（v2 试用）
 
 打开 [整曲工作台](http://127.0.0.1:8000/v2)。支持最长 10 分钟的整曲或 5–600 秒片段。四声部 `htdemucs_ft` 与六声部 `htdemucs_6s` 分别识别，人声、器乐和贝斯保留独立音符及来源；鼓仅用于节奏参考。按 30 秒核心区间、两侧各 3 秒上下文处理，检查点保存在私有 Cloud Storage。
