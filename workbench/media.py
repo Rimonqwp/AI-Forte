@@ -68,21 +68,36 @@ def credits_from(description):
 NOISE = re.compile(r'\s*[\(（\[]?(official|music video|lyric video|lyrics?|mv|audio|動態歌詞|动态歌词|完整版|高音質|官方)[^\]\)）]*[\]\)）]?', re.I)
 
 
+LABEL = re.compile(r'^\s*(歌詞|歌词|動態歌詞|动态歌词|lyrics?|lyric video|pinyin|拼音|中英字幕|字幕|官方|official.*|mv|m/v|audio|完整版|高音質|高音质|hd|hq|4k|伴奏|karaoke|ktv)\s*$', re.I)
+BRACKET = re.compile(r'[【「《『\[]([^】」》』\]]+)[】」》』\]]')
+
+
 def suggest_song(info):
-    """Title and artist guesses from YouTube's own fields first, then the video title."""
+    """Title and artist guesses from YouTube's own fields first, then the video title.
+
+    Brackets holding labels (【歌词】, [MV]) or a quoted lyric line are ignored; a remaining short
+    bracket is the song title. For "A - B", lyric videos and Chinese uploads usually write
+    歌名 - 歌手, English uploads Artist - Title. Either way the user can correct it before publishing.
+    """
     title = (info.get('track') or '').strip()
     artist = (info.get('artist') or info.get('creator') or '').strip()
     raw = info.get('title') or ''
-    bracket = re.search(r'[【「《『\[]([^】」》』\]]+)[】」》』\]]', raw)
-    if not title and bracket:
-        title = bracket[1].strip()
+    lyric_upload = bool(re.search(r'歌詞|歌词|lyric', raw, re.I))
+    # A quoted lyric line has sentence punctuation or runs long; a song name does not.
+    names = [m for m in BRACKET.finditer(raw) if not LABEL.match(m[1]) and len(m[1].strip()) <= 30
+             and not re.search(r'[，,。！!？?、]', m[1]) and len(re.findall(r'[\u4e00-\u9fff]', m[1])) <= 12]
+    plain = NOISE.sub('', BRACKET.sub(' ', raw)).strip(' -｜|')
+    if not title and names:
+        title = names[0][1].strip()
         if not artist:
-            artist = raw[:bracket.start()].strip(' -｜|') or ''
-    if not title and ' - ' in raw:
-        left, right = raw.split(' - ', 1)
-        artist = artist or left.strip()
-        title = right.strip()
-    title = NOISE.sub('', title or raw).strip(' -｜|') or raw
+            artist = raw[:names[0].start()].strip(' -｜|') or ''
+    if not title and ' - ' in plain:
+        left, right = (part.strip() for part in plain.split(' - ', 1))
+        if lyric_upload or re.search(r'[\u4e00-\u9fff]', left):
+            title, artist = left, artist or right
+        else:
+            title, artist = right, artist or left
+    title = NOISE.sub('', title or plain or raw).strip(' -｜|') or raw
     artist = artist or (info.get('channel') or info.get('uploader') or '').removesuffix(' - Topic').strip()
     return {'title': title[:100], 'artist': artist[:100], **credits_from(info.get('description'))}
 

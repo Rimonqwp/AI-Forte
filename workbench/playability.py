@@ -122,6 +122,24 @@ def check_left_hand(events, capo, step_seconds):
     return problems, fingering
 
 
+def right_hand_options(strings):
+    """Every p-i-m-a assignment for strings plucked together (given low string first).
+
+    No crossing; the thumb plays strings 3-6, the fingers strings 1-4.
+    """
+    options = []
+    for fingers in itertools.permutations('pima', len(strings)):
+        order = [{'p': 0, 'i': 1, 'm': 2, 'a': 3}[f] for f in fingers]
+        if order != sorted(order):
+            continue
+        if any(f == 'p' and string < 3 for f, string in zip(fingers, strings)):
+            continue
+        if any(f != 'p' and string > 4 for f, string in zip(fingers, strings)):
+            continue
+        options.append(tuple(zip(fingers, strings)))
+    return options
+
+
 def check_right_hand(events, step_seconds):
     """Legato targets sound without a pluck, so only plucked notes load the right hand."""
     problems = []
@@ -136,16 +154,7 @@ def check_right_hand(events, step_seconds):
         if len(group) > MAX_PLUCKS:
             problems.append(('too_many_plucks', step, f'同时拨 {len(group)} 个音'))
             continue
-        options = []
-        for fingers in itertools.permutations('pima', len(group)):
-            order = [{'p': 0, 'i': 1, 'm': 2, 'a': 3}[f] for f in fingers]
-            if order != sorted(order):
-                continue  # No crossing: lower strings take lower-numbered fingers.
-            if any(f == 'p' and e['string'] < 3 for f, e in zip(fingers, group)):
-                continue
-            if any(f != 'p' and e['string'] > 4 for f, e in zip(fingers, group)):
-                continue
-            options.append(tuple(zip(fingers, (e['string'] for e in group))))
+        options = right_hand_options([e['string'] for e in group])
         if not options:
             problems.append(('right_hand_assignment', step, f"分配不了 {[e['string'] for e in group]}"))
             continue

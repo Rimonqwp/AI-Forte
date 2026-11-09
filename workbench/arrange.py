@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import guitarpro as gp
 import mido
 
-from .playability import HARMONIC_INTERVAL, LEGATO, check, hand_shapes, shift_needs, summary
+from .playability import HARMONIC_INTERVAL, LEGATO, check, hand_shapes, right_hand_options, shift_needs, summary
 
 OPEN = {1: 64, 2: 59, 3: 55, 4: 50, 5: 45, 6: 40}
 VELOCITY = {'melody': 95, 'bass': 63, 'fill': 63, 'ornament': 63}  # Per voice, so MIDI and GP5 agree.
@@ -83,13 +83,37 @@ def build_melody(notes, g):
             picked[step] = lead[step]
             last = step
     melody = [picked[s] for s in sorted(picked) if s >= 0]
+    corrected = fix_octaves(melody)
     if len(melody) < 8:
         raise ArrangeError('没有识别到足够的旋律音，无法编配。')
     for a, b in zip(melody, melody[1:]):
         a['end'] = b['step'] if b['step']-a['step'] <= 16 else max(a['end'], a['step']+1)
     melody[-1]['end'] = max(melody[-1]['end'], melody[-1]['step']+1)
-    return melody, {'octave_shift': octave, 'voice_notes': sum(m['source'] == 'voice' for m in melody),
+    return melody, {'octave_shift': octave, 'octave_fixes': corrected, 'voice_notes': sum(m['source'] == 'voice' for m in melody),
                     'instrument_notes': sum(m['source'] != 'voice' for m in melody)}
+
+
+def fix_octaves(melody, window=32, limit=9):
+    """Move sung notes that sit far outside the surrounding singing by octaves.
+
+    The transcriber sometimes labels a low backing line or an octave error as the voice; left
+    alone, such notes drag the melody onto the bass strings. Instrumental lines are left as they
+    are, because their octave leaps are usually part of the riff. Window is in sixteenth steps.
+    """
+    sung = [m for m in melody if m['source'] == 'voice']
+    pitches = [m['pitch'] for m in sung]
+    steps = [m['step'] for m in sung]
+    changed = 0
+    for m in sung:
+        around = sorted(p for p, s in zip(pitches, steps) if abs(s-m['step']) <= window and s != m['step'])
+        if len(around) < 4:
+            continue
+        median = around[len(around)//2]
+        before = m['pitch']
+        while m['pitch'] < median-limit: m['pitch'] += 12
+        while m['pitch'] > median+limit: m['pitch'] -= 12
+        changed += m['pitch'] != before
+    return changed
 
 
 def estimate_chords(notes, bars, g):
@@ -180,6 +204,8 @@ def candidates(group, capo):
             # Higher pitch stays on a higher string, so the hands never cross.
             order = sorted(zip(chosen, spots), key=lambda x: -x[0]['pitch'])
             if any(a[1][0] >= b[1][0] for a, b in zip(order, order[1:])): continue
+            # The same right-hand rule as the final check, so the search never picks an unpluckable group.
+            if not right_hand_options(sorted((s for s, _ in spots), reverse=True)): continue
             if not hand_shapes(list(spots), capo): continue
             own = cost
             for n, (string, fret) in zip(chosen, spots):
