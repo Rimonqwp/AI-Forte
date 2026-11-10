@@ -83,6 +83,7 @@ function OptionsCard({health, instrument, setInstrument, device, setDevice, arra
       <small>本机服务没有配置 WORKBENCH_RELAY_KEY。留空也可以开始，加花会改用规则结果并在结果里注明。</small>
     </label>}
     {chosen.id === 'gpu' && chosen.available && <p className="wb-note">音频会经局域网传到那台电脑转录，转好的音符和 MIDI 自动传回本机的任务文件夹。</p>}
+    {chosen.id === 'gcp' && chosen.available && <p className="wb-note">每首歌单独启动一台 RTX PRO 6000（新加坡）：等 GPU 开机一般 1–4 分钟，不计费；之后下载权重约 1 分钟再转录，转完自动关机。按运行时间计费，约 3.8 美元/小时，一首 4 分钟的歌约 0.2 美元。</p>}
     {chosen.id === 'cloud' && chosen.available && <p className="wb-note">音频会经加密的 SSH 隧道上传到云服务器转录，转好的音符和 MIDI 自动传回本机的任务文件夹；云服务器按开机时间计费，用完记得关机。</p>}
     <p className="wb-note">只会把音符、和弦和加花候选发给中转站，不发送音频或链接。MuScriptor 权重为 CC BY-NC 4.0，仅限非商业用途；请只转换你有权使用的音乐。</p>
     <button type="button" className="coral-button wb-start" onClick={onStart} disabled={disabled || starting || !chosen.available}>{starting ? <CircleNotch size={18} className="wb-spin"/> : <Sparkle size={18} weight="fill"/>}开始转换</button>

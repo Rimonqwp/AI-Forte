@@ -34,7 +34,8 @@ STEPS = [('download', '获取视频音频'), ('model', '准备 MuScriptor 模型
          ('analyse', '估计节拍与调性'), ('arrange', '规则编配指弹'), ('embellish', '加花模型挑选'), ('check', '可弹性检查与导出')]
 ARRANGERS = {**{key: value['label']+'（中转站）' for key, value in embellish.MODELS.items()}, 'rules': '仅规则加花（不调用模型）'}
 INSTRUMENTS = {'guitar': '吉他 · 指弹六线谱'}
-DEVICES = {'mac': '本机 Mac（Apple 芯片）', 'gpu': remote.LABEL+'（局域网另一台电脑）', 'cloud': '云 GPU 服务器（SSH 隧道）'}
+DEVICES = {'mac': '本机 Mac（Apple 芯片）', 'gpu': remote.LABEL+'（局域网另一台电脑）', 'cloud': '云 GPU 服务器（SSH 隧道）',
+           'gcp': 'Google Cloud RTX PRO 6000（按需启动，转完自动关机）'}
 FILES = {
     'audio': 'source/song.wav', 'thumbnail': 'source/thumbnail.jpg', 'notes': 'transcription/notes.json',
     'muscriptor-midi': 'transcription/muscriptor.mid', 'gp5': 'arrangement/final/fingerstyle.gp5',
@@ -347,7 +348,8 @@ class Pipeline:
                 if state == 'queued':
                     self.step('transcribe', detail=f'{name} 正在转录别的歌，排在第 {max(1, status.get("position", 1))} 位')
                 elif state == 'running' and not status['total']:
-                    self.step('transcribe', detail=f'{name} 载入模型' if status['stage'] == 'loading' else f'{name}：模型已载入（{status["load_seconds"]} 秒），开始逐段转录')
+                    self.step('transcribe', detail=f"{name}：{status['detail']}" if status.get('detail') else f'{name} 载入模型' if status['stage'] == 'loading'
+                              else f'{name}：模型已载入（{status["load_seconds"]} 秒），开始逐段转录')
                 elif state == 'running':
                     done, total = status['completed'], status['total']
                     began = began or time.time()-.001

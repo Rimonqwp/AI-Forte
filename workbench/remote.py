@@ -22,7 +22,7 @@ import requests
 ROOT = Path(__file__).resolve().parents[1]
 ANNOUNCE = Path(os.environ.get('WORKBENCH_GPU_FILE', ROOT/'.runtime'/'gpu-worker.json'))
 LABEL = 'RTX 4060 Ti'
-LABELS = {'gpu': LABEL, 'cloud': '云 GPU'}
+LABELS = {'gpu': LABEL, 'cloud': '云 GPU', 'gcp': 'Google Cloud GPU'}  # gcp: workbench/cloud_run.py
 TARGETS = tuple(LABELS)
 
 
@@ -32,6 +32,9 @@ class RemoteError(RuntimeError):
 
 def config(target='gpu'):
     """{'urls': [...], 'token': ...} (or {'tunnel': ...} for the cloud) or None when not set up."""
+    if target == 'gcp':
+        from . import cloud_run
+        return cloud_run.config()
     if target == 'cloud':
         spec = os.environ.get('WORKBENCH_CLOUD_SSH')
         return {'tunnel': tunnel_for(spec)} if spec else None
@@ -193,6 +196,9 @@ def describe(client, health, where):
 
 
 def probe(target):
+    if target == 'gcp':
+        from . import cloud_run
+        return cloud_run.probe()
     cfg = config(target)
     label = LABELS[target]
     if not cfg and target == 'cloud':

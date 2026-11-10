@@ -66,8 +66,8 @@ def devices():
               'detail': 'Apple MPS · 在这台 Mac 上运行' if jobs.WEIGHTS.exists() else '找不到 MuScriptor 权重'}]
     for target in remote.TARGETS:
         found = remote.find(target, wait=False)
-        if target == 'cloud' and not remote.config('cloud'):
-            continue  # Offered only once WORKBENCH_CLOUD_SSH is set.
+        if target in ('cloud', 'gcp') and not remote.config(target):
+            continue  # Offered only once WORKBENCH_CLOUD_SSH / WORKBENCH_GCP_JOB is set.
         items.append({'id': target, 'label': jobs.DEVICES[target], 'available': found['available'], 'default': False,
                       'detail': found['detail'], 'device': (found.get('device') or {}).get('name')})
     return items
