@@ -1,7 +1,9 @@
-"""Tempo, downbeat and key from transcribed notes, so the arranger needs no per-song constants.
+"""Tempo, beats, downbeat and key from transcribed notes, so the arranger needs no per-song constants.
 
-All estimates assume one steady tempo and 4/4, which suits most pop songs; the result
-records the evidence so the page can show how sure it is.
+The tempo is estimated once for the whole song, then every beat is tracked on its own, so a song
+that drifts or holds a pause before the last chorus still lands on its beats (one fixed grid put
+220 s of 《你，好不好？》 a sixteenth off the beat). The meter is assumed to be 4/4, which suits
+most pop songs; the result records the evidence so the page can show how sure it is.
 """
 import collections
 import math
@@ -43,6 +45,19 @@ def grid_fit(times, weights, bpm):
     return abs(z), (np.angle(z)/(2*np.pi)*period) % period
 
 
+def local_fit(times, weights, bpm, window=12.):
+    """Grid fit measured in windows of a few seconds and then averaged, so each window has its own phase.
+
+    One phase for the whole song let a held pause (which moves every later onset off the old
+    grid) cancel the two halves out, and then a wrong tempo could fit better.
+    """
+    period = 60/bpm/4
+    v = weights*np.exp(2j*np.pi*times/period)
+    index = (times//window).astype(int)
+    sums = np.bincount(index, v.real)+1j*np.bincount(index, v.imag)
+    return float(np.abs(sums).sum()/weights.sum())
+
+
 def estimate_tempo(notes):
     """Tempo from how onsets line up on a sixteenth grid, then the beat among the four sixteenths.
 
@@ -53,7 +68,7 @@ def estimate_tempo(notes):
     times = np.array([n['start'] for n in notes])
     weights = np.array([onset_weight(n) for n in notes])
     tempos = np.arange(50, 220.01, .05)
-    fits = np.array([grid_fit(times, weights, bpm)[0] for bpm in tempos])
+    fits = np.array([local_fit(times, weights, bpm) for bpm in tempos])
     best = tempos[int(fits.argmax())]
     # The best peak and its octave relatives; among those that fit nearly as well, prefer the
     # usual counting range around 100 BPM (64 vs 128, 80 vs 160 are the same grid).
@@ -70,7 +85,7 @@ def estimate_tempo(notes):
     candidates = [bpm for bpm, fit in options if fit >= .8*top] or [best]
     coarse = min(candidates, key=lambda bpm: abs(math.log2(bpm/100)))
     fine = np.arange(coarse-.3, coarse+.301, .01)
-    bpm = float(fine[int(np.argmax([grid_fit(times, weights, b)[0] for b in fine]))])
+    bpm = float(fine[int(np.argmax([local_fit(times, weights, b) for b in fine]))])
     _, offset = grid_fit(times, weights, bpm)
     # The beat is the sixteenth position where drums and bass land most.
     sixteenth = 60/bpm/4
@@ -85,37 +100,112 @@ def estimate_tempo(notes):
     return round(bpm, 2), phase
 
 
-def estimate_downbeat(notes, bpm, phase):
-    """Of the four beat phases, the bar starts where kicks and bass roots land most."""
-    period = 60/bpm
-    weight = [0.]*4
+FPS = 100  # Onset envelope frames per second; MuScriptor times are in hundredths.
+
+
+def beat_weight(note):
+    """Onset weight for beat tracking: like the tempo weight, plus the low notes a piano's left hand plays on the beat."""
+    weight = onset_weight(note)
+    if note['instrument'] not in ('drums', 'voice') and not is_bass(note['instrument']) and note['pitch'] < 55:
+        weight += .6
+    return weight
+
+
+def track_beats(notes, bpm, tightness=100.):
+    """Beat times by dynamic programming over a note-onset envelope (Ellis 2007).
+
+    Each beat is placed where onsets are strong, at about one period after the last; a beat
+    period far from the song's tempo is penalised by the squared log ratio, so the tempo may
+    drift and a held pause only shifts the beats after it instead of every later note.
+    """
+    end = max(n['start'] for n in notes)
+    envelope = np.zeros(int(end*FPS)+FPS)
     for n in notes:
-        strong = (n['instrument'] == 'drums' and n['pitch'] in KICK)*1. + is_bass(n['instrument'])*.6
+        envelope[int(round(n['start']*FPS))] += beat_weight(n)
+    kernel = np.exp(-.5*(np.arange(-6, 7)/2.)**2)
+    envelope = np.convolve(envelope, kernel, 'same')
+    envelope /= envelope.std() or 1.
+    period = 60/bpm*FPS
+    lags = np.arange(int(period*.75), int(period*1.6)+1)  # up to a held beat 60% long
+    penalty = -tightness*np.log(lags/period)**2
+    score = envelope.copy()
+    back = np.full(len(envelope), -1)
+    for t in range(int(lags[0]), len(envelope)):
+        before = t-lags
+        ok = before >= 0
+        options = score[before[ok]]+penalty[ok]
+        best = int(options.argmax())
+        if options[best] > 0:
+            score[t] += options[best]
+            back[t] = before[ok][best]
+    tail = int(period)
+    t = len(envelope)-tail+int(np.argmax(score[-tail:]))
+    beats = []
+    while t >= 0:
+        beats.append(t)
+        t = back[t]
+    return np.array(beats[::-1])/FPS
+
+
+def extend_beats(beats, start, end):
+    """Continue the tracked beats with the nearest period until they cover start..end; also how many were put in front."""
+    beats = list(beats)
+    first, last = beats[1]-beats[0], beats[-1]-beats[-2]
+    front = 0
+    while beats[0] > start:
+        beats.insert(0, beats[0]-first)
+        front += 1
+    while beats[-1] < end:
+        beats.append(beats[-1]+last)
+    return beats, front
+
+
+def beat_downbeat(notes, beats):
+    """Index (0-3) of the first bar's downbeat among the tracked beats: where kicks, bass and low notes land most."""
+    weight = [0.]*4
+    beats = np.asarray(beats)
+    for n in notes:
+        strong = (n['instrument'] == 'drums' and n['pitch'] in KICK)*1. + is_bass(n['instrument'])*.6 + \
+            (n['instrument'] not in ('drums', 'voice') and not is_bass(n['instrument']) and n['pitch'] < 55)*.4
         if not strong: continue
-        beat = (n['start']-phase)/period
-        if abs(beat-round(beat)) < .2:
-            weight[round(beat) % 4] += strong
+        i = int(np.abs(beats-n['start']).argmin())
+        if abs(beats[i]-n['start']) < .08:
+            weight[i % 4] += strong
     downbeat = max(range(4), key=lambda i: weight[i])
-    total = sum(weight) or 1.
-    return phase+downbeat*period, weight[downbeat]/total
+    return downbeat, weight[downbeat]/(sum(weight) or 1.)
+
+
+MAJOR_SCALE = (0, 2, 4, 5, 7, 9, 11)
 
 
 def estimate_key(notes):
-    """Krumhansl-Schmuckler on duration-weighted pitch classes; returns the relative-major tonic too."""
+    """Which major scale holds the most sounding time, then Krumhansl-Schmuckler for major or relative minor.
+
+    Profile correlation alone confused neighbouring keys: in 《你，好不好？》 (B-flat major, no E at
+    all) a piano that dwells on F made F major win, and the chords then used C and Am instead of Cm
+    and E-flat. Counting the notes outside each scale tells such neighbours apart directly.
+    """
     hist = [0.]*12
     for n in notes:
         if n['instrument'] == 'drums': continue
         hist[n['pitch'] % 12] += (n['end']-n['start'])*(1.5 if is_bass(n['instrument']) else 1.)
+    total = sum(hist) or 1.
     def corr(profile, tonic):
         rotated = profile[-tonic:]+profile[:-tonic] if tonic else profile
         return float(np.corrcoef(hist, rotated)[0, 1])
-    options = [(corr(MAJOR_PROFILE, t), t, 'major') for t in range(12)]+[(corr(MINOR_PROFILE, t), t, 'minor') for t in range(12)]
-    options.sort(reverse=True)
-    score, tonic, mode = options[0]
+    def inside(root):
+        return sum(hist[(root+d) % 12] for d in MAJOR_SCALE)/total
+    shares = sorted(((inside(root), root) for root in range(12)), reverse=True)
+    # Scales that hold nearly as much are told apart by the profile, as before.
+    close = [root for share, root in shares if share >= shares[0][0]-.02]
+    options = sorted([(corr(MAJOR_PROFILE, r), r, 'major') for r in close]+[(corr(MINOR_PROFILE, (r+9) % 12), (r+9) % 12, 'minor') for r in close],
+                     reverse=True)
+    _, tonic, mode = options[0]
     major_tonic = tonic if mode == 'major' else (tonic+3) % 12
     names = FLAT_NAMES if major_tonic in FLAT_KEYS else SHARP_NAMES
+    others = [share for share, root in shares if root != major_tonic]
     return {'tonic': tonic, 'mode': mode, 'major_tonic': major_tonic, 'name': names[tonic]+('' if mode == 'major' else 'm'),
-            'confidence': round(score-options[1][0], 3), 'spelling': 'flat' if names is FLAT_NAMES else 'sharp'}
+            'confidence': round(inside(major_tonic)-max(others), 3), 'spelling': 'flat' if names is FLAT_NAMES else 'sharp'}
 
 
 def diatonic_chords(key):
@@ -136,15 +226,22 @@ def analyse(notes):
     if len(notes) < 20:
         raise ValueError('识别到的音符太少，无法估计节拍。')
     bpm, phase = estimate_tempo(notes)
-    first_downbeat, downbeat_share = estimate_downbeat(notes, bpm, phase)
-    bar = 4*60/bpm
     first_note = min(n['start'] for n in notes)
-    # Grid origin: the last downbeat at or before the first note.
-    t0 = first_downbeat-math.ceil((first_downbeat-first_note)/bar)*bar if first_downbeat > first_note else \
-        first_downbeat-math.floor((first_downbeat-first_note)/bar)*bar
-    while t0 > first_note: t0 -= bar
-    while t0+bar <= first_note: t0 += bar
+    last_note = max(n['end'] for n in notes)
+    tracked = list(track_beats(notes, bpm))
+    if len(tracked) < 8:
+        # Too few onsets to track: one steady grid through the tempo's own phase.
+        tracked = list(np.arange(phase, max(n['start'] for n in notes)+60/bpm, 60/bpm))
+    downbeat, downbeat_share = beat_downbeat(notes, tracked)
+    # Grid origin: the last downbeat at or before the first note. Beats added in front keep the
+    # tracked bar phase, and beats run on a bar past the last note.
+    beats, front = extend_beats(tracked, first_note-4*60/bpm, last_note+4*60/bpm)
+    bar_phase = (downbeat+front) % 4
+    first = max(i for i in range(bar_phase, len(beats), 4) if beats[i] <= first_note+1e-6)
+    beats = beats[first:]
+    period = float(np.median(np.diff(beats)))
     key = estimate_key(notes)
     chords, tonic_name = diatonic_chords(key)
-    return {'bpm': bpm, 't0': round(t0, 4), 'step_seconds': 60/bpm/4, 'downbeat_share': round(downbeat_share, 3),
-            'key': key, 'chords': {k: list(v) for k, v in chords.items()}, 'tonic_chord': tonic_name}
+    return {'bpm': round(60/period, 2), 't0': round(beats[0], 4), 'step_seconds': period/4, 'downbeat_share': round(downbeat_share, 3),
+            'beats': [round(t, 3) for t in beats], 'key': key, 'chords': {k: list(v) for k, v in chords.items()},
+            'tonic_chord': tonic_name}

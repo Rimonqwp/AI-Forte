@@ -205,6 +205,66 @@ def test_stray_low_voice_notes_are_moved_up_and_every_group_is_pluckable():
     assert min(e['pitch'] for e in state['placed'] if e['role'] == 'melody') >= 60
 
 
+def ballad(bars=16, pause_after=None, pause=.4, voice_lag=0., harmony=False):
+    """B-flat major piano ballad at 80 BPM: left-hand root on each beat, eighth arpeggio, sung eighths.
+
+    The F major piano part dwells on F but never plays E; a pause can be held after a bar, the
+    voice can lag the piano, and a backing voice can sing a third above the lead.
+    """
+    beat = 60/80
+    roots = [46, 45, 43, 39]  # Bb  A (F/A)  G  Eb
+    arpeggios = [[53, 58, 62, 65], [53, 57, 60, 65], [55, 58, 62, 65], [55, 58, 63, 65]]
+    # (sixteenth in the bar, pitch): eighths with a dotted figure, as sung lines have.
+    tune = [(0, 62), (2, 63), (4, 65), (7, 63), (8, 62), (10, 60), (12, 58), (14, 60)]
+    notes = []
+    t = .5
+    for bar in range(bars):
+        chord = bar % 4
+        for b in range(4):
+            notes.append({'start': t+b*beat, 'end': t+(b+1)*beat, 'pitch': roots[chord], 'instrument': 'acoustic_piano'})
+        for i in range(8):
+            start = t+i*beat/2
+            notes.append({'start': start, 'end': start+beat/2, 'pitch': arpeggios[chord][i % 4]+12, 'instrument': 'acoustic_piano'})
+        for (at, pitch), (after, _) in zip(tune, tune[1:]+[(16, 0)]):
+            sung = t+at*beat/4+voice_lag
+            notes.append({'start': sung, 'end': sung+(after-at)*beat/4*.9, 'pitch': pitch, 'instrument': 'voice'})
+            if harmony and at % 4 == 0:
+                notes.append({'start': sung, 'end': sung+(after-at)*beat/4*.9, 'pitch': pitch+4, 'instrument': 'voice'})
+        t += 4*beat+(pause if bar == pause_after else 0)
+    return notes
+
+
+def test_key_counts_notes_outside_the_scale():
+    """《你，好不好？》 read as F major because its piano dwells on F; there is no E, so it is B-flat."""
+    result = analyse(ballad())
+    assert result['key']['name'] in ('Bb', 'Gm')
+    assert {'Cm', 'Eb'} <= set(result['chords']) and 'C' not in result['chords'] and 'Am' not in result['chords']
+
+
+def test_beats_follow_a_held_pause():
+    """A pause before the last section once put every later note a sixteenth off the beat."""
+    notes = ballad(bars=16, pause_after=7, pause=.3)
+    a = analyse(notes)
+    g = arrange.Grid(a['bpm'], a['t0'], {k: tuple(v) for k, v in a['chords'].items()}, a['tonic_chord'], tuple(a['beats']))
+    roots = [n for n in notes if n['instrument'] == 'acoustic_piano' and n['pitch'] < 50]
+    assert all(abs(g.position(n['start'])-round(g.position(n['start']))) < .15 for n in roots)
+    assert all(g.to_step(n['start']) % 4 == 0 for n in roots)
+    state = arrange.arrange_rules(notes, a, 'test', log=lambda _: None)
+    assert not state['problems'] and len(state['data']['beats']) == state['bars']*4+1
+
+
+def test_late_singing_stays_on_the_eighths_and_the_lead_is_kept():
+    """A voice 0.55 of a sixteenth behind the piano, with a backing third above on every beat."""
+    # The grid comes from the same song sung on time: this checks the melody, not the tempo search
+    # (a voice lagging by the same amount for a whole song would look like a finer grid).
+    a = analyse(ballad())
+    notes = ballad(voice_lag=.55*60/80/4, harmony=True)
+    state = arrange.arrange_rules(notes, a, 'test', log=lambda _: None)
+    sung = [e for e in state['placed'] if e['role'] == 'melody' and e['source'] == 'voice']
+    assert sung and sorted({e['step'] % 16 for e in sung}) == [0, 2, 4, 7, 8, 10, 12, 14]
+    assert {e['pitch'] for e in sung} <= {58, 60, 62, 63, 65}  # the lead, never the third above
+
+
 def test_lyric_video_titles():
     raw = '勇敢爱【歌词】- Mi2【不知不觉我爱上了他，想方法去表达，勇气你在哪】'
     guess = media.suggest_song({'title': raw, 'channel': 'JLIM23 Music Channel'})
