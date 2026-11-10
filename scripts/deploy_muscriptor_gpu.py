@@ -101,7 +101,7 @@ def main():
             shutil.copy(ROOT/'cloud'/'muscriptor_gpu'/'Dockerfile', context)
             shutil.copy(ROOT/'cloud'/'muscriptor_gpu'/'requirements.txt', context)
             (context/'workbench').mkdir()
-            for name in ('__init__.py', 'transcribe_runner.py', 'cloud_job.py'):
+            for name in ('__init__.py', 'transcribe_runner.py', 'vocals.py', 'cloud_job.py'):
                 shutil.copy(ROOT/'workbench'/name, context/'workbench')
             (context/'cloudbuild.yaml').write_text(json.dumps({
                 'steps': [{'name': 'gcr.io/cloud-builders/docker', 'args': ['build', '-t', image, '.']}],

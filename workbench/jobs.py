@@ -111,6 +111,11 @@ def new_job(store, video, options):
     return job
 
 
+def with_vocal_pass(folder):
+    """Transcriptions from before the vocal pass (workbench/vocals.py) lack its sung notes: make them again."""
+    return 'sung_notes' in read_json(folder/'transcription'/'notes.json', {}).get('vocal_pass', {})
+
+
 class Runner:
     """A single background worker: MuScriptor on this machine's GPU runs one song at a time."""
 
@@ -221,13 +226,14 @@ class Pipeline:
             self.step('download', 'done', 1, '音频已下载并转换为 WAV')
         media.save_thumbnail(job['video']['thumbnail'], source/'thumbnail.jpg')
 
-    def reuse(self, vid, paths):
-        """Copy files from the newest earlier job of the same video, so a rerun skips slow steps."""
+    def reuse(self, vid, paths, accept=None):
+        """Copy files from the newest earlier job of the same video, so a rerun skips slow steps.
+        accept(folder) can turn down an earlier job's files (e.g. a transcription made before the vocal pass)."""
         for other in self.store.list(200):
             if other['id'] == self.id or other['video'].get('video_id') != vid:
                 continue
             folder = self.store.folder(other['id'])
-            if all((folder/p).exists() for p in paths):
+            if all((folder/p).exists() for p in paths) and (accept is None or accept(folder)):
                 for p in paths:
                     (self.folder/p).parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(folder/p, self.folder/p)
@@ -269,7 +275,7 @@ class Pipeline:
     def do_transcribe(self, job):
         out = self.folder/'transcription'
         out.mkdir(exist_ok=True)
-        if self.reuse(job['video']['video_id'], ['transcription/notes.json', 'transcription/muscriptor.mid']):
+        if self.reuse(job['video']['video_id'], ['transcription/notes.json', 'transcription/muscriptor.mid'], with_vocal_pass):
             notes = read_json(out/'notes.json')['notes']
             self.step('transcribe', 'done', 1, f'沿用之前的转录结果：{len(notes)} 个音')
             return

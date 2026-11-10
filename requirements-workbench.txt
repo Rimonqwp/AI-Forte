@@ -7,6 +7,8 @@ numpy==2.5.4
 fastapi==0.162.2
 uvicorn[standard]==0.54.0
 pydantic==2.14.3
+# Separates the vocals for MuScriptor's second, voice-only pass (workbench/vocals.py).
+demucs==4.1.0
 yt-dlp==2026.10.26
 yt-dlp-ejs==0.8.0
 requests==2.34.2
