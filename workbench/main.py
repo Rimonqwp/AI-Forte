@@ -19,29 +19,38 @@ from .embellish import MODEL, MODELS
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def load_env(path=ROOT/'.env'):
-    """Plain KEY=VALUE lines only; existing environment variables win."""
+ENV = ROOT/'.env'
+
+
+def read_env(path=None):
+    """{name: value} from the plain KEY=VALUE lines of .env."""
     try:
-        lines = path.read_text(encoding='utf-8').splitlines()
+        lines = (path or ENV).read_text(encoding='utf-8').splitlines()
     except OSError:
-        return
-    for line in lines:
-        name, sep, value = line.strip().partition('=')
-        if sep and name and not name.startswith('#'):
-            os.environ.setdefault(name.strip(), value.strip().strip('"\''))
+        return {}
+    pairs = (line.strip().partition('=') for line in lines)
+    return {name.strip(): value.strip().strip('"\'') for name, sep, value in pairs if sep and name and not name.startswith('#')}
+
+
+def load_env(path=None):
+    """Existing environment variables win."""
+    for name, value in read_env(path).items():
+        os.environ.setdefault(name, value)
 
 
 def relay_keys():
-    """{model: key or None}: the model's own key, else the shared WORKBENCH_RELAY_KEY."""
-    shared = os.environ.get('WORKBENCH_RELAY_KEY') or os.environ.get('HAPPYAPI_KEY') or None
-    return {model: os.environ.get(info['key_env']) or shared for model, info in MODELS.items()}
+    """{model: key or None}: the model's own key, else the shared WORKBENCH_RELAY_KEY. Read from .env at
+    every use, so a key saved there works without restarting; .env wins over the process environment."""
+    env = {**os.environ, **read_env()}
+    shared = env.get('WORKBENCH_RELAY_KEY') or env.get('HAPPYAPI_KEY') or None
+    return {model: env.get(info['key_env']) or shared for model, info in MODELS.items()}
 
 
 @asynccontextmanager
 async def lifespan(app):
     load_env()
     app.state.store = jobs.Store()
-    app.state.runner = jobs.Runner(app.state.store, relay_keys())
+    app.state.runner = jobs.Runner(app.state.store, relay_keys)
     app.state.runner.recover()
     yield
 
@@ -58,7 +67,7 @@ async def private(request, call_next):
 
 @app.get('/api/workbench/health')
 def health():
-    keys = app.state.runner.relay_keys
+    keys = relay_keys()
     return {'ok': True, 'weights': jobs.WEIGHTS.exists(), 'relay_key': any(keys.values()),
             'arrangers': [{'id': k, 'label': v, 'default': k == MODEL, 'key': bool(keys.get(k)), 'key_env': MODELS.get(k, {}).get('key_env')}
                           for k, v in jobs.ARRANGERS.items()],
