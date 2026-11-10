@@ -1,9 +1,11 @@
 """Fingerstyle guitar arrangement from a MuScriptor transcription.
 
-The melody keeps the sung pitches (or the lead instrument's top line between phrases); bass and inner
-notes are arranged from an estimated diatonic chord per half bar. Techniques (harmonics, legato,
-vibrato, between-phrase ornaments) are added by rules and then each is a candidate that the
-arranging model may keep or drop. Every version is re-checked by the independent playability check.
+The melody keeps the sung pitches at the octave they are sung in where the guitar can hold them; bass
+and inner notes are arranged from an estimated diatonic chord per half bar. Between the sung sections
+a fingerpicked guitar or piano part is kept note for note, a strummed one gives its top line.
+Techniques (harmonics, legato, vibrato, between-phrase ornaments) are added by rules and then each
+is a candidate that the arranging model may keep or drop. Every version is re-checked by the
+independent playability check.
 """
 import collections
 import copy
@@ -69,25 +71,49 @@ def is_bass(instrument):
     return 'bass' in instrument
 
 
-def sung_positions(voice, g, sigma=1.2, coherence=.5, limit=.75):
-    """Fractional steps of the sung onsets, each phrase moved onto the eighth-note grid as a whole.
+SHIFTS = np.arange(-14, 15)*.05  # Candidate offsets of the singing from the grid, in sixteenth steps.
 
-    A transcribed voice often sits a steady fraction of a sixteenth behind (or ahead of) the band:
-    in 《你，好不好？》 the first verse's even eighths came out about 0.56 of a step late, so plain
-    rounding put whole phrases on the off-sixteenths. The phase of the nearby onsets (weighted by
-    distance in seconds) on the eighth grid is taken out when they agree on it; a shift of a full
-    sixteenth is never made, so deliberately syncopated phrases stay syncopated.
+
+def sung_positions(voice, g, offbeat=.1, prior=.3, hold=3.):
+    """Fractional steps of the sung onsets with each phrase's offset from the grid taken out.
+
+    Sung onsets are not on the transcriber's grid the way played notes are: a phrase sits a steady
+    fraction of a sixteenth behind or ahead of the band (about 0.56 of a step late in the first verse
+    of 《你，好不好？》, half a step off in the verses of 《晴天》). Rounding each note on its own
+    then squeezed two sixteenths into one step and stretched others. One offset per note is chosen
+    by dynamic programming: it should put the note on a step, change little between neighbouring
+    notes (freely across a rest), and be small. Where half a step either way fits equally well the
+    one that puts more notes on the eighths wins; a syncopated phrase is otherwise left syncopated.
     """
     times = np.array([n['start'] for n in voice])
     raw = np.array([g.position(t) for t in times])
+    moved = raw[:, None]-SHIFTS[None, :]
+    nearest = np.round(moved)
+    own = np.abs(moved-nearest)+offbeat*(nearest % 2)+prior*np.abs(SHIFTS)[None, :]
+    change = np.abs(SHIFTS[:, None]-SHIFTS[None, :])
+    cost = own[0].copy()
+    back = np.zeros(own.shape, dtype=int)
+    for i in range(1, len(voice)):
+        through = cost[:, None]+hold*np.exp(-(times[i]-times[i-1]))*change
+        back[i] = through.argmin(axis=0)
+        cost = through.min(axis=0)+own[i]
+    k = int(cost.argmin())
     shifts = np.zeros(len(voice))
-    for i, t in enumerate(times):
-        w = np.exp(-.5*((times-t)/sigma)**2)
-        z = (w*np.exp(1j*np.pi*raw)).sum()/w.sum()
-        phase = np.angle(z)/np.pi
-        if abs(z) >= coherence and abs(phase) <= limit:
-            shifts[i] = phase
+    for i in range(len(voice)-1, -1, -1):
+        shifts[i] = SHIFTS[k]
+        k = back[i][k]
     return raw-shifts, shifts
+
+
+def sung_steps(voice, positions, g):
+    """A step per sung note: notes sung one after another never share a step, notes sung together do."""
+    steps = []
+    for i, (n, position) in enumerate(zip(voice, positions)):
+        step = round(position)
+        if i and step <= steps[-1] and n['start']-voice[i-1]['start'] >= .5*g.step:
+            step = steps[-1]+1
+        steps.append(step)
+    return steps
 
 
 def lead_line(groups, window=4.):
@@ -118,15 +144,46 @@ def lead_line(groups, window=4.):
     return picked
 
 
+MELODY_RANGE = (50, 76)  # Open fourth string to the twelfth fret of the first: where a tune sits well.
+MELODY_FLOOR = 55        # In a picked passage a lone note below the open third string is the thumb's.
+PICKED = 2.              # Mean notes per attack up to which a bar is fingerpicked rather than strummed.
+MIN_GAP = .19            # Seconds between instrumental notes: sixteenths only when the tempo is slow.
+
+
+def voice_octave(voice):
+    """Octave shift that leaves the fewest sung notes outside the guitar's melody range; none when equal.
+
+    Moving every low voice up an octave put the chorus of 《晴天》 (sung D3-D5) at the fifteenth
+    fret and forced a capo at the fifth; sung where Jay Chou sings it, it lies on the open strings.
+    """
+    low, high = MELODY_RANGE
+    def outside(shift):
+        return sum(not low <= n['pitch']+shift <= high for n in voice)
+    return min((0, 12, -12), key=lambda shift: (outside(shift), abs(shift)))
+
+
+def fold(pitch):
+    """A pitch moved by octaves into the upper strings' range (G3-E5)."""
+    while pitch > 76: pitch -= 12
+    while pitch < 55: pitch += 12
+    return pitch
+
+
+def picked_bars(passage):
+    """Bars of an instrumental passage that are picked note by note (one or two notes at a time)."""
+    counts = collections.defaultdict(list)
+    for step, pitches in passage.items():
+        counts[step//16].append(len(pitches))
+    return {bar for bar, c in counts.items() if sum(c)/len(c) <= PICKED}
+
+
 def build_melody(notes, g):
-    """Sung notes where there is singing; elsewhere the top line of the other pitched instruments."""
+    """Sung notes where there is singing; elsewhere the other pitched instruments.
+
+    Returns the melody, the accompaniment notes kept as played (picked passages only) and a summary.
+    """
     voice = sorted((n for n in notes if n['instrument'] == 'voice'), key=lambda n: n['start'])
-    octave = 0
-    if voice:
-        median = sorted(n['pitch'] for n in voice)[len(voice)//2]
-        # A low (or very high) voice is moved by octaves so the tune sits above the bass on the guitar.
-        if median < 60: octave = 12
-        elif median > 79: octave = -12
+    octave = voice_octave(voice) if voice else 0
     zones = []
     for n in voice:
         if zones and n['start']-zones[-1][1] < 3.:
@@ -135,39 +192,61 @@ def build_melody(notes, g):
             zones.append([n['start'], n['end']])
     positions, shifts = sung_positions(voice, g) if voice else ([], [])
     groups = collections.defaultdict(list)
-    for n, position, shift in zip(voice, positions, shifts):
-        groups[round(position)].append(dict(n, end_step=round(g.position(n['end'])-shift)))
+    for n, step, shift in zip(voice, sung_steps(voice, positions, g), shifts):
+        groups[step].append(dict(n, end_step=round(g.position(n['end'])-shift)))
     picked = {}
     for step, n in lead_line(groups).items():
         picked[step] = {'step': step, 'pitch': n['pitch']+octave, 'end': max(step+1, n['end_step']), 'source': 'voice'}
-    lead = {}
+    passage = collections.defaultdict(dict)  # step -> {pitch: note}, outside the sung sections
     for n in notes:
         if n['instrument'] in ('drums', 'voice') or is_bass(n['instrument']):
             continue
         if any(a-.2 <= n['start'] <= b+.2 for a, b in zones):
             continue
-        step = g.to_step(n['start'])
-        pitch = n['pitch']
-        while pitch > 76: pitch -= 12
-        while pitch < 55: pitch += 12
-        if step not in lead or pitch > lead[step]['pitch']:
-            lead[step] = {'step': step, 'pitch': pitch, 'end': g.to_step(n['end']), 'source': n['instrument']}
-    last = -9
-    for step in sorted(lead):
-        # An eighth-note grid keeps instrumental passages plain enough to play under the hand.
-        if step-last >= 2:
-            picked[step] = lead[step]
-            last = step
+        passage[g.to_step(n['start'])].setdefault(n['pitch'], n)
+    as_played = picked_bars(passage)
+    gap = 1 if g.step >= MIN_GAP else 2  # An eighth grid keeps fast passages plain enough to play.
+    played = []
+    last, strummed = -9, None
+    for step in sorted(passage):
+        pitches = sorted(passage[step])
+        top = passage[step][pitches[-1]]
+        if step//16 not in as_played:
+            # A strummed or full-band bar gives only its top line, folded into the melody range and
+            # on the eighths; the same chord strummed again counts only on the beat.
+            pitch = max(fold(p) for p in pitches)
+            if step % 2 or step-last < gap or (pitch == strummed and step % 4):
+                continue
+            last, strummed = step, pitch
+            picked[step] = {'step': step, 'pitch': pitch, 'end': g.to_step(top['end']), 'source': top['instrument']}
+            continue
+        if step-last < gap:
+            continue
+        last, strummed = step, None
+        # A picked bar is kept as it is played: top note, lowest note and one inner note.
+        if pitches[-1] >= MELODY_FLOOR:
+            picked[step] = {'step': step, 'pitch': min(pitches[-1], fold(pitches[-1])), 'end': g.to_step(top['end']),
+                            'source': top['instrument'], 'played': True}
+            pitches = pitches[:-1]
+        if pitches:
+            role = 'bass' if pitches[0] < MELODY_FLOOR else 'fill'
+            played.append({'step': step, 'pitch': pitches[0], 'role': role, 'end': step+(8 if role == 'bass' else 4), 'played': True})
+        if len(pitches) > 1:
+            played.append({'step': step, 'pitch': pitches[-1], 'role': 'fill', 'end': step+4, 'played': True})
     melody = [picked[s] for s in sorted(picked) if s >= 0]
+    played = [p for p in played if p['step'] >= 0]
     corrected = fix_octaves(melody)
     if len(melody) < 8:
         raise ArrangeError('没有识别到足够的旋律音，无法编配。')
     for a, b in zip(melody, melody[1:]):
         a['end'] = b['step'] if b['step']-a['step'] <= 16 else max(a['end'], a['step']+1)
     melody[-1]['end'] = max(melody[-1]['end'], melody[-1]['step']+1)
-    return melody, {'octave_shift': octave, 'octave_fixes': corrected, 'voice_notes': sum(m['source'] == 'voice' for m in melody),
-                    'instrument_notes': sum(m['source'] != 'voice' for m in melody),
-                    'phrase_shifts': int(sum(abs(x) > .25 for x in shifts))}
+    low = [p for p in played if p['role'] == 'bass']
+    for a, b in zip(low, low[1:]):
+        a['end'] = min(a['end'], b['step'])
+    return melody, played, {'octave_shift': octave, 'octave_fixes': corrected, 'voice_notes': sum(m['source'] == 'voice' for m in melody),
+                            'instrument_notes': sum(m['source'] != 'voice' for m in melody),
+                            'played_bars': len(as_played), 'phrase_shifts': int(sum(abs(x) > .25 for x in shifts))}
 
 
 def fix_octaves(melody, window=32, limit=9):
@@ -234,31 +313,41 @@ def estimate_chords(notes, bars, g):
     return chords
 
 
-def build_events(melody, chords, capo, notes, g):
-    """Candidate notes per step: melody first, bass on beats 1 and 3, an inner note on beats 2 and 4."""
+def build_events(melody, played, chords, capo, notes, g):
+    """Candidate notes per step: melody first, bass on beats 1 and 3, an inner note on beats 2 and 4.
+
+    Half bars of a picked passage that bring their own low notes keep those instead.
+    """
     low = 40+capo
-    first, last = melody[0]['step'], melody[-1]['end']
+    first, last = min([melody[0]['step']]+[p['step'] for p in played]), melody[-1]['end']
     bass_notes = {}
     # The bass player's note first; otherwise the lowest note of the piano's or guitar's left hand.
     for n in sorted((n for n in notes if low_root(n)), key=lambda n: (not is_bass(n['instrument']), n['pitch'])):
         bass_notes.setdefault(g.to_step(n['start']), n['pitch'] % 12)
     events = collections.defaultdict(list)
     for m in melody:
-        events[m['step']].append({'role': 'melody', 'pitch': m['pitch'], 'end': m['end'], 'source': m['source']})
+        events[m['step']].append({'role': 'melody', 'pitch': m['pitch'], 'end': m['end'], 'source': m['source'], 'played': m.get('played', False)})
+    own_bass = set()
+    for p in played:
+        pitch = p['pitch']
+        while pitch < low: pitch += 12
+        events[p['step']].append(dict(p, pitch=pitch))
+        if p['role'] == 'bass': own_bass.add(p['step']//8)
     sounding = {}
     for m in melody:
         for s in range(m['step'], m['end']):
             sounding[s] = m['pitch']
     for half, name in enumerate(chords):
         step = half*8
-        if step+8 < first or step > last: continue
+        if step+8 < first or step > last or half in own_bass: continue
         tones = g.chords[name]
         pc = bass_notes.get(step, tones[0])
         if pc not in tones: pc = tones[0]
         pitch = low+((pc-low) % 12)
         events[step].append({'role': 'bass', 'pitch': pitch, 'end': step+8, 'chord': name})
         fill_step = step+4
-        ceiling = sounding.get(fill_step, 200)-3
+        # Clear of the tune for the whole beat: an inner note next to a sung note of the same pitch reads as melody.
+        ceiling = min(sounding.get(s, 200) for s in range(fill_step-1, fill_step+4))-3
         options = [low+12+((t-(low+12)) % 12) for t in tones[1:]]
         options = [p for p in options if p <= ceiling]
         if options:
@@ -339,7 +428,8 @@ def solve(events, capo, g):
         _, _, back, chosen = layer[key]
         for n, (string, fret) in zip(chosen, key[0]):
             placed.append({'step': step, 'string': string, 'fret': fret, 'pitch': n['pitch'], 'role': n['role'],
-                           'end': n['end'], 'source': n.get('source'), 'tech': None, 'vibrato': False})
+                           'end': n['end'], 'source': n.get('source'), 'tech': None, 'vibrato': False,
+                           'played': n.get('played', False)})
         key = back
     placed.sort(key=lambda e: (e['step'], e['string']))
     return total, placed
@@ -389,7 +479,7 @@ def add_harmonics(placed, capo, g, limit=14):
     last = -99
     count = 0
     for a, b in zip(melody, melody[1:]+[None]):
-        if count >= limit or (b and b['step']-a['step'] < 4) or a['step']-last < 16:
+        if count >= limit or (b and b['step']-a['step'] < 4) or a['step']-last < 16 or a.get('played'):
             continue
         others = [e for e in placed if e['step'] == a['step'] and e is not a]
         if any(e['fret'] > 0 for e in others):
@@ -413,7 +503,7 @@ def add_ornaments(placed, chords, capo, g):
     attacks = {e['step'] for e in placed}
     added = []
     for a, b in zip(melody, melody[1:]):
-        if b['step']-a['step'] < 6:
+        if b['step']-a['step'] < 6 or a.get('played') or b.get('played'):
             continue
         floor = 0
         count = 0
@@ -456,6 +546,8 @@ def add_legato(placed, blocked):
         delta = b['fret']-a['fret']
         if b['step'] in blocked or a['tech'] or b['tech'] or id(a) in sources or per_bar[b['step']//16] >= 2:
             continue
+        if a.get('played') or b.get('played'):  # A part kept as played gets no technique it did not have.
+            continue
         if a['string'] != b['string'] or a['step']+a['steps'] != b['step'] or not 2 <= gap <= 4 or not 1 <= abs(delta) <= 4:
             continue
         if any(e['step'] == b['step'] and e is not b for e in placed):
@@ -477,7 +569,7 @@ def add_legato(placed, blocked):
     for a, b in zip(melody, melody[1:]):
         if b['tech'] in LEGATO: source_ids.add(id(a))
     for e in melody:
-        if e['steps'] >= 6 and e['fret'] and not e['tech'] and id(e) not in source_ids and e['step'] not in blocked:
+        if e['steps'] >= 6 and e['fret'] and not e['tech'] and id(e) not in source_ids and e['step'] not in blocked and not e.get('played'):
             e['vibrato'] = True
 
 
@@ -668,12 +760,12 @@ def arrange_rules(notes, analysis, title, log=print):
     notes = [n for n in notes if n['end'] > n['start']]
     g = Grid(analysis['bpm'], analysis['t0'], {k: tuple(v) for k, v in analysis['chords'].items()}, analysis['tonic_chord'],
              tuple(analysis.get('beats', ())))
-    melody, melody_info = build_melody(notes, g)
-    bars = (max(m['end'] for m in melody)+15)//16+1
+    melody, played, melody_info = build_melody(notes, g)
+    bars = (max(m['end'] for m in melody+played)+15)//16+1
     chords = estimate_chords(notes, bars, g)
     results = []
     for capo in range(0, 6):
-        events = build_events(melody, chords, capo, notes, g)
+        events = build_events(melody, played, chords, capo, notes, g)
         solved = solve(events, capo, g)
         if solved is None:
             log(f'变调夹 {capo}：找不到可弹的指位')

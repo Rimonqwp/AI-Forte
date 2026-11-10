@@ -265,6 +265,69 @@ def test_late_singing_stays_on_the_eighths_and_the_lead_is_kept():
     assert {e['pitch'] for e in sung} <= {58, 60, 62, 63, 65}  # the lead, never the third above
 
 
+def half_time_song(bars=12, sung_late=0.):
+    """《晴天》 in outline: G major at 68 BPM, tracked at first as 136 because nothing plays between the eighths of 136.
+
+    Two bars of a picked guitar figure open the song; then the band comes in under a low voice (D3-D4)
+    that sings eighths and then sixteenths, each onset late by sung_late sixteenths.
+    """
+    step, t0 = 60/68/4, .84
+    riffs = [(52, 55, 62, 55, 48, 50, 52, 62), (55, 43, 50, 62, 55, 43, 55, 62)]  # Em-C and G, one note per sixteenth
+    tune = [(2, 62), (4, 62), (6, 55), (8, 55), (9, 55), (10, 57), (11, 59), (12, 57), (13, 55), (14, 50)]
+    notes = []
+    for bar in range(bars):
+        start = t0+bar*16*step
+        if bar < 2:
+            for half in (0, 8):
+                for i, pitch in enumerate(riffs[bar % 2]):
+                    notes.append({'start': start+(half+i)*step, 'end': start+(half+i+1)*step, 'pitch': pitch, 'instrument': 'acoustic_guitar'})
+            continue
+        for beat in range(4):
+            at = start+beat*4*step
+            notes.append({'start': at, 'end': at+.05, 'pitch': 38 if beat % 2 else 36, 'instrument': 'drums'})
+            for eighth in (0, 2):
+                for pitch in ((40, 47, 52, 55, 59, 64) if bar % 2 == 0 else (43, 47, 50, 55, 59, 67)):
+                    notes.append({'start': at+eighth*step, 'end': at+(eighth+2)*step, 'pitch': pitch, 'instrument': 'acoustic_guitar'})
+        for half, root in ((0, 28 if bar % 2 == 0 else 31), (8, 36 if bar % 2 == 0 else 31)):
+            notes.append({'start': start+half*step, 'end': start+(half+7)*step, 'pitch': root, 'instrument': 'electric_bass'})
+        for (at, pitch), (after, _) in zip(tune, tune[1:]+[(16, 0)]):
+            sung = start+(at+sung_late)*step
+            notes.append({'start': sung, 'end': sung+(after-at)*step*.9, 'pitch': pitch, 'instrument': 'voice'})
+    return notes
+
+
+def test_a_half_time_beat_is_counted_at_the_slower_tempo():
+    """《晴天》 read as 136 BPM: twice as many bars, and sung notes rounded onto sixteenths nobody plays."""
+    result = analyse(half_time_song())
+    assert abs(result['bpm']-68) < .3
+    bar = 4*60/result['bpm']
+    assert abs((result['t0']-.84+bar/2) % bar-bar/2) < .03
+    assert abs(analyse(song())['bpm']-BPM) < .3  # A backbeat on 2 and 4 is left at its tempo.
+
+
+def test_a_picked_intro_is_kept_as_played_and_a_low_voice_keeps_its_octave():
+    notes = half_time_song()
+    state = arrange.arrange_rules(notes, analyse(notes), 'test', log=lambda _: None)
+    assert not state['problems'] and state['capo'] == 0 and state['melody_info']['octave_shift'] == 0
+    intro = sorted((e for e in state['placed'] if e['step'] < 32), key=lambda e: e['step'])
+    assert [e['pitch'] for e in intro] == [n['pitch'] for n in notes[:32]]
+    assert [(e['string'], e['fret']) for e in intro[:8]] == [(4, 2), (3, 0), (2, 3), (3, 0), (5, 3), (4, 0), (4, 2), (2, 3)]
+    assert all(not e['tech'] and not e['vibrato'] and e['role'] != 'ornament' for e in intro)
+    sung = [e['pitch'] for e in state['placed'] if e['source'] == 'voice']
+    assert sung == [n['pitch'] for n in notes if n['instrument'] == 'voice']
+
+
+def test_sung_sixteenths_half_a_step_off_the_grid_keep_every_note():
+    """Rounded one by one, onsets half a sixteenth off went 152, 154, 154: one note lost, the rhythm bent."""
+    on_time = half_time_song()
+    a = analyse(on_time)
+    notes = half_time_song(sung_late=-.5)
+    state = arrange.arrange_rules(notes, a, 'test', log=lambda _: None)
+    sung = [e for e in state['placed'] if e['source'] == 'voice']
+    assert len(sung) == sum(n['instrument'] == 'voice' for n in notes)
+    assert sorted({e['step'] % 16 for e in sung}) == [2, 4, 6, 8, 9, 10, 11, 12, 13, 14]
+
+
 def test_lyric_video_titles():
     raw = '勇敢爱【歌词】- Mi2【不知不觉我爱上了他，想方法去表达，勇气你在哪】'
     guess = media.suggest_song({'title': raw, 'channel': 'JLIM23 Music Channel'})
