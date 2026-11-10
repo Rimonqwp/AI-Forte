@@ -116,7 +116,7 @@ class Runner:
 
     def __init__(self, store, relay_keys=None):
         self.store = store
-        self.relay_keys = relay_keys or {}  # model -> relay key from .env
+        self.relay_keys = relay_keys or dict  # () -> {model: relay key}, read from .env when a job needs it
         self.queue = queue.Queue()
         self.keys = {}       # job id -> relay key typed on the page; memory only, dropped after use
         self.cancelled = set()
@@ -429,7 +429,7 @@ class Pipeline:
         if arranger == 'rules':
             self.step('embellish', 'skipped', 1, '未调用模型：保留全部规则加花')
             return
-        key = self.runner.keys.pop(self.id, None) or self.runner.relay_keys.get(arranger)
+        key = self.runner.keys.pop(self.id, None) or self.runner.relay_keys().get(arranger)
         if not key:
             self.selection.update(status='no_key', error='没有中转站密钥，已改用规则加花。')
             self.step('embellish', 'warning', 1, '没有中转站密钥：保留全部规则加花')
