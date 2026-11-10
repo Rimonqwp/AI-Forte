@@ -35,9 +35,34 @@ function soundingPitch(event, capo) {
   return OPEN[event.string] + capo + (event.tech === 'harmonic' ? HARMONIC[event.fret] || 0 : event.fret);
 }
 
-// Schedules every attack in a time window; legato targets are not re-plucked, slides glide.
-function scheduleNotes(ctx, output, tab, events, fromStep, toStep, startAt, rate) {
-  const step = tab.step_seconds / rate;
+// Seconds after the first downbeat for a (fractional) step, and back. A tab that carries the
+// recording's tracked beats follows them, so it stays with the original through tempo drift and pauses.
+export function tabClock(tab) {
+  const beats = tab.beats;
+  if (!beats || beats.length < 2) return {time: s => s * tab.step_seconds, step: t => t / tab.step_seconds};
+  const last = beats.length - 1;
+  const first = beats[1] - beats[0], end = beats[last] - beats[last - 1];
+  const time = s => {
+    const b = s / 4;
+    if (b <= 0) return b * first;
+    if (b >= last) return beats[last] - beats[0] + (b - last) * end;
+    const i = Math.floor(b);
+    return beats[i] - beats[0] + (b - i) * (beats[i + 1] - beats[i]);
+  };
+  const step = t => {
+    const at = t + beats[0];
+    if (t <= 0) return t / first * 4;
+    if (at >= beats[last]) return (last + (at - beats[last]) / end) * 4;
+    let lo = 0, hi = last;
+    while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (beats[mid] <= at) lo = mid; else hi = mid; }
+    return (lo + (at - beats[lo]) / (beats[lo + 1] - beats[lo])) * 4;
+  };
+  return {time, step};
+}
+
+// Schedules every attack in a step window; `startAt` is when `originStep` sounds. Legato targets are not re-plucked, slides glide.
+function scheduleNotes(ctx, output, tab, events, fromStep, toStep, startAt, originStep, rate, timing) {
+  const seconds = (a, b) => (timing.time(b) - timing.time(a)) / rate;
   const nodes = [];
   const byString = {};
   for (const event of tab.events) (byString[event.string] ||= []).push(event);
@@ -46,8 +71,9 @@ function scheduleNotes(ctx, output, tab, events, fromStep, toStep, startAt, rate
     if (event.step < fromStep || event.step >= toStep || event.tech === 'slide') continue;
     const list = byString[event.string];
     const next = list[list.indexOf(event) + 1];
-    const time = startAt + (event.step - fromStep) * step;
-    let length = Math.max(event.steps, 1) * step;
+    const time = startAt + seconds(originStep, event.step);
+    const step = seconds(event.step, event.step + 1);
+    let length = seconds(event.step, event.step + Math.max(event.steps, 1));
     const pitch = soundingPitch(event, tab.capo);
     const osc = ctx.createOscillator(), body = ctx.createOscillator(), gain = ctx.createGain(), filter = ctx.createBiquadFilter();
     const frequency = 440 * 2 ** ((pitch - 69) / 12);
@@ -59,7 +85,7 @@ function scheduleNotes(ctx, output, tab, events, fromStep, toStep, startAt, rate
       const target = 440 * 2 ** ((soundingPitch(next, tab.capo) - 69) / 12);
       const glideAt = time + length - Math.min(step, length / 2);
       for (const node of [osc, body]) { node.frequency.setValueAtTime(frequency, glideAt); node.frequency.linearRampToValueAtTime(target, time + length); }
-      length += Math.max(next.steps, 1) * step;
+      length += seconds(next.step, next.step + Math.max(next.steps, 1));
     }
     if (event.vibrato) {
       const lfo = ctx.createOscillator(), depth = ctx.createGain();
@@ -91,6 +117,7 @@ export function TabSheet({tab, marks, audioUrl, title}) {
   const [startBar, setStartBar] = useState(0);
   const context = useRef(null), nodes = useRef([]), frame = useRef(0), audio = useRef(null), clock = useRef(null), master = useRef(null);
   const totalSteps = tab.bars * 16;
+  const timing = useMemo(() => tabClock(tab), [tab]);
 
   const cells = useMemo(() => {
     const previous = {};
@@ -131,15 +158,15 @@ export function TabSheet({tab, marks, audioUrl, title}) {
     master.current ||= (() => { const node = ctx.createGain(); node.gain.value = 0.9; node.connect(ctx.destination); return node; })();
     const fromStep = startBar * 16;
     const startAt = ctx.currentTime + 0.12;
-    const step = tab.step_seconds / rate;
+    // Position in steps at a context time: the elapsed (rate-scaled) seconds mapped back through the beats.
+    const stepAt = time => timing.step(timing.time(fromStep) + (time - startAt) * rate);
     if (source !== 'original') {
       // Schedule in two-second windows so long songs do not create thousands of nodes at once.
       let scheduled = fromStep;
       const ahead = () => {
-        const now = fromStep + (ctx.currentTime - startAt) / step;
-        const until = Math.min(totalSteps, Math.ceil(now + 2 / step));
+        const until = Math.min(totalSteps, Math.ceil(stepAt(ctx.currentTime + 2)));
         if (until > scheduled) {
-          nodes.current.push(...scheduleNotes(ctx, master.current, tab, tab.events, scheduled, until, startAt + (scheduled - fromStep) * step, rate));
+          nodes.current.push(...scheduleNotes(ctx, master.current, tab, tab.events, scheduled, until, startAt, fromStep, rate, timing));
           scheduled = until;
         }
       };
@@ -149,7 +176,7 @@ export function TabSheet({tab, marks, audioUrl, title}) {
     if (source !== 'tab' && audio.current) {
       audio.current.playbackRate = rate;
       // The first bar may begin before the recording does; then the recording waits for its own start.
-      const target = tab.t0 + fromStep * tab.step_seconds;
+      const target = tab.t0 + timing.time(fromStep);
       audio.current.currentTime = Math.max(0, target);
       audio.current.volume = source === 'both' ? 0.55 : 1;
       const delay = (startAt - ctx.currentTime + Math.max(0, -target) / rate) * 1000;
@@ -157,7 +184,7 @@ export function TabSheet({tab, marks, audioUrl, title}) {
     }
     setPlaying(true);
     const tick = () => {
-      const position = fromStep + (ctx.currentTime - startAt) / step;
+      const position = stepAt(ctx.currentTime);
       if (position >= totalSteps) { stop(); setCursor(null); return; }
       setCursor(position >= fromStep ? position : fromStep);
       frame.current = requestAnimationFrame(tick);
