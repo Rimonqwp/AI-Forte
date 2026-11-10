@@ -14,7 +14,7 @@ if errorlevel 1 goto no_folder
 set "HOME_DIR=%LOCALAPPDATA%\puyadao-workbench"
 set "VENV=%HOME_DIR%\gpu-venv"
 set "PY=%VENV%\Scripts\python.exe"
-set "MARK=%VENV%\installed-v1.txt"
+set "MARK=%VENV%\installed-v2.txt"
 
 where nvidia-smi >nul 2>nul
 if errorlevel 1 echo [提示] 找不到 nvidia-smi，请确认已安装 NVIDIA 显卡驱动。
