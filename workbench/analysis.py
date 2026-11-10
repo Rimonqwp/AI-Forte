@@ -2,7 +2,8 @@
 
 The tempo is estimated once for the whole song, then every beat is tracked on its own, so a song
 that drifts or holds a pause before the last chorus still lands on its beats (one fixed grid put
-220 s of 《你，好不好？》 a sixteenth off the beat). The meter is assumed to be 4/4, which suits
+220 s of 《你，好不好？》 a sixteenth off the beat). A beat that turns out to be twice the counted
+one (nothing plays between its eighths) is halved. The meter is assumed to be 4/4, which suits
 most pop songs; the result records the evidence so the page can show how sure it is.
 """
 import collections
@@ -160,18 +161,72 @@ def extend_beats(beats, start, end):
     return beats, front
 
 
+def strong_weight(note):
+    """How much an onset marks a beat: kicks, bass notes and the low notes of a piano or guitar."""
+    return (note['instrument'] == 'drums' and note['pitch'] in KICK)*1. + is_bass(note['instrument'])*.6 + \
+        (note['instrument'] not in ('drums', 'voice') and not is_bass(note['instrument']) and note['pitch'] < 55)*.4
+
+
+def half_time(notes, beats, floor=60.):
+    """True when the tracked beat is twice as fast as the song is counted.
+
+    《晴天》 tracked at 136 BPM: the guitar, bass and drums never play between its eighths and the
+    snare falls on every fourth beat, so the song is really 68 BPM with sixteenths. On the finer
+    grid the sung notes (which lead or lag by a few hundredths) were rounded onto sixteenths that
+    nobody plays, and the tab came out syncopated and twice as long.
+    """
+    beats = np.asarray(beats)
+    if len(beats) < 8 or 60/float(np.median(np.diff(beats)))/2 < floor:
+        return False
+    steps = np.arange(len(beats))*4.
+    played = odd = 0
+    snares = [0]*4
+    for n in notes:
+        if n['instrument'] == 'voice' or not beats[0] <= n['start'] <= beats[-1]:
+            continue
+        step = round(float(np.interp(n['start'], beats, steps)))
+        played += 1
+        odd += step % 2
+        if n['instrument'] == 'drums' and n['pitch'] in SNARE and step % 4 == 0:
+            snares[step//4 % 4] += 1
+    if not played or odd/played >= .05:
+        return False
+    # A backbeat on every other beat means the beat is already the counted one.
+    return sum(snares) < 8 or max(snares) >= .75*sum(snares)
+
+
+def every_other_beat(notes, beats):
+    """The half of the tracked beats that kicks, snares, bass and low notes land on."""
+    beats = np.asarray(beats)
+    weight = [0., 0.]
+    for n in notes:
+        strong = strong_weight(n)+(n['instrument'] == 'drums' and n['pitch'] in SNARE)*1.
+        if not strong: continue
+        i = int(np.abs(beats-n['start']).argmin())
+        if abs(beats[i]-n['start']) < .08:
+            weight[i % 2] += strong
+    return beats[int(weight[1] > weight[0])::2]
+
+
 def beat_downbeat(notes, beats):
-    """Index (0-3) of the first bar's downbeat among the tracked beats: where kicks, bass and low notes land most."""
+    """Index (0-3) of the first bar's downbeat among the tracked beats: where kicks, bass and low notes land most.
+
+    A two-chord-per-bar loop puts as many kicks and roots on beat 3 as on beat 1; the beat the
+    song opens on then decides, since an intro starts on a downbeat far more often than half a bar early.
+    """
     weight = [0.]*4
     beats = np.asarray(beats)
     for n in notes:
-        strong = (n['instrument'] == 'drums' and n['pitch'] in KICK)*1. + is_bass(n['instrument'])*.6 + \
-            (n['instrument'] not in ('drums', 'voice') and not is_bass(n['instrument']) and n['pitch'] < 55)*.4
+        strong = strong_weight(n)
         if not strong: continue
         i = int(np.abs(beats-n['start']).argmin())
         if abs(beats[i]-n['start']) < .08:
             weight[i % 4] += strong
     downbeat = max(range(4), key=lambda i: weight[i])
+    first = min(n['start'] for n in notes)
+    i = int(np.abs(beats-first).argmin())
+    if abs(beats[i]-first) < .08 and i % 4 == (downbeat+2) % 4 and weight[i % 4] >= .85*weight[downbeat]:
+        downbeat = i % 4
     return downbeat, weight[downbeat]/(sum(weight) or 1.)
 
 
@@ -232,6 +287,9 @@ def analyse(notes):
     if len(tracked) < 8:
         # Too few onsets to track: one steady grid through the tempo's own phase.
         tracked = list(np.arange(phase, max(n['start'] for n in notes)+60/bpm, 60/bpm))
+    if half_time(notes, tracked):
+        tracked = [float(t) for t in every_other_beat(notes, tracked)]
+        bpm /= 2
     downbeat, downbeat_share = beat_downbeat(notes, tracked)
     # Grid origin: the last downbeat at or before the first note. Beats added in front keep the
     # tracked bar phase, and beats run on a bar past the last note.
