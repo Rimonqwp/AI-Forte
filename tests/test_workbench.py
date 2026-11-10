@@ -222,3 +222,30 @@ def test_each_model_uses_its_own_relay_address(monkeypatch):
     embellish.request_selection('k', '测试', a, state)
     assert sent == [(embellish.MODELS['gemini-4-argon']['endpoint'], 'gemini-4-argon'), (embellish.MODELS['claude-opus-5-5']['endpoint'], 'claude-opus-5-5')]
     assert sent[0][0] == 'https://cn.happyapi.org/v1/chat/completions'
+
+
+def test_each_model_reads_its_own_relay_key_from_env(monkeypatch, tmp_path):
+    from fastapi.testclient import TestClient
+    from workbench import jobs, main, remote
+
+    for name in ('WORKBENCH_OPUS_KEY', 'WORKBENCH_GEMINI_KEY', 'WORKBENCH_RELAY_KEY', 'HAPPYAPI_KEY'):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv('WORKBENCH_GEMINI_KEY', 'gemini-secret')
+    assert main.relay_keys() == {'claude-opus-5-5': None, 'gemini-4-argon': 'gemini-secret'}
+    monkeypatch.setenv('WORKBENCH_RELAY_KEY', 'shared-secret')
+    assert main.relay_keys() == {'claude-opus-5-5': 'shared-secret', 'gemini-4-argon': 'gemini-secret'}
+    monkeypatch.setenv('WORKBENCH_OPUS_KEY', 'opus-secret')
+    assert main.relay_keys()['claude-opus-5-5'] == 'opus-secret'
+
+    monkeypatch.delenv('WORKBENCH_OPUS_KEY')
+    monkeypatch.delenv('WORKBENCH_RELAY_KEY')
+    monkeypatch.setattr(main, 'load_env', lambda: None)
+    monkeypatch.setattr(jobs, 'RUNTIME', tmp_path)
+    monkeypatch.setattr(jobs.Store.__init__, '__defaults__', (tmp_path,))
+    monkeypatch.setattr(remote, 'config', lambda target='gpu': None)
+    remote.forget()
+    with TestClient(main.app) as client:
+        body = client.get('/api/workbench/health')
+        flags = {a['id']: (a['key'], a['key_env']) for a in body.json()['arrangers']}
+    assert flags == {'claude-opus-5-5': (False, 'WORKBENCH_OPUS_KEY'), 'gemini-4-argon': (True, 'WORKBENCH_GEMINI_KEY'), 'rules': (False, None)}
+    assert 'secret' not in body.text
