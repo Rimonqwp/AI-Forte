@@ -11,11 +11,14 @@ from pathlib import Path
 import requests
 
 MODEL = 'claude-opus-5-5'
-# Each model is reached through the relay address where its channel is enabled; both can be
-# overridden in .env. Every model gets the same prompt and candidates, so results compare fairly.
+# Each model is reached through the relay address where its channel is enabled, with its own relay key
+# (key_env in .env); both can be overridden there. Every model gets the same prompt and candidates, so
+# results compare fairly.
 MODELS = {
-    'claude-opus-5-5': {'label': 'Claude Opus 5.5', 'endpoint': os.environ.get('WORKBENCH_OPUS_ENDPOINT', 'https://happyapi.org/v1/chat/completions')},
-    'gemini-4-argon': {'label': 'Gemini 4 Argon', 'endpoint': os.environ.get('WORKBENCH_GEMINI_ENDPOINT', 'https://cn.happyapi.org/v1/chat/completions')},
+    'claude-opus-5-5': {'label': 'Claude Opus 5.5', 'key_env': 'WORKBENCH_OPUS_KEY',
+                        'endpoint': os.environ.get('WORKBENCH_OPUS_ENDPOINT', 'https://happyapi.org/v1/chat/completions')},
+    'gemini-4-argon': {'label': 'Gemini 4 Argon', 'key_env': 'WORKBENCH_GEMINI_KEY',
+                       'endpoint': os.environ.get('WORKBENCH_GEMINI_ENDPOINT', 'https://cn.happyapi.org/v1/chat/completions')},
 }
 ENDPOINT = MODELS[MODEL]['endpoint']
 SYSTEM = (Path(__file__).parent/'prompts'/'embellish.txt').read_text(encoding='utf-8').strip()

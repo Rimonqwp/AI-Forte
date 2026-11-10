@@ -52,7 +52,8 @@ function VideoCard({video}) {
 }
 
 function OptionsCard({health, instrument, setInstrument, device, setDevice, arranger, setArranger, relayKey, setRelayKey, onStart, starting, disabled}) {
-  const needsKey = arranger !== 'rules' && !health?.relay_key;
+  const model = health?.arrangers?.find(item => item.id === arranger);
+  const needsKey = arranger !== 'rules' && !(model ? model.key : health?.relay_key);
   const devices = health?.devices || [{id: 'mac', label: '本机 Mac（Apple 芯片）', available: true, detail: ''}];
   const chosen = devices.find(item => item.id === device) || devices[0];
   return <section className="wb-options glass-panel" aria-labelledby="wb-options-heading">
@@ -80,7 +81,7 @@ function OptionsCard({health, instrument, setInstrument, device, setDevice, arra
     {needsKey && <label className="wb-field wb-key">
       <span className="wb-label">中转站密钥</span>
       <input type="password" autoComplete="off" value={relayKey} onChange={event => setRelayKey(event.target.value)} placeholder="只用于这一次任务，不会保存"/>
-      <small>本机服务没有配置 WORKBENCH_RELAY_KEY。留空也可以开始，加花会改用规则结果并在结果里注明。</small>
+      <small>本机 .env 里没有 {model?.key_env || 'WORKBENCH_RELAY_KEY'}。留空也可以开始，加花会改用规则结果并在结果里注明。</small>
     </label>}
     {chosen.id === 'gpu' && chosen.available && <p className="wb-note">音频会经局域网传到那台电脑转录，转好的音符和 MIDI 自动传回本机的任务文件夹。</p>}
     {chosen.id === 'gcp' && chosen.available && <p className="wb-note">每首歌单独启动一台 RTX PRO 6000（新加坡）：等 GPU 开机一般 1–4 分钟，不计费；之后下载权重约 1 分钟再转录，转完自动关机。按运行时间计费，约 3.8 美元/小时，一首 4 分钟的歌约 0.2 美元。</p>}

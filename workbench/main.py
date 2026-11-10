@@ -1,8 +1,9 @@
 """Local workbench API: paste a YouTube link, transcribe here with MuScriptor, arrange, review.
 
 Run: python -m uvicorn workbench.main:app --host 127.0.0.1 --port 8010
-Listens on this machine only. The relay key comes from WORKBENCH_RELAY_KEY in .env, or from the
-page for one job; it is never written to disk or returned.
+Listens on this machine only. Each embellishment model has its own relay key in .env (WORKBENCH_OPUS_KEY,
+WORKBENCH_GEMINI_KEY; WORKBENCH_RELAY_KEY is the fallback for both), or the page sends one for one job.
+Keys are never written to disk by this service or returned by it.
 """
 import os
 from contextlib import asynccontextmanager
@@ -13,7 +14,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import jobs, media, remote
-from .embellish import MODEL
+from .embellish import MODEL, MODELS
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -30,15 +31,17 @@ def load_env(path=ROOT/'.env'):
             os.environ.setdefault(name.strip(), value.strip().strip('"\''))
 
 
-def relay_key():
-    return os.environ.get('WORKBENCH_RELAY_KEY') or os.environ.get('HAPPYAPI_KEY') or None
+def relay_keys():
+    """{model: key or None}: the model's own key, else the shared WORKBENCH_RELAY_KEY."""
+    shared = os.environ.get('WORKBENCH_RELAY_KEY') or os.environ.get('HAPPYAPI_KEY') or None
+    return {model: os.environ.get(info['key_env']) or shared for model, info in MODELS.items()}
 
 
 @asynccontextmanager
 async def lifespan(app):
     load_env()
     app.state.store = jobs.Store()
-    app.state.runner = jobs.Runner(app.state.store, relay_key())
+    app.state.runner = jobs.Runner(app.state.store, relay_keys())
     app.state.runner.recover()
     yield
 
@@ -55,8 +58,10 @@ async def private(request, call_next):
 
 @app.get('/api/workbench/health')
 def health():
-    return {'ok': True, 'weights': jobs.WEIGHTS.exists(), 'relay_key': bool(app.state.runner.relay_key),
-            'arrangers': [{'id': k, 'label': v, 'default': k == MODEL} for k, v in jobs.ARRANGERS.items()],
+    keys = app.state.runner.relay_keys
+    return {'ok': True, 'weights': jobs.WEIGHTS.exists(), 'relay_key': any(keys.values()),
+            'arrangers': [{'id': k, 'label': v, 'default': k == MODEL, 'key': bool(keys.get(k)), 'key_env': MODELS.get(k, {}).get('key_env')}
+                          for k, v in jobs.ARRANGERS.items()],
             'instruments': [{'id': k, 'label': v} for k, v in jobs.INSTRUMENTS.items()],
             'transcriber': 'muscriptor-large', 'devices': devices()}
 

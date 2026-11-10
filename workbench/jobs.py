@@ -114,9 +114,9 @@ def new_job(store, video, options):
 class Runner:
     """A single background worker: MuScriptor on this machine's GPU runs one song at a time."""
 
-    def __init__(self, store, relay_key=None):
+    def __init__(self, store, relay_keys=None):
         self.store = store
-        self.relay_key = relay_key
+        self.relay_keys = relay_keys or {}  # model -> relay key from .env
         self.queue = queue.Queue()
         self.keys = {}       # job id -> relay key typed on the page; memory only, dropped after use
         self.cancelled = set()
@@ -429,7 +429,7 @@ class Pipeline:
         if arranger == 'rules':
             self.step('embellish', 'skipped', 1, '未调用模型：保留全部规则加花')
             return
-        key = self.runner.keys.pop(self.id, None) or self.runner.relay_key
+        key = self.runner.keys.pop(self.id, None) or self.runner.relay_keys.get(arranger)
         if not key:
             self.selection.update(status='no_key', error='没有中转站密钥，已改用规则加花。')
             self.step('embellish', 'warning', 1, '没有中转站密钥：保留全部规则加花')
