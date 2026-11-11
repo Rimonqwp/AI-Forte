@@ -1,4 +1,5 @@
 .tab-sheet { --tab-top: 38px; --tab-gap: 15px; --tab-paper: #fffdf8; --tab-line: #d9bfae; color: var(--ink); }
+.tab-sheet.has-strums { --tab-top: 50px; }
 .tab-sheet-toolbar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 0 0 12px; }
 .tab-play { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 18px; border: 1px solid #fff; border-radius: 20px; background: #ef7c67; color: #fffdf7; font-weight: 700; box-shadow: inset 0 4px 9px #ffad97, 0 1px 2px #c36b5224; }
 .tab-play:hover { background: #e56a55; }
@@ -13,6 +14,7 @@
 .tab-legend-item i { width: 12px; height: 12px; border-radius: 3px; background: currentColor; }
 .tab-legend-item.is-marked i { background: transparent; border: 2px solid #ef7c67; border-radius: 50%; }
 .tab-legend-text { margin-left: auto; color: var(--muted); }
+.tab-strum-legend { display: inline-flex; gap: 10px; color: #a2536a; }
 .tab-rows { display: flex; flex-direction: column; gap: 6px; background: var(--tab-paper); border: 1px solid #f0dccd; border-radius: 14px; padding: 12px 14px 10px; }
 .tab-row { display: grid; grid-template-columns: 18px repeat(var(--bars), minmax(0, 1fr)); }
 .tab-strings { position: relative; height: calc(var(--tab-top) + 6 * var(--tab-gap)); font: 600 11px/1 ui-monospace, Menlo, monospace; color: #b38d79; }
@@ -40,6 +42,7 @@
 .tab-lines i:nth-child(5) { top: calc(var(--tab-top) + 4 * var(--tab-gap)); }
 .tab-lines i:nth-child(6) { top: calc(var(--tab-top) + 5 * var(--tab-gap)); }
 .tab-cursor { position: absolute; top: 20px; bottom: 4px; width: 2px; margin-left: -1px; background: #ef7c67; border-radius: 1px; box-shadow: 0 0 6px #ef7c6780; }
+.tab-strum-arrow { position: absolute; top: calc(var(--tab-top) - 16px); transform: translate(-50%, -50%); color: #a2536a; font: 700 15px/16px ui-monospace, Menlo, monospace; }
 .tab-note { position: absolute; z-index: 1; transform: translate(-50%, -50%); padding: 0 2px; border-radius: 4px; background: var(--tab-paper); font: 700 12px/14px ui-monospace, Menlo, monospace; white-space: nowrap; }
 .tab-bar:hover .tab-note { background: #fff3e9; }
 .tab-bar.is-playing .tab-note { background: #ffeede; }
@@ -53,6 +56,7 @@
 
 @media (max-width: 600px) {
   .tab-sheet { --tab-top: 34px; --tab-gap: 14px; }
+  .tab-sheet.has-strums { --tab-top: 46px; }
   .tab-sheet-facts, .tab-legend-text { margin-left: 0; width: 100%; }
   .tab-rows { padding: 10px 8px; }
   .tab-note { font-size: 11px; }
@@ -67,5 +71,6 @@
 [data-theme=dark] .role-bass { color: #9fcb7b; }
 [data-theme=dark] .role-fill { color: #e7bd5c; }
 [data-theme=dark] .role-ornament { color: #6cc8c2; }
+[data-theme=dark] .tab-strum-arrow, [data-theme=dark] .tab-strum-legend { color: #e3a1bb; }
 [data-theme=dark] .tab-source button { color: #d8b9a4; }
 [data-theme=dark] .tab-source button.active { background: #5a3a30; color: #ffe6d6; }
