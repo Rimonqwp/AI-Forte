@@ -89,7 +89,7 @@ export function ClassroomApp() {
   else if (isDetail && !songCatalog.some(song=>song.id===params.get('id'))) content=fallback(<div role="alert">歌曲不存在或已下架。<button onClick={()=>{window.location.hash='scores?q=';}}>返回曲库</button></div>);
   else content=isDetail?<SongDetail key={params.get('id')} song={songCatalog.find(song=>song.id===params.get('id'))}/>:hash.startsWith('#scores')?<DatabaseSearchPage hash={hash}/>:<App managedRoute/>;
   return <PageLayout headerInert={overlayPresence.present}>
-    <MotionSwap motionKey={routeKey} preset="route" onReady={()=>window.scrollTo({top:0,behavior:'instant'})}>
+    <MotionSwap motionKey={routeKey} motionOrder={routeKey === 'home' ? 0 : routeKey === 'scores' ? 1 : 2} preset="route" onReady={()=>window.scrollTo({top:0,behavior:'instant'})}>
       <div className="classroom-route" inert={overlayPresence.present?true:undefined}>{content}</div>
     </MotionSwap>
     <MotionPresence show={!!overlayId}>{overlayId&&<SongDetail key={`overlay-${overlayId.id}-${overlayId.versionId || 'list'}`} song={songCatalog.find(song=>song.id===overlayId.id)||songCatalog[0]} modal initialVersionId={overlayId.versionId} returnLabel={routeKey==='home'?'返回首页':'返回搜索结果'} onClose={()=>setOverlayId(null)}/>}</MotionPresence>

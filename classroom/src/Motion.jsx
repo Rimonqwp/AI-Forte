@@ -56,22 +56,31 @@ export function MotionPresence({ show, preset = 'menu', children }) {
 
 // Out, then in: there is only one interactive page at a time, without stacking
 // duplicate forms, ids or focus traps. A quick second selection replaces the target.
-export function MotionSwap({ motionKey, preset = 'page', children, onReady }) {
+export function MotionSwap({ motionKey, motionOrder = 0, preset = 'page', children, onReady }) {
   const elements = React.Children.toArray(children).filter(React.isValidElement);
   const incoming = React.Children.only(elements.length === 1 ? elements[0] : children);
   const parentPhase = useContext(MotionContext);
   const reduced = useReducedMotion();
-  const [displayed, setDisplayed] = useState(motionKey);
+  const [displayed, setDisplayed] = useState({ key: motionKey, order: motionOrder, direction: 1 });
   const last = useRef(incoming);
   const readyKey = useRef(Symbol());
-  const changing = displayed !== motionKey;
-  const exitDuration = preset === 'dialog' ? 160 : 120;
+  const exitingKey = useRef(null);
+  const changing = displayed.key !== motionKey;
+  // Lower route positions return from the left; deeper pages arrive from the right.
+  const direction = changing ? (motionOrder < displayed.order ? -1 : 1) : displayed.direction;
+  const exitDuration = preset === 'dialog' ? 160 : preset === 'route' ? 140 : 120;
+  const cancelled = !changing && exitingKey.current === displayed.key;
+  useLayoutEffect(() => {
+    if (changing) exitingKey.current = displayed.key;
+    else if (exitingKey.current !== displayed.key) exitingKey.current = null;
+  }, [changing, displayed.key]);
   useLayoutEffect(() => {
     if (!changing) return;
-    if (reduced) { setDisplayed(motionKey); return; }
-    const timer = window.setTimeout(() => setDisplayed(motionKey), exitDuration);
+    const next = { key: motionKey, order: motionOrder, direction };
+    if (reduced) { setDisplayed(next); return; }
+    const timer = window.setTimeout(() => setDisplayed(next), exitDuration);
     return () => window.clearTimeout(timer);
-  }, [changing, motionKey, reduced, exitDuration]);
+  }, [changing, motionKey, motionOrder, direction, reduced, exitDuration]);
   useLayoutEffect(() => {
     if (!changing) {
       last.current = incoming;
@@ -80,5 +89,10 @@ export function MotionSwap({ motionKey, preset = 'page', children, onReady }) {
   }, [changing, children, motionKey, onReady]);
   const child = changing ? last.current : incoming;
   const phase = parentPhase === 'exit' || changing ? 'exit' : 'enter';
-  return <MotionContext.Provider value={phase}>{React.cloneElement(child, { ...surfaceProps(phase, preset), key: displayed })}</MotionContext.Provider>;
+  const routeProps = preset === 'route' ? {
+    'data-route-direction': direction === 1 ? 'forward' : 'backward',
+    'data-route-cancelled': cancelled ? 'true' : undefined,
+    style: { ...child.props.style, '--route-direction': direction },
+  } : {};
+  return <MotionContext.Provider value={phase}>{React.cloneElement(child, { ...surfaceProps(phase, preset), ...routeProps, key: displayed.key })}</MotionContext.Provider>;
 }
