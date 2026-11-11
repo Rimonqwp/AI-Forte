@@ -76,6 +76,8 @@ Do not show the related forum and discussion recommendation section on the score
 
 ## Song detail and community arrangements
 
+Homepage song cards use the same wide song-detail dialog as search results when opening the cover, Preview, Start Practice, title or non-interactive card space. Keep favorites independent. Preserve the homepage URL, filters and scroll position beneath the dialog, and label its return action Return to Home. Reuse the shared arrangement list, practice workspace, responsive layout and dismissal behavior instead of the legacy small preview/practice modal.
+
 Opening a discussion or composer must align the discussion section with the top of the current scroll viewport, beneath the fixed practice-dialog toolbar. Give short discussion views at least the viewport height so the scroll cannot stop early with arrangement cards still above them. Keep song information and arrangements in the same scroll flow, reachable by scrolling upward; restore natural discussion-list height on return.
 
 Clicking a score result opens a responsive song detail page following `design-reference/song-detail-visible.png`: shallow illustrated instructional banner, left navigation, song cover and facts, three recommendation cards, then four arrangement cards per row on desktop. Preserve this hierarchy and the source reference proportions. Generate every new illustration, portrait, cover and notation thumbnail separately with built-in image_gen; keep each asset and its exact prompt in `public/assets/song-detail/`. Never flatten the page or use a collage as multiple assets. Keep actual UI text, selectors, sorting, favorites and navigation in React.
