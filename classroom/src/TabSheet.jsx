@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pause, Play, Stop, Waveform, Guitar, SpeakerHigh } from '@phosphor-icons/react';
 import { CustomSelect } from './CustomSelect.jsx';
+import { notePlaybackWindow, strumGroups, STRUM_LABEL } from './tab-strum.js';
 import './tab-sheet.css';
 
 // Real six-string tablature from a workbench score (format guitar-tab-v1): 16 sixteenth steps per bar,
@@ -71,9 +72,10 @@ function scheduleNotes(ctx, output, tab, events, fromStep, toStep, startAt, orig
     if (event.step < fromStep || event.step >= toStep || event.tech === 'slide') continue;
     const list = byString[event.string];
     const next = list[list.indexOf(event) + 1];
-    const time = startAt + seconds(originStep, event.step);
+    const window = notePlaybackWindow(event, timing, rate);
+    const time = startAt + window.start - timing.time(originStep) / rate;
     const step = seconds(event.step, event.step + 1);
-    let length = seconds(event.step, event.step + Math.max(event.steps, 1));
+    let length = window.duration;
     const pitch = soundingPitch(event, tab.capo);
     const osc = ctx.createOscillator(), body = ctx.createOscillator(), gain = ctx.createGain(), filter = ctx.createBiquadFilter();
     const frequency = 440 * 2 ** ((pitch - 69) / 12);
@@ -137,6 +139,15 @@ export function TabSheet({tab, marks, audioUrl, title}) {
     for (const cell of cells) { const bar = Math.floor(cell.step / 16); if (!map.has(bar)) map.set(bar, []); map.get(bar).push(cell); }
     return map;
   }, [cells]);
+  const strumsByBar = useMemo(() => {
+    const map = new Map();
+    for (const strum of strumGroups(tab.events)) {
+      const bar = Math.floor(strum.step / 16);
+      if (!map.has(bar)) map.set(bar, []);
+      map.get(bar).push(strum);
+    }
+    return map;
+  }, [tab]);
 
   const stop = () => {
     cancelAnimationFrame(frame.current);
@@ -198,7 +209,7 @@ export function TabSheet({tab, marks, audioUrl, title}) {
     host.current?.querySelector(`[data-bar="${cursorBar}"]`)?.scrollIntoView({block: 'nearest', behavior: 'smooth'});
   }, [cursorBar, playing]);
 
-  return <div className="tab-sheet" ref={host}>
+  return <div className={`tab-sheet${strumsByBar.size ? ' has-strums' : ''}`} ref={host}>
     <div className="tab-sheet-toolbar" role="group" aria-label="试听控制">
       <button type="button" className="tab-play" onClick={play} aria-label={playing ? '暂停' : '从选中的小节开始试听'}>{playing ? <Pause size={18} weight="fill"/> : <Play size={18} weight="fill"/>}{playing ? '暂停' : '试听'}</button>
       <button type="button" className="tab-tool" onClick={() => { stop(); setCursor(null); setStartBar(0); }} aria-label="停止并回到开头"><Stop size={15} weight="fill"/></button>
@@ -214,6 +225,7 @@ export function TabSheet({tab, marks, audioUrl, title}) {
     <div className="tab-legend" aria-label="图例">
       {Object.entries(ROLE_LABEL).map(([role, label]) => <span key={role} className={`tab-legend-item role-${role}`}><i/>{label}</span>)}
       <span className="tab-legend-item is-marked"><i/>加花</span>
+      {strumsByBar.size > 0 && <span className="tab-strum-legend"><span title={STRUM_LABEL.down}>↓ 下扫</span><span title={STRUM_LABEL.up}>↑ 上扫</span></span>}
       <span className="tab-legend-text">h 击弦 · p 勾弦 · / \ 滑弦 · &lt;12&gt; 泛音 · ~ 揉弦</span>
     </div>
     <div className="tab-rows" aria-label={`${title || ''}六线谱`}>
@@ -224,11 +236,15 @@ export function TabSheet({tab, marks, audioUrl, title}) {
           <span className="tab-bar-number">{bar + 1}</span>
           <span className="tab-chords"><span>{tab.chords[bar * 2]}</span>{tab.chords[bar * 2 + 1] !== tab.chords[bar * 2] && <span style={{left: '50%'}}>{tab.chords[bar * 2 + 1]}</span>}</span>
           <span className="tab-lines">{LABELS.map(label => <i key={label}/>)}</span>
+          {(strumsByBar.get(bar) || []).map(strum => <span key={`${strum.step}-${strum.direction}`}
+            className="tab-strum-arrow" role="img" aria-label={`${STRUM_LABEL[strum.direction]}，${strum.count} 根弦`}
+            title={`${STRUM_LABEL[strum.direction]} · 依次扫过 ${strum.count} 根弦`}
+            style={{left: `${((strum.step % 16) + 0.5) / 16 * 100}%`}}>{strum.direction === 'down' ? '↓' : '↑'}</span>)}
           {bar === cursorBar && <span className="tab-cursor" style={{left: `${((cursor % 16) + 0.5) / 16 * 100}%`}}/>}
           {(byBar.get(bar) || []).map(cell => <span key={`${cell.step}-${cell.string}`}
             className={`tab-note role-${cell.role}${cell.tech ? ' tech-' + cell.tech : ''}${cell.mark ? ' is-marked' : ''}`}
             style={{left: `${((cell.step % 16) + 0.5) / 16 * 100}%`, top: `calc(var(--tab-top) + ${(cell.string - 1)} * var(--tab-gap))`}}
-            title={`${ROLE_LABEL[cell.role]} · ${cell.string} 弦 ${cell.fret} 品${cell.tech ? ' · ' + TECH_LABEL[cell.tech] : ''}${cell.vibrato ? ' · 揉弦' : ''}${cell.mark ? ' · 加花：' + TECH_LABEL[cell.mark] : ''}`}>{cell.text}</span>)}
+            title={`${ROLE_LABEL[cell.role]} · ${cell.string} 弦 ${cell.fret} 品${cell.tech ? ' · ' + TECH_LABEL[cell.tech] : ''}${cell.vibrato ? ' · 揉弦' : ''}${cell.mark ? ' · 加花：' + TECH_LABEL[cell.mark] : ''}${STRUM_LABEL[cell.strum] ? ' · ' + STRUM_LABEL[cell.strum] : ''}`}>{cell.text}</span>)}
         </button>)}
       </div>)}
     </div>

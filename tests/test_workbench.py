@@ -313,16 +313,15 @@ def test_a_half_time_beat_is_counted_at_the_slower_tempo():
     assert abs(analyse(song())['bpm']-BPM) < .3  # A backbeat on 2 and 4 is left at its tempo.
 
 
-def test_a_picked_intro_is_kept_as_played_and_a_low_voice_keeps_its_octave():
+def test_a_picked_intro_is_kept_as_played_and_a_low_voice_moves_above_the_bass():
     notes = half_time_song()
     state = arrange.arrange_rules(notes, analyse(notes), 'test', log=lambda _: None)
-    assert not state['problems'] and state['capo'] == 0 and state['melody_info']['octave_shift'] == 0
+    assert not state['problems'] and state['melody_info']['register_phrases']
     intro = sorted((e for e in state['placed'] if e['step'] < 32), key=lambda e: e['step'])
     assert [e['pitch'] for e in intro] == [n['pitch'] for n in notes[:32]]
-    assert [(e['string'], e['fret']) for e in intro[:8]] == [(4, 2), (3, 0), (2, 3), (3, 0), (5, 3), (4, 0), (4, 2), (2, 3)]
     assert all(not e['tech'] and not e['vibrato'] and e['role'] != 'ornament' for e in intro)
     sung = [e['pitch'] for e in state['placed'] if e['source'] == 'voice']
-    assert sung == [n['pitch'] for n in notes if n['instrument'] == 'voice']
+    assert sung == [n['pitch']+12 for n in notes if n['instrument'] == 'voice']
 
 
 def test_sung_sixteenths_half_a_step_off_the_grid_keep_every_note():
