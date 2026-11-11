@@ -19,7 +19,7 @@ const homeSongOrder = ['star','sunny','confession','night','castle','rice'];
 const homeRank = song => {const index=homeSongOrder.indexOf(song.id);return index<0?homeSongOrder.length:index;};
 const assets = import.meta.env.BASE_URL + 'assets/';
 const features = [
-  { id:'reading', title:'识谱入门', desc:'认识音符、节拍、调号', color:'lilac' },
+  { id:'reading', title:'AI 识谱', desc:'认识音符、节拍、调号', color:'lilac' },
   { id:'rhythm', title:'节奏训练', desc:'培养节奏感，打好基础', color:'peach' },
   { id:'sing', title:'跟弹跟唱', desc:'边看边弹，轻松上手', color:'pink' },
   { id:'trophy', title:'音乐比赛', desc:'参与线上比赛，展示你的作品', color:'yellow' },
