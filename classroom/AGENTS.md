@@ -291,3 +291,7 @@ Keep the existing header, hero, shared footer, search-card layout and responsive
 ## Coordinated opening and closing motion
 
 Animate both entry and exit for routes, dialogs, login/help, account sections, native binding dialogs, dropdowns, search suggestions, mobile navigation, practice controls and folder disclosures/editors. Keep motion quiet and consistent: a short page drift, a restrained dialog lift/scale, and a small menu reveal, with roughly 160–300ms durations. Preserve all existing layout, colors and illustrations. Retain exiting content until it finishes, make it inert immediately, handle rapid reversals safely, and respect both the site and OS reduced-motion preferences without a lingering exit wait.
+
+## Matching registration page
+
+The registration page must match the illustrated login design: reuse the sunset music room, right-side paper card, centered sprout branding, cherry blossoms, peeking cat, Google action and coral submit. Use a welcome-aboard title, email/password/confirmation fields and a reciprocal login/register link. Keep the same responsive, language, dark-theme and motion behavior; ?register=1 opens registration for preview without signing out the current user. Register through Firebase, retain anonymous account data, validate confirmation and show real errors; never simulate registration success.

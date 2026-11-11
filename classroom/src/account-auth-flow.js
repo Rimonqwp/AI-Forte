@@ -28,3 +28,13 @@ export async function authenticatePassword({ user, email, password, prepareGuest
   await resumeData(result.user);
   return {user:result.user, changedUid};
 }
+
+// Registration upgrades the anonymous account in place. Existing addresses must
+// fail here rather than silently signing in or merging into another identity.
+export async function registerPasswordAccount({ user, email, password, prepareGuest, link, resumeData }) {
+  if (!user?.isAnonymous) throw Object.assign(new Error(), { code: user ? 'auth/already-signed-in' : 'auth/guest-sync-pending' });
+  await prepareGuest(user.uid);
+  const result = await link(user, email, password);
+  await resumeData(result.user);
+  return { user: result.user, changedUid: false };
+}
