@@ -3,6 +3,7 @@ import { MotionPresence, MotionSwap, useMotionPresence } from './Motion.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { useCloudState, localDay } from './useCloudState.js';
 import { ClassroomHeader } from './ClassroomHeader.jsx';
+import { PageHeader } from './PageLayout.jsx';
 import { tr, useLanguage } from './language.js';
 import { CustomSelect } from './CustomSelect.jsx';
 import { MusicSearch, matchesSong } from './MusicSearch.jsx';
@@ -29,7 +30,7 @@ const features = [
 function Instrument({name, ...props}) { const Icon = name === '钢琴' ? PianoKeys : Guitar; return <Icon {...props}/>; }
 function Rating({level}) { return <span className="rating" aria-label={`难度 ${level} 星`}>{Array.from({length:5},(_,i)=><Star key={i} size={13} weight={i<level?'fill':'regular'} className={i<level?'filled':''}/>)}</span>; }
 
-export function App({ userName = '音乐同学' }) {
+export function App({ userName = '音乐同学', managedRoute = false }) {
   useLanguage();
   const {songs: catalogSongs} = useCatalog();
   const songs = catalogSongs.filter(song => song.home).sort((a,b)=>homeRank(a)-homeRank(b));
@@ -103,12 +104,14 @@ export function App({ userName = '音乐同学' }) {
   const lessonTitle=modal?.feature?.title||modal?.title||'零基础入门';
   const lessonSteps=modal?.feature?.id==='rhythm'?['认识四分音符与四四拍','跟着节拍器，均匀地拍手','用 60 BPM 完成四小节练习']:['认识高音谱号和五条谱线','找到中央 C，唱出 do re mi','跟着《小星星》完成第一次练习'];
   return <React.Fragment key={searchReset}>
+    <PageHeader>
     <ClassroomHeader userName={userName} assets={assets} isSearchPage={window.location.hash.startsWith('#scores')}
       onHome={()=>{window.location.hash='';window.scrollTo({top:0,behavior:'smooth'});setSearch('');setQuery('');setFilter('全部');}}
       onResults={text=>find(text??'周杰伦')} onCommunity={()=>scrollTo('community')} onOpen={open}
       checkedIn={checkedIn} savedCount={saved.length}
       onCheckIn={()=>{setCheckedIn(true);notify(checkedIn?'今天已经打卡啦，明天继续！':'打卡成功！今天也离音乐更近了一步。');}}/>
-    {window.location.hash.startsWith('#scores')&&<SearchBanner term={query} locationHash={window.location.hash} songs={songs} onSearch={find} onLink={openWorkbench}/>}
+    </PageHeader>
+    {!managedRoute&&window.location.hash.startsWith('#scores')&&<SearchBanner term={query} locationHash={window.location.hash} songs={songs} onSearch={find} onLink={openWorkbench}/>}
     <main>
       <section className="hero" aria-label={tr("音乐学习与乐谱搜索")}>
         <div className="hero-art-frame"><img className="hero-art" src={assets+'hero-classroom-v3.png'} alt={tr("阳光洒进音乐教室，戴耳机的女孩抱着尤克里里，身旁的小猫安静地睡着")}/></div>

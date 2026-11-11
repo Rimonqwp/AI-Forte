@@ -4,12 +4,14 @@ import { useCatalog } from './useCatalog.js';
 import { useAccount } from './account-context.js';
 import { recordScoreVisit } from './score-history.js';
 import { useTrackScorePreview } from './recent-preview-stats.js';
-import { useCloudState } from './useCloudState.js';
+import { useCloudState, localDay } from './useCloudState.js';
 import { formatPracticeTotal, songPracticeStats } from './song-practice-stats.js';
 import { AccountShortcut } from './AccountShortcut.jsx';
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Bell, CaretDown, ChatCircle, Check, CheckSquare, FileText, Fire, GraduationCap, Guitar, Heart, Lightbulb, List, MagnifyingGlass, Microphone, MusicNote, MusicNotes, Pause, PianoKeys, Plant, Play, SpeakerHigh, Sparkle, Star, Target, UsersThree, X } from '@phosphor-icons/react';
 import { App } from './App.jsx';
+import { ClassroomHeader } from './ClassroomHeader.jsx';
+import { PageLayout, PageHeader, RouteFallbackHeader } from './PageLayout.jsx';
 import { DatabaseSearchPage } from './DatabaseSearchPage.jsx';
 import './song-detail.css';
 import { CustomSelect } from './CustomSelect.jsx';
@@ -74,14 +76,24 @@ export function ClassroomApp() {
   useEffect(()=>{const update=()=>{setHash(window.location.hash);setOverlayId(null);};const open=event=>setOverlayId({id:event.detail.id,versionId:event.detail.versionId});window.addEventListener('hashchange',update);window.addEventListener('classroom:open-song',open);return()=>{window.removeEventListener('hashchange',update);window.removeEventListener('classroom:open-song',open);};},[]);
   const isDetail=hash.startsWith('#song?');
   const params=new URLSearchParams(hash.split('?')[1]);
-  // The workbench runs against the local service and must open even while the catalogue is unavailable.
-  if (hash.startsWith('#workbench')) return <MotionSwap motionKey="workbench"><div className="classroom-route"><Suspense fallback={<div className="account-bootstrap" role="status">正在打开转谱工作台…</div>}><Workbench key={hash} hash={hash}/></Suspense></div></MotionSwap>;
-  if (catalog.loading) return <div className="account-bootstrap" role="status">正在加载曲库…</div>;
-  if (catalog.error) return <div className="account-bootstrap" role="alert">{catalog.error}<button onClick={catalog.retry}>重试</button></div>;
-  if (!songCatalog.length) return <p role="status">曲库暂时没有乐谱。</p>;
-  if (isDetail && !songCatalog.some(song=>song.id===params.get('id'))) return <div role="alert">歌曲不存在或已下架。<button onClick={()=>{window.location.hash='scores?q=';}}>返回曲库</button></div>;
-  const routeKey = isDetail ? `song-${params.get('id')}` : hash.startsWith('#scores') ? 'scores' : 'home';
-  return <><MotionSwap motionKey={routeKey}><div className="classroom-route" inert={overlayId?true:undefined}>{isDetail?<SongDetail key={params.get('id')} song={songCatalog.find(song=>song.id===params.get('id'))||songCatalog[0]}/>:hash.startsWith('#scores')?<DatabaseSearchPage hash={hash}/>:<App/>}</div></MotionSwap><MotionPresence show={!!overlayId}>{overlayId&&<SongDetail key={`overlay-${overlayId.id}-${overlayId.versionId || 'list'}`} song={songCatalog.find(song=>song.id===overlayId.id)||songCatalog[0]} modal initialVersionId={overlayId.versionId} returnLabel={routeKey==='home'?'返回首页':'返回搜索结果'} onClose={()=>setOverlayId(null)}/>}</MotionPresence></>;
+  const isWorkbench=hash.startsWith('#workbench');
+  const routeKey = isWorkbench ? 'workbench' : isDetail ? `song-${params.get('id')}` : hash.startsWith('#scores') ? 'scores' : 'home';
+  const overlayPresence = useMotionPresence(!!overlayId);
+  let content;
+  const fallback = children => <><RouteFallbackHeader/>{children}</>;
+  // The local workbench stays available when the catalogue cannot load.
+  if (isWorkbench) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开转谱工作台…</div>)}><Workbench key={hash} hash={hash}/></Suspense>;
+  else if (catalog.loading) content=fallback(<div className="account-bootstrap" role="status">正在加载曲库…</div>);
+  else if (catalog.error) content=fallback(<div className="account-bootstrap" role="alert">{catalog.error}<button onClick={catalog.retry}>重试</button></div>);
+  else if (!songCatalog.length) content=fallback(<p role="status">曲库暂时没有乐谱。</p>);
+  else if (isDetail && !songCatalog.some(song=>song.id===params.get('id'))) content=fallback(<div role="alert">歌曲不存在或已下架。<button onClick={()=>{window.location.hash='scores?q=';}}>返回曲库</button></div>);
+  else content=isDetail?<SongDetail key={params.get('id')} song={songCatalog.find(song=>song.id===params.get('id'))}/>:hash.startsWith('#scores')?<DatabaseSearchPage hash={hash}/>:<App managedRoute/>;
+  return <PageLayout headerInert={overlayPresence.present}>
+    <MotionSwap motionKey={routeKey} preset="route" onReady={()=>window.scrollTo({top:0,behavior:'instant'})}>
+      <div className="classroom-route" inert={overlayPresence.present?true:undefined}>{content}</div>
+    </MotionSwap>
+    <MotionPresence show={!!overlayId}>{overlayId&&<SongDetail key={`overlay-${overlayId.id}-${overlayId.versionId || 'list'}`} song={songCatalog.find(song=>song.id===overlayId.id)||songCatalog[0]} modal initialVersionId={overlayId.versionId} returnLabel={routeKey==='home'?'返回首页':'返回搜索结果'} onClose={()=>setOverlayId(null)}/>}</MotionPresence>
+  </PageLayout>;
 }
 
 function SongDetail({song,modal=false,onClose,initialVersionId,returnLabel='返回搜索结果'}) {
@@ -95,6 +107,7 @@ function SongDetail({song,modal=false,onClose,initialVersionId,returnLabel='返�
   const saved=practiceSaved.filter(id=>id.startsWith(`${song.id}:`)).map(id=>id.slice(song.id.length+1));
   const setSaved=change=>setPracticeSaved(values=>{const current=values.filter(id=>id.startsWith(`${song.id}:`)).map(id=>id.slice(song.id.length+1));return [...values.filter(id=>!id.startsWith(`${song.id}:`)),...change(current).map(id=>`${song.id}:${id}`)];});
   const [songFavorites,setSongFavorites]=useCloudState('favorites',[]);
+  const [checkins,setCheckins]=useCloudState('checkins',[]);
   const songSaved=songFavorites.includes(song.id);
   const setSongSaved=next=>setSongFavorites(values=>(typeof next==='function'?next(values.includes(song.id)):next)?[...new Set([...values,song.id])]:values.filter(id=>id!==song.id));
   const [section,setSection]=useState('versions');
@@ -134,17 +147,16 @@ function SongDetail({song,modal=false,onClose,initialVersionId,returnLabel='返�
   const sectionNav=<div className="detail-side-nav" role="navigation" aria-label="歌曲详情导航">{sectionItems.map(({id,label,Icon,count})=><button key={id} className={section===id?'active':''} aria-current={section===id?'location':undefined} onClick={()=>chooseSection(id)}><Icon size={22}/><span>{label}</span>{count!==undefined&&<small>（{count}）</small>}</button>)}</div>;
   return <div {...(modal ? motion : {})} className={`song-detail-mode${modal?' detail-overlay':''}`} onMouseDown={event=>{if(modal&&event.target===event.currentTarget)onClose();}}>
     <div className={(modal?'detail-overlay-frame':'detail-page-frame')+(practicePresence.present?' has-practice':'')} role={modal?'dialog':undefined} aria-modal={modal?true:undefined} aria-label={modal?`${song.title} · 选择乐谱版本`:undefined} tabIndex={modal?-1:undefined} ref={overlayDialog}>{modal&&<div className="detail-overlay-header">{!practicePresence.present&&<><button className="detail-back" onClick={back}><ArrowLeft size={16}/>{returnLabel}</button>{sectionNav}</>}<button className="detail-overlay-close" aria-label="关闭版本选择" onClick={onClose}><X size={21}/></button></div>}
-    {!modal&&!practicePresence.present&&<><header className="site-header detail-site-header"><div className="header-inner">
-      <a className="brand" href="#" onClick={event=>{event.preventDefault();home();}} aria-label="谱芽岛首页"><MusicNotes size={39} weight="duotone"/><span><strong>谱芽岛</strong><small>让喜欢的歌，在指尖靠岸。 <MusicNotes size={10}/></small></span></a>
-      <nav aria-label="主导航" className={navMotion.present?'open':''} data-nav-motion={compact && navMotion.present ? navMotion.phase : undefined} inert={compact && !mobileNav ? true : undefined}><button className="nav-active" onClick={home}>首页</button><button onClick={()=>notify('零基础入门课程 · 演示')}>零基础入门</button><button onClick={back}>乐谱练习</button><button onClick={()=>notify('课程尚未接入，敬请期待。')}>乐器课程 <CaretDown size={12}/></button><button onClick={()=>notify('课程尚未接入，敬请期待。')}>声乐课程</button><button onClick={()=>notify('今日练习打卡已完成 · 演示')}>每日打卡</button><button onClick={()=>chooseSection('comments')}>社区问答</button></nav>
-      <div className="header-actions"><button className="icon-button" aria-label="搜索乐谱" onClick={back}><MagnifyingGlass size={23}/></button><button className="icon-button notification" aria-label="学习通知" onClick={()=>notify('今天也来选一个适合自己的版本练习吧！')}><Bell size={23}/><span>1</span></button><AccountShortcut assets={assets}/><button className="mobile-toggle icon-button" aria-label="展开导航" onClick={()=>setMobileNav(!mobileNav)}><List size={24}/></button></div>
-    </div></header>
+    {!modal&&!practicePresence.present&&<><PageHeader><ClassroomHeader assets={assets} isSearchPage savedCount={songFavorites.length}
+      onHome={home} onResults={text=>{window.location.hash='scores?q='+encodeURIComponent(text||'');}}
+      onCommunity={()=>chooseSection('comments')} onOpen={value=>{sessionStorage.setItem('classroom.pendingHomeAction',JSON.stringify({action:'open',value}));home();}}
+      checkedIn={checkins.includes(localDay())} onCheckIn={()=>setCheckins(items=>[...new Set([...items,localDay()])].slice(-1000))}/></PageHeader>
     <section className="detail-hero" aria-label="选择歌曲编配版本"><img className="detail-hero-art" src={detailAssets+'detail-hero-v2.png'} alt="阳光洒进音乐教室，女孩抱着尤克里里，钢琴旁摆着乐谱"/>
       <div className="detail-hero-content"><h1><MusicNotes size={26}/>同一首歌，也有不同玩家的编配版本 <Sparkle size={24} weight="fill"/></h1><p className="detail-hero-promise">选择你想练习的乐谱版本，让练习更适合你的水平与需求！<Sparkle size={14} weight="fill"/></p>
         <div className="detail-steps">{[{Icon:MagnifyingGlass,title:'1 搜索歌曲',text:'如：稻香'},{Icon:MusicNotes,title:'2 进入歌曲页面',text:'查看歌曲信息与多个版本'},{Icon:UsersThree,title:'3 选择玩家版本',text:'根据乐器、难度、风格挑选'},{Icon:FileText,title:'4 进入谱面详情',text:'查看完整乐谱并开始练习'}].map(({Icon,title,text},index)=><React.Fragment key={title}><div className="detail-step"><Icon size={28}/><span><strong>{title}</strong><small>{text}</small></span></div>{index<3&&<ArrowRight className="detail-step-arrow" size={21}/>}</React.Fragment>)}</div>
       </div>
     </section></>}
-    <main data-motion="page" data-motion-state={practicePresence.present?'exit':'enter'} className="song-detail-page" hidden={practicePresence.present}>{!modal&&<aside className="detail-sidebar"><button className="detail-back" onClick={back}><ArrowLeft size={16}/>返回搜索结果</button>{sectionNav}</aside>}
+    <main data-motion={modal?'page':undefined} data-motion-state={practicePresence.present?'exit':'enter'} className="song-detail-page" hidden={practicePresence.present}>{!modal&&<aside className="detail-sidebar"><button className="detail-back" onClick={back}><ArrowLeft size={16}/>返回搜索结果</button>{sectionNav}</aside>}
       <div className="detail-main"><section className="detail-summary" id="detail-song-info" aria-label="歌曲信息"><button className="detail-cover" onClick={play} aria-label={`试听${song.title}练习音色演示`}><img src={isRemoteCover(song.cover)?song.cover:song.cover?detailAssets+song.cover:assets+`score-library/cover-${song.id}.png`} onError={event=>{if(remoteCoverFallback(event))return;if(!event.currentTarget.dataset.fallback){event.currentTarget.dataset.fallback='true';event.currentTarget.src=assets+`score-${song.id}.png`;}}} alt={`${song.title}歌曲封面`}/><span>{playing?<Pause size={20} weight="fill"/>:<Play size={20} weight="fill"/>}</span></button>
         <div className="detail-song-copy"><h2>《{song.title}》</h2><p className="detail-credits"><span><FileText size={14}/>原唱：{song.artist}</span>{song.source?<>{song.source.lyricist&&<span>作词：{song.source.lyricist}</span>}{song.source.composer&&<span>作曲：{song.source.composer}</span>}<span>来源：<a href={song.source.source_url} target="_blank" rel="noreferrer">{song.source.channel||'YouTube'}</a></span></>:<span>词曲：{song.artist}</span>}{song.date&&<span>发行：{song.date}</span>}</p><div className="detail-song-tags">{(song.tags||['流行','抒情','弹唱']).map(tag=><span key={tag}>{tag}</span>)}</div><p className="detail-song-facts"><span><MusicNotes size={17}/>原调：{song.key.replace(/\s*大调$/, '')} 调</span><span><Target size={16}/>常用调：C / G / D</span><span>难度：<Rating level={3}/><small>（中等）</small></span></p><SupportedInstruments versions={versions}/><div className="detail-song-stats"><span><Fire size={18} weight="fill"/>{formatPracticeTotal(practiceStats.total)}次练习{practiceStats.demo&&<small>（示例）</small>}</span><button onClick={()=>setSongSaved(!songSaved)} aria-pressed={songSaved} aria-label={`收藏${song.title}`}><Heart size={20} weight={songSaved?'fill':'regular'}/>{songSaved?'已收藏':'收藏歌曲'}</button><span><Star size={18} weight="fill"/>暂无评分<small>（谱面示例）</small></span></div></div>
         <aside className="detail-advice"><h3><Lightbulb size={24}/>选择建议 <small>· 不同版本适合不同的练习目标</small></h3><div className="detail-advice-cards">{[{Icon:Plant,title:'新手推荐',tone:'green',tips:['和弦简单、易上手','适合零基础入门']},{Icon:Microphone,title:'适合弹唱',tone:'pink',tips:['边弹边唱、氛围感强','适合自弹自唱练习']},{Icon:Target,title:'进阶提升',tone:'purple',tips:['指弹 / 独奏版本','提升演奏技巧与表现力']}].map(({Icon,title,tone,tips})=><div className={tone} key={title}><h4><Icon size={21}/>{title}</h4>{tips.map(tip=><p key={tip}><Check size={17}/>{tip}</p>)}</div>)}</div></aside>

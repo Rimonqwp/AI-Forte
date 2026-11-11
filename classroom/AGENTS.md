@@ -292,6 +292,8 @@ Keep the existing header, hero, shared footer, search-card layout and responsive
 
 ## Coordinated opening and closing motion
 
+Route changes keep the existing top navigation stationary and mounted outside the animated content. Fade only the area below it, without vertical movement or changing background colors. Preserve navigation actions, responsive menus, rapid navigation, reduced-motion preferences and song-dialog background locking. This supersedes the page-drift behavior for route changes only.
+
 Animate both entry and exit for routes, dialogs, login/help, account sections, native binding dialogs, dropdowns, search suggestions, mobile navigation, practice controls and folder disclosures/editors. Keep motion quiet and consistent: a short page drift, a restrained dialog lift/scale, and a small menu reveal, with roughly 160–300ms durations. Preserve all existing layout, colors and illustrations. Retain exiting content until it finishes, make it inert immediately, handle rapid reversals safely, and respect both the site and OS reduced-motion preferences without a lingering exit wait.
 
 ## Matching registration page
