@@ -1,13 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Pause, Play, Stop, Waveform, Guitar, SpeakerHigh } from '@phosphor-icons/react';
 import { CustomSelect } from './CustomSelect.jsx';
-import { notePlaybackWindow, strumGroups, STRUM_LABEL } from './tab-strum.js';
+import { strumGroups, STRUM_LABEL } from './tab-strum.js';
+import {createGuitarPlayer} from './tab-guitar.js';
+import {loadGuitarBank} from './tab-guitar-bank.js';
 import './tab-sheet.css';
 
 // Real six-string tablature from a workbench score (format guitar-tab-v1): 16 sixteenth steps per bar,
-// string 1 (high e) on top, frets counted from the capo. Playback is a light plucked synth.
-const OPEN = {1: 64, 2: 59, 3: 55, 4: 50, 5: 45, 6: 40};
-const HARMONIC = {12: 12, 7: 19, 5: 24};
+// string 1 (high e) on top, frets counted from the capo. Playback uses recorded nylon guitar samples.
 const LABELS = ['e', 'B', 'G', 'D', 'A', 'E'];
 const ROLE_LABEL = {melody: '旋律', bass: '低音', fill: '内声部', ornament: '装饰音'};
 export const TECH_LABEL = {hammer: '击弦', pull: '勾弦', slide: '滑弦', harmonic: '自然泛音', vibrato: '揉弦', ornament: '乐句间装饰音'};
@@ -30,10 +30,6 @@ function useBarsPerRow(host) {
     return () => observer.disconnect();
   }, [host]);
   return count;
-}
-
-function soundingPitch(event, capo) {
-  return OPEN[event.string] + capo + (event.tech === 'harmonic' ? HARMONIC[event.fret] || 0 : event.fret);
 }
 
 // Seconds after the first downbeat for a (fractional) step, and back. A tab that carries the
@@ -61,63 +57,18 @@ export function tabClock(tab) {
   return {time, step};
 }
 
-// Schedules every attack in a step window; `startAt` is when `originStep` sounds. Legato targets are not re-plucked, slides glide.
-function scheduleNotes(ctx, output, tab, events, fromStep, toStep, startAt, originStep, rate, timing) {
-  const seconds = (a, b) => (timing.time(b) - timing.time(a)) / rate;
-  const nodes = [];
-  const byString = {};
-  for (const event of tab.events) (byString[event.string] ||= []).push(event);
-  Object.values(byString).forEach(list => list.sort((a, b) => a.step - b.step));
-  for (const event of events) {
-    if (event.step < fromStep || event.step >= toStep || event.tech === 'slide') continue;
-    const list = byString[event.string];
-    const next = list[list.indexOf(event) + 1];
-    const window = notePlaybackWindow(event, timing, rate);
-    const time = startAt + window.start - timing.time(originStep) / rate;
-    const step = seconds(event.step, event.step + 1);
-    let length = window.duration;
-    const pitch = soundingPitch(event, tab.capo);
-    const osc = ctx.createOscillator(), body = ctx.createOscillator(), gain = ctx.createGain(), filter = ctx.createBiquadFilter();
-    const frequency = 440 * 2 ** ((pitch - 69) / 12);
-    osc.type = event.tech === 'harmonic' ? 'sine' : 'triangle';
-    body.type = 'sine';
-    osc.frequency.setValueAtTime(frequency, time);
-    body.frequency.setValueAtTime(frequency, time);
-    if (next?.tech === 'slide' && next.step === event.step + event.steps) {
-      const target = 440 * 2 ** ((soundingPitch(next, tab.capo) - 69) / 12);
-      const glideAt = time + length - Math.min(step, length / 2);
-      for (const node of [osc, body]) { node.frequency.setValueAtTime(frequency, glideAt); node.frequency.linearRampToValueAtTime(target, time + length); }
-      length += seconds(next.step, next.step + Math.max(next.steps, 1));
-    }
-    if (event.vibrato) {
-      const lfo = ctx.createOscillator(), depth = ctx.createGain();
-      lfo.frequency.value = 5.5; depth.gain.value = frequency * 0.006;
-      lfo.connect(depth); depth.connect(osc.frequency); depth.connect(body.frequency);
-      lfo.start(time + length * 0.25); lfo.stop(time + length + 0.05); nodes.push(lfo);
-    }
-    filter.type = 'lowpass'; filter.frequency.setValueAtTime(event.tech === 'harmonic' ? 6000 : 3200, time);
-    filter.frequency.exponentialRampToValueAtTime(900, time + Math.min(length, 1.2) + 0.01);
-    const level = (event.role === 'melody' ? 0.16 : 0.09) * (['hammer', 'pull'].includes(event.tech) ? 0.75 : 1);
-    gain.gain.setValueAtTime(0.0001, time);
-    gain.gain.linearRampToValueAtTime(level, time + 0.006);
-    gain.gain.exponentialRampToValueAtTime(level * 0.35, time + Math.min(0.25, length));
-    gain.gain.exponentialRampToValueAtTime(0.0001, time + length + 0.08);
-    osc.connect(filter); body.connect(filter); filter.connect(gain); gain.connect(output);
-    osc.start(time); body.start(time); osc.stop(time + length + 0.1); body.stop(time + length + 0.1);
-    nodes.push(osc, body);
-  }
-  return nodes;
-}
-
 export function TabSheet({tab, marks, audioUrl, title}) {
   const host = useRef(null);
   const perRow = useBarsPerRow(host);
   const [playing, setPlaying] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [playError, setPlayError] = useState('');
   const [rate, setRate] = useState(1);
   const [source, setSource] = useState('tab');
   const [cursor, setCursor] = useState(null);
   const [startBar, setStartBar] = useState(0);
-  const context = useRef(null), nodes = useRef([]), frame = useRef(0), audio = useRef(null), clock = useRef(null), master = useRef(null);
+  const context = useRef(null), guitar = useRef(null), frame = useRef(0), audio = useRef(null), clock = useRef(null), master = useRef(null);
+  const request = useRef(0), starting = useRef(false);
   const totalSteps = tab.bars * 16;
   const timing = useMemo(() => tabClock(tab), [tab]);
 
@@ -150,57 +101,85 @@ export function TabSheet({tab, marks, audioUrl, title}) {
   }, [tab]);
 
   const stop = () => {
+    request.current += 1;
+    starting.current = false;
     cancelAnimationFrame(frame.current);
-    nodes.current.forEach(node => { try { node.stop(); } catch { /* already stopped */ } });
-    nodes.current = [];
+    guitar.current?.stop();
+    guitar.current = null;
     clearInterval(clock.current);
     clearTimeout(clock.audio);
     audio.current?.pause();
+    setLoading(false);
     setPlaying(false);
   };
   useEffect(() => () => { stop(); context.current?.close(); }, []);
-  useEffect(() => { if (playing) stop(); }, [rate, source]);
+  useEffect(() => { stop(); setCursor(null); setPlayError(''); }, [rate, source, tab, audioUrl, startBar]);
 
   const play = async () => {
-    if (playing) { stop(); return; }
-    context.current ||= new (window.AudioContext || window.webkitAudioContext)();
-    const ctx = context.current;
-    await ctx.resume();
-    master.current ||= (() => { const node = ctx.createGain(); node.gain.value = 0.9; node.connect(ctx.destination); return node; })();
-    const fromStep = startBar * 16;
-    const startAt = ctx.currentTime + 0.12;
-    // Position in steps at a context time: the elapsed (rate-scaled) seconds mapped back through the beats.
-    const stepAt = time => timing.step(timing.time(fromStep) + (time - startAt) * rate);
-    if (source !== 'original') {
-      // Schedule in two-second windows so long songs do not create thousands of nodes at once.
-      let scheduled = fromStep;
-      const ahead = () => {
-        const until = Math.min(totalSteps, Math.ceil(stepAt(ctx.currentTime + 2)));
-        if (until > scheduled) {
-          nodes.current.push(...scheduleNotes(ctx, master.current, tab, tab.events, scheduled, until, startAt, fromStep, rate, timing));
-          scheduled = until;
-        }
+    if (playing || starting.current) { stop(); return; }
+    const token = ++request.current;
+    starting.current = true;
+    setLoading(true);
+    setPlayError('');
+    try {
+      context.current ||= new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = context.current;
+      // Resume in the click gesture; calculate the clock only after samples are ready.
+      const [, bank] = await Promise.all([ctx.resume(), source === 'original' ? null : loadGuitarBank()]);
+      if (token !== request.current) return;
+      master.current ||= (() => {
+        const node = ctx.createGain(), limiter = ctx.createDynamicsCompressor();
+        node.gain.value = 0.8;
+        limiter.threshold.value = -10; limiter.knee.value = 12; limiter.ratio.value = 6;
+        limiter.attack.value = 0.003; limiter.release.value = 0.15;
+        node.connect(limiter); limiter.connect(ctx.destination);
+        return node;
+      })();
+      if (bank) guitar.current = createGuitarPlayer(ctx, master.current, bank, tab, timing);
+      const fromStep = startBar * 16;
+      const startAt = ctx.currentTime + 0.12;
+      // Position in steps at a context time: the elapsed (rate-scaled) seconds mapped back through the beats.
+      const stepAt = time => timing.step(timing.time(fromStep) + (time - startAt) * rate);
+      if (source !== 'original') {
+        // Schedule in two-second windows so long songs do not create thousands of nodes at once.
+        let scheduled = fromStep;
+        const ahead = () => {
+          const until = Math.min(totalSteps, Math.ceil(stepAt(ctx.currentTime + 2)));
+          if (until > scheduled) {
+            guitar.current.schedule(scheduled, until, startAt, fromStep, rate);
+            scheduled = until;
+          }
+        };
+        ahead();
+        clock.current = setInterval(ahead, 400);
+      }
+      if (source !== 'tab' && audio.current) {
+        audio.current.playbackRate = rate;
+        // The first bar may begin before the recording does; then the recording waits for its own start.
+        const target = tab.t0 + timing.time(fromStep);
+        audio.current.currentTime = Math.max(0, target);
+        audio.current.volume = source === 'both' ? 0.55 : 1;
+        const delay = (startAt - ctx.currentTime + Math.max(0, -target) / rate) * 1000;
+        clock.audio = setTimeout(() => audio.current?.play().catch(() => {
+          if (token !== request.current) return;
+          stop(); setPlayError('原曲播放失败，请重试或切换到谱面试听。');
+        }), delay);
+      }
+      starting.current = false;
+      setLoading(false);
+      setPlaying(true);
+      const tick = () => {
+        const position = stepAt(ctx.currentTime);
+        if (position >= totalSteps) { stop(); setCursor(null); return; }
+        setCursor(position >= fromStep ? position : fromStep);
+        frame.current = requestAnimationFrame(tick);
       };
-      ahead();
-      clock.current = setInterval(ahead, 400);
-    }
-    if (source !== 'tab' && audio.current) {
-      audio.current.playbackRate = rate;
-      // The first bar may begin before the recording does; then the recording waits for its own start.
-      const target = tab.t0 + timing.time(fromStep);
-      audio.current.currentTime = Math.max(0, target);
-      audio.current.volume = source === 'both' ? 0.55 : 1;
-      const delay = (startAt - ctx.currentTime + Math.max(0, -target) / rate) * 1000;
-      clock.audio = setTimeout(() => audio.current?.play().catch(() => {}), delay);
-    }
-    setPlaying(true);
-    const tick = () => {
-      const position = stepAt(ctx.currentTime);
-      if (position >= totalSteps) { stop(); setCursor(null); return; }
-      setCursor(position >= fromStep ? position : fromStep);
       frame.current = requestAnimationFrame(tick);
-    };
-    frame.current = requestAnimationFrame(tick);
+    } catch {
+      if (token !== request.current) return;
+      stop();
+      setPlayError(source === 'original' ? '无法开始播放，请重试。' : '吉他音色加载或播放失败，请点击试听重试。');
+    }
   };
 
   const cursorBar = cursor === null ? -1 : Math.floor(cursor / 16);
@@ -211,7 +190,7 @@ export function TabSheet({tab, marks, audioUrl, title}) {
 
   return <div className={`tab-sheet${strumsByBar.size ? ' has-strums' : ''}`} ref={host}>
     <div className="tab-sheet-toolbar" role="group" aria-label="试听控制">
-      <button type="button" className="tab-play" onClick={play} aria-label={playing ? '暂停' : '从选中的小节开始试听'}>{playing ? <Pause size={18} weight="fill"/> : <Play size={18} weight="fill"/>}{playing ? '暂停' : '试听'}</button>
+      <button type="button" className="tab-play" onClick={play} aria-label={loading ? '取消加载吉他音色' : playing ? '暂停' : '从选中的小节开始试听'} aria-busy={loading}>{playing ? <Pause size={18} weight="fill"/> : <Play size={18} weight="fill"/>}{loading ? '正在准备…' : playing ? '暂停' : '试听'}</button>
       <button type="button" className="tab-tool" onClick={() => { stop(); setCursor(null); setStartBar(0); }} aria-label="停止并回到开头"><Stop size={15} weight="fill"/></button>
       <CustomSelect label="试听速度" className="tab-rate" value={String(rate)} onChange={value => setRate(Number(value))}
         options={[0.5, 0.75, 1].map(value => ({value: String(value), label: `速度 ${Math.round(value * 100)}%`}))}/>
@@ -219,9 +198,10 @@ export function TabSheet({tab, marks, audioUrl, title}) {
         {[['tab', '谱面', Guitar], ['original', '原曲', Waveform], ['both', '对照', SpeakerHigh]].map(([value, label, Icon]) =>
           <button type="button" key={value} role="radio" aria-checked={source === value} className={source === value ? 'active' : ''} onClick={() => setSource(value)}><Icon size={14}/>{label}</button>)}
       </div>}
-      <span className="tab-sheet-facts">变调夹 {tab.capo} 品 · {Math.round(tab.bpm)} BPM · {tab.bars} 小节 · 从第 {startBar + 1} 小节播放</span>
+      <span className="tab-sheet-facts">{source !== 'original' && '尼龙弦吉他 · '}变调夹 {tab.capo} 品 · {Math.round(tab.bpm)} BPM · {tab.bars} 小节 · 从第 {startBar + 1} 小节播放</span>
       {audioUrl && <audio ref={audio} src={audioUrl} preload="auto" onEnded={stop}/>}
     </div>
+    {playError && <p className="tab-play-error" role="alert">{playError}</p>}
     <div className="tab-legend" aria-label="图例">
       {Object.entries(ROLE_LABEL).map(([role, label]) => <span key={role} className={`tab-legend-item role-${role}`}><i/>{label}</span>)}
       <span className="tab-legend-item is-marked"><i/>加花</span>

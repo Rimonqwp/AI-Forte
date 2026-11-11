@@ -303,3 +303,7 @@ The registration page must match the illustrated login design: reuse the sunset 
 Blend the separate login/registration cherry foreground into the illustrated room by feathering its cropped top and right edges. Preserve the crisp lower-left sprig over the card, its placement, and unobstructed brand/close controls; avoid a visible rectangular image seam.
 
 Switching login and registration must slide only the email form horizontally: forward into registration, backward into login. Keep the scene, card bounds, brand, Google button and kitten fixed by sharing responsive card geometry and reserving the form height. Preserve focus containment, disabled outgoing controls and reduced-motion behavior.
+
+## Tablature preview sound
+
+Use the existing CC0 Meta Nylon Guitar recordings for six-string tablature preview, including comparison playback. The user wants a real acoustic guitar sound. Preserve string-specific samples, calibrated pitch, capo, timing, strums and articulations; do not silently fall back to the old electronic oscillator tone. Loading must be cancellable and failures retryable.
