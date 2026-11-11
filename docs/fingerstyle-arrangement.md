@@ -24,4 +24,19 @@
 
 回归用例位于 `tests/test_workbench_fidelity.py`，覆盖八度跳进、连续十六分音符、休止、持续上声部、低音经过音和切分、弱起与延音保护。`tests/test_workbench_register_strum.py` 验证分句音区和扫弦导出，`tests/test_tab_strum.mjs` 验证网页的扫弦次序、变速与释放时刻。`tests/test_workbench.py` 继续验证既有编配、导出及工作台接口。
 
-对照实际歌曲时，应沿用同一份 `transcription/notes.json` 和 `analysis.json`，另存编配结果，比较原始 MIDI、旧谱和新谱；同时检查原样保留的 `(起音格, 音高)`、合理八度移动及删减。最终听感仍需试听确认。
+只比较指弹编配时，应沿用同一份 `transcription/notes.json` 和 `analysis.json`，另存编配结果，比较原始 MIDI、旧谱和新谱；同时检查原样保留的 `(起音格, 音高)`、合理八度移动及删减。最终听感仍需试听确认。
+
+## 转录校正与版本回退
+
+新任务在分析前使用 `workbench/timing.py` 对照分离的人声、伴奏音频，寻找原起音附近同音高的清晰上升。没有可靠证据的音不移动；和弦至少需要六成音同向支持，两音和弦必须双音支持。相邻组不能越过原始中点，相连重复同音不移动，已经起音后的元音渐强不当作新的起音。校正引入的同音重叠会收尾，避免旧 note_off 切断新 note_on。鼓、原有真实重叠、休止和自然速度伸缩保留，不统一量化到固定 BPM。
+
+`workbench/note_cleanup.py` 只对钢琴进行保守纠错：一次起音对应的近同期重叠同音、被同步低音充分解释且没有独立起音的弱谐波，或整个时值和起音都明显支持的相邻半音。它不根据估计和弦强行删改音。音频分离及频谱分析仍可能失误，因此不确定音保留，所有改动记录证据，不承诺自动修复全部错音。
+
+- `transcription/notes.json`、`muscriptor.mid` 始终保留 MuScriptor 原始输出。
+- `timed_notes.json`、`timing.mid` 是当前版本的校正输出，用于后续分析与指弹；网页提供单独的“节奏校正 MIDI”。
+- `timing.json` 记录每个改动的前后时间、音高、理由与不确定候选。分离失败时明确显示未执行，并沿用原转录，不伪装成校正成功。
+- 音频特征按原 WAV 的 SHA256 和算法版本缓存；V2/V3 共用证据。任务选项 `timing: off` 可禁用校正，`piano_cleanup: false` 可只校时；新任务默认执行两者，旧任务不会自动重写。
+
+《你，好不好？》的对照组使用独立任务保存 V1（修改前原版）、V2（只校时）、V3（校时和钢琴纠错）。`version_family`、`version`、`version_label` 让工作台显示切换按钮，点击 V1 即可回到原谱和文件。即使任务不在最近列表，同组版本仍可切换。完整备份和校验值位于 `.runtime/workbench-versions/ni-hao-bu-hao-20261111/versions.json`，V1 目录包含原始音频、转录和编配；同级 `code-v1` 保留修改前的相关源码。
+
+`tests/test_workbench_timing.py` 验证已知音频起音、歧义保护、和弦和重复音、MIDI 时间及流水线原始文件保护；`tests/test_workbench_note_cleanup.py` 验证钢琴纠错证据门槛；`tests/test_workbench_versions.mjs` 验证版本分组与回切。

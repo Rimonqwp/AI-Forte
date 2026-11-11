@@ -23,7 +23,8 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import arrange, embellish, media, remote
+from . import arrange, embellish, media, remote, timing
+from .note_cleanup import cleanup_piano
 from .analysis import analyse
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -39,6 +40,7 @@ DEVICES = {'mac': '本机 Mac（Apple 芯片）', 'gpu': remote.LABEL+'（局域
 FILES = {
     'audio': 'source/song.wav', 'thumbnail': 'source/thumbnail.jpg', 'notes': 'transcription/notes.json',
     'muscriptor-midi': 'transcription/muscriptor.mid', 'gp5': 'arrangement/final/fingerstyle.gp5',
+    'timing-midi': 'transcription/timing.mid', 'timing-report': 'transcription/timing.json',
     'midi': 'arrangement/final/fingerstyle.mid', 'melody-midi': 'arrangement/final/melody.mid',
     'accompaniment-midi': 'arrangement/final/accompaniment.mid', 'text': 'arrangement/final/fingerstyle_tab.txt',
     'tab': 'arrangement/final/tab.json', 'rules-gp5': 'arrangement/rules/fingerstyle.gp5',
@@ -399,12 +401,41 @@ class Pipeline:
 
     # 4. Tempo, downbeat and key.
     def do_analyse(self, job):
-        self.step('analyse', 'running', .2)
-        self.notes = read_json(self.folder/'transcription'/'notes.json')['notes']
+        self.step('analyse', 'running', .05, '对照人声与伴奏，核对转录起音')
+        transcription = self.folder/'transcription'
+        original = read_json(transcription/'notes.json')
+        self.notes = original['notes']
+        report = {'timing': {'status': 'disabled', 'changed_notes': 0}, 'piano_cleanup': None}
+        # Raw model artifacts stay immutable. Derived notes feed both analysis and the arranger.
+        for name in ('timed_notes.json', 'timing.mid', 'timing.json'):
+            (transcription/name).unlink(missing_ok=True)
+        if job['options'].get('timing', 'audio') != 'off':
+            try:
+                features = timing.prepare_features(self.folder/'source'/'song.wav', LOCAL_CACHE.parent/'timing')
+            except Exception as exc:
+                # A missing separator/model must not discard an otherwise usable transcription.
+                report['timing'] = {'status': 'unavailable', 'changed_notes': 0, 'error': str(exc)}
+                self.log('音频校正未执行，保留原转录：'+str(exc))
+            else:
+                self.step('analyse', progress=.35, detail='根据同音高起音证据校正时间，保留不确定音符')
+                self.notes, report['timing'] = timing.refine_onsets(self.notes, features)
+                report['timing']['status'] = 'applied'
+                if job['options'].get('piano_cleanup', True):
+                    self.notes, report['piano_cleanup'] = cleanup_piano(self.notes, features['accompaniment'])
+                write_json(transcription/'timed_notes.json', dict(original, notes=self.notes, refinement='timing.json'))
+                timing.write_transcription_midi(transcription/'timing.mid', self.notes, transcription/'muscriptor.mid')
+        write_json(transcription/'timing.json', report)
         self.analysis = analyse(self.notes)
+        self.analysis['timing'] = {k: v for k, v in report['timing'].items() if k not in ('changes', 'release_adjustments')}
+        if report['piano_cleanup'] is not None:
+            self.analysis['piano_cleanup'] = {k: v for k, v in report['piano_cleanup'].items() if k not in ('changes', 'uncertain')}
         write_json(self.folder/'analysis.json', self.analysis)
         a = self.analysis
-        self.step('analyse', 'done', 1, f"{a['bpm']:g} BPM，{a['key']['name']} 调（{'大调' if a['key']['mode'] == 'major' else '小调'}）")
+        detail = f"{a['bpm']:g} BPM，{a['key']['name']} 调（{'大调' if a['key']['mode'] == 'major' else '小调'}）"
+        if report['timing']['status'] == 'unavailable':
+            self.step('analyse', 'warning', 1, detail+'；音频校正未执行，已保留原转录')
+        else:
+            self.step('analyse', 'done', 1, detail+f"；校正起音 {report['timing'].get('changed_onsets', report['timing']['changed_notes'])} 个")
 
     # 5. Rule draft (and the plain fingering) for comparison and as the model's candidates.
     def do_arrange(self, job):
@@ -482,7 +513,12 @@ def result(store, job_id):
     job = store.get(job_id)
     folder = store.folder(job_id)
     final = folder/'arrangement'/'final'
+    versions = []
+    if job.get('version_family'):
+        # Family members remain reachable even after they fall out of the recent-job list.
+        versions = [j for j in store.list(None) if j.get('version_family') == job['version_family']]
     return {'job': job, 'analysis': read_json(folder/'analysis.json'), 'tab': read_json(final/'tab.json'),
+            'versions': versions,
             'rules_tab': read_json(folder/'arrangement'/'rules'/'tab.json'), 'check': read_json(final/'check.json'),
             'embellish': read_json(final/'embellish.json'), 'video': read_json(folder/'source'/'info.json'),
             'files': {name: (folder/path).exists() for name, path in FILES.items()}}
