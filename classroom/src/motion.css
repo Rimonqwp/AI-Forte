@@ -1,8 +1,24 @@
 :root { --motion-ease: cubic-bezier(.22,1,.36,1); --motion-enter: 240ms; --motion-exit: 160ms; }
 
-/* Route changes fade only the content below the persistent site navigation. */
-[data-motion="route"][data-motion-state="enter"] { animation: motion-fade-in 220ms ease-out backwards; }
-[data-motion="route"][data-motion-state="exit"] { animation: motion-fade-out 120ms ease-in both; }
+/* Keep the paper and hero scene still; slide only the foreground sections.
+   Individual translate preserves the feature grid's existing centering transform. */
+body { background-attachment: fixed; background-size: 100% 100svh; }
+.classroom-route { overflow-x: clip; --route-distance: 48px; }
+[data-motion="route"][data-motion-state="enter"]:not([data-route-cancelled="true"]) :is(.feature-grid, .content-shell, .database-search, .song-detail-page, .workbench-page, .account-bootstrap) {
+  animation: motion-route-in 260ms var(--motion-ease) backwards;
+}
+[data-motion="route"][data-motion-state="exit"] :is(.feature-grid, .content-shell, .database-search, .song-detail-page, .workbench-page, .account-bootstrap) {
+  animation: motion-route-out 140ms ease-in both;
+}
+@keyframes motion-route-in {
+  from { opacity: 0; translate: calc(var(--route-direction, 1) * var(--route-distance)) 0; }
+  to { opacity: 1; translate: 0 0; }
+}
+@keyframes motion-route-out {
+  from { opacity: 1; translate: 0 0; }
+  to { opacity: 0; translate: calc(var(--route-direction, 1) * var(--route-distance) * -1) 0; }
+}
+@media (max-width: 600px) { .classroom-route { --route-distance: 20px; } }
 
 /* Three quiet families: page drift, dialog lift, and a short menu reveal. */
 [data-motion] { animation-fill-mode: both; animation-timing-function: var(--motion-ease); }
