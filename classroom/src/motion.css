@@ -1,5 +1,9 @@
 :root { --motion-ease: cubic-bezier(.22,1,.36,1); --motion-enter: 240ms; --motion-exit: 160ms; }
 
+/* Route changes fade only the content below the persistent site navigation. */
+[data-motion="route"][data-motion-state="enter"] { animation: motion-fade-in 220ms ease-out backwards; }
+[data-motion="route"][data-motion-state="exit"] { animation: motion-fade-out 120ms ease-in both; }
+
 /* Three quiet families: page drift, dialog lift, and a short menu reveal. */
 [data-motion] { animation-fill-mode: both; animation-timing-function: var(--motion-ease); }
 [data-motion-state="exit"] { pointer-events: none !important; }

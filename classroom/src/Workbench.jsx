@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowSquareOut, CheckCircle, Clock, CloudArrowUp, DownloadSimple, FolderOpen, Guitar, Link, MagnifyingGlass, MusicNotes, PianoKeys, Sparkle, Star, Warning, X, XCircle, CircleNotch, Robot, ListChecks } from '@phosphor-icons/react';
 import { ClassroomHeader } from './ClassroomHeader.jsx';
+import { PageHeader } from './PageLayout.jsx';
 import { ClassroomFooter } from './ClassroomFooter.jsx';
 import { CustomSelect } from './CustomSelect.jsx';
 import { TabSheet, TECH_LABEL } from './TabSheet.jsx';
@@ -327,8 +328,10 @@ export default function Workbench({hash}) {
   const running = job && ['queued', 'running'].includes(job.state);
 
   return <>
+    <PageHeader>
     <ClassroomHeader assets={assets} isSearchPage savedCount={saved.length} onHome={home} onResults={search} onCommunity={community} onOpen={openFromHeader}
       checkedIn={checkins.includes(localDay())} onCheckIn={() => setCheckins(items => [...new Set([...items, localDay()])].slice(-1000))}/>
+    </PageHeader>
     <main className="workbench-page">
       <section className="wb-hero" aria-labelledby="wb-title">
         <img className="wb-hero-art" src={assets + 'hero-classroom-v3.png'} alt="" aria-hidden="true" onError={event => { event.currentTarget.style.display = 'none'; }}/>
