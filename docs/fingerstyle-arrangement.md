@@ -40,3 +40,25 @@
 《你，好不好？》的对照组使用独立任务保存 V1（修改前原版）、V2（只校时）、V3（校时和钢琴纠错）。`version_family`、`version`、`version_label` 让工作台显示切换按钮，点击 V1 即可回到原谱和文件。即使任务不在最近列表，同组版本仍可切换。完整备份和校验值位于 `.runtime/workbench-versions/ni-hao-bu-hao-20261111/versions.json`，V1 目录包含原始音频、转录和编配；同级 `code-v1` 保留修改前的相关源码。
 
 `tests/test_workbench_timing.py` 验证已知音频起音、歧义保护、和弦和重复音、MIDI 时间及流水线原始文件保护；`tests/test_workbench_note_cleanup.py` 验证钢琴纠错证据门槛；`tests/test_workbench_versions.mjs` 验证版本分组与回切。
+
+### 模型复核与人声音高边界
+
+MuScriptor 的五秒片段有时会在交界处生成很短的错音，随后在下一片段纠正。`seam_review.py` 将附近不超过 80 毫秒的非打击乐音标为候选，让同一模型在两个错开的五秒窗口重新识别。只有两次识别均在相同声部给出其他音、音频也没有原短音的独立音高／起音支持，才删除候选；前后音符不延长，换气与休止不填平。同音切段、受到支持的和弦、未测量音域和不完整证据保留。此规则不修正所有长音漏音，也不把短音一律视为错误。
+
+`vocal_alignment.py` 为人声使用 60 毫秒短窗 F0 和有声性，匹配一段单声部旋律中的实际换音位置，最多调整 250 毫秒。整段保持一致的八度关系及时间顺序；同音重起、辅音、滑入、不确定和复调处保留。人声不再使用前一版的长窗响度峰校时，避免把元音渐强误当成起音。伴奏仍使用独立的起音证据。
+
+新 API 转换默认开启 `model_review`，在本机复核可能来自本机或远端的原始转录。复核使用独立、可取消的子进程，保留 `notes.json` 和 `muscriptor.mid`，只写 `reviewed_notes.json` 与 `model_review.json`；最终校正转录导出为 `model.mid`（网页“模型复核 MIDI”）。缺少本地权重或复核失败时明确报告未完成并保留原转录，不自动启动收费云资源。无候选时不加载模型。原始转录缓存可以复用，但新任务仍执行自己的复核阶段。
+
+也可以单独运行：
+
+```sh
+python -m workbench.review_runner WEIGHTS AUDIO RAW_NOTES OUTPUT
+```
+
+输出文件以独占方式创建，拒绝覆盖已有复核结果。`--probe-dir` 仅用于显式指定已保存的两组错位识别，报告记录外部文件来源和校验值；窗口不完整不能冒充复核成功。`--vocal-audio` 可显式复用已知来源的人声分离文件。
+
+V4 在独立版本中保存自动复核／人声校时，再应用用户截图确认的四处参考修改。人工修改记录在 `model_review.json.reference_edits`，不混入自动删除计数；第二处 F→D→F 是用户明确选择的参考版本，模型与 F0 仍偏向 F，不能声称已由音频验证。V4 设置 `timing: off`，防止这些最终人工修改再次被自动规则改写。V1–V3 原文件不变。
+
+参考截图、局部原音频、原／参考 MIDI 和标注保存在 V4 的 `transcription/reference-examples/`。这些是待核验的局部参考样本，并非已经训练好的模型或完整训练真值；当前没有微调权重。可靠微调还需校验音频与 MIDI 对齐、区分转录纠错和改编偏好，并用独立歌曲验证误音减少是否伴随漏音增加。
+
+新增回归覆盖 `tests/test_seam_review.py`、`tests/test_vocal_alignment.py`、`tests/test_review_runner.py` 和 `tests/test_model_review_pipeline.py`。

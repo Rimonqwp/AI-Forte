@@ -103,6 +103,7 @@ class JobRequest(BaseModel):
     instrument: str = 'guitar'
     arranger: str = MODEL
     device: str = 'mac'
+    model_review: bool = True
     relay_key: str | None = Field(default=None, max_length=300)
 
 
@@ -123,7 +124,8 @@ def create(body: JobRequest):
     if not info['allowed']:
         raise HTTPException(422, info['reason'] or '这个视频不能转换。')
     job = jobs.new_job(app.state.store, info, {'instrument': body.instrument, 'arranger': body.arranger,
-                                               'transcriber': 'muscriptor-large', 'device': body.device})
+                                               'transcriber': 'muscriptor-large', 'device': body.device,
+                                               'model_review': body.model_review})
     app.state.runner.submit(job['id'], body.relay_key)
     return job
 

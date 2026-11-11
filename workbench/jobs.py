@@ -23,7 +23,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import arrange, embellish, media, remote, timing
+from . import arrange, embellish, media, remote, seam_review, timing, vocal_alignment
 from .note_cleanup import cleanup_piano
 from .analysis import analyse
 
@@ -41,6 +41,7 @@ FILES = {
     'audio': 'source/song.wav', 'thumbnail': 'source/thumbnail.jpg', 'notes': 'transcription/notes.json',
     'muscriptor-midi': 'transcription/muscriptor.mid', 'gp5': 'arrangement/final/fingerstyle.gp5',
     'timing-midi': 'transcription/timing.mid', 'timing-report': 'transcription/timing.json',
+    'model-midi': 'transcription/model.mid',
     'midi': 'arrangement/final/fingerstyle.mid', 'melody-midi': 'arrangement/final/melody.mid',
     'accompaniment-midi': 'arrangement/final/accompaniment.mid', 'text': 'arrangement/final/fingerstyle_tab.txt',
     'tab': 'arrangement/final/tab.json', 'rules-gp5': 'arrangement/rules/fingerstyle.gp5',
@@ -399,41 +400,156 @@ class Pipeline:
             return None
         return sent['worker_job'] if status['state'] in ('queued', 'running', 'done') else None
 
+    def prepare_model_review(self, job):
+        """Explicit quality mode: re-infer only suspicious seams in a cancellable child.
+
+        The usual analysis path can consume a prepared review without loading a model.
+        This method is enabled only by the explicit job option, including future UI jobs.
+        """
+        if job['options'].get('model_review') is not True:
+            return
+        transcription = self.folder/'transcription'
+        old_report = read_json(transcription/'model_review.json', {})
+        old_notes = read_json(transcription/'reviewed_notes.json', {})
+        if (isinstance(old_report, dict) and old_report.get('status') == 'applied'
+                and isinstance(old_notes, dict) and isinstance(old_notes.get('notes'), list)):
+            return
+        raw = read_json(transcription/'notes.json')['notes']
+        candidates = seam_review.boundary_candidates(raw)
+        if not candidates:
+            write_json(transcription/'model_review.json',
+                       {'status': 'not_needed', 'version': seam_review.VERSION,
+                        'candidate_notes': 0, 'changed_notes': 0, 'removed_notes': 0})
+            return
+        process = None
+        try:
+            weights = LOCAL_CACHE/'muscriptor-large.safetensors'
+            if not weights.exists():
+                weights = WEIGHTS
+            if not weights.exists():
+                raise RuntimeError('找不到本机 MuScriptor 权重，模型复核未执行')
+            self.step('analyse', progress=.08, detail=f'准备复核 {len(candidates)} 个分段边界短音')
+            audio = self.folder/'source'/'song.wav'
+            try:
+                self._prepared_timing_features = timing.prepare_features(audio, LOCAL_CACHE.parent/'timing')
+            except Exception as exc:
+                self._prepared_timing_error = exc
+                raise
+            vocal_audio = timing.feature_folder(audio, LOCAL_CACHE.parent/'timing')/'vocals.wav'
+            if not vocal_audio.exists():
+                raise RuntimeError('缺少复核所需的人声音频缓存')
+            output = transcription/'model-reviews'/uuid.uuid4().hex[:12]
+            output.mkdir(parents=True)
+            command = [sys.executable, '-m', 'workbench.review_runner', str(weights), str(audio),
+                       str(transcription/'notes.json'), str(output), '--vocal-audio', str(vocal_audio)]
+            self.step('analyse', progress=.12, detail='模型正在用两个错位窗口复核分段边界')
+            with (transcription/'model_review.log').open('w', encoding='utf-8') as log:
+                process = subprocess.Popen(command, cwd=str(ROOT), stdout=log,
+                                           stderr=subprocess.STDOUT, text=True)
+                process.job_id = self.id
+                self.runner.process = process
+                # Cancellation may have arrived while Popen was starting, before the
+                # worker could see this process handle and terminate it itself.
+                if self.id in self.runner.cancelled:
+                    process.kill()
+                    process.wait()
+                    raise Cancelled()
+                code = process.wait()
+            if self.id in self.runner.cancelled:
+                raise Cancelled()
+            if code:
+                raise RuntimeError(f'模型复核进程退出（{code}），已保留原始转录')
+            if not all((output/name).exists() for name in ('reviewed_notes.json', 'model_review.json')):
+                raise RuntimeError('模型复核没有生成完整结果，已保留原始转录')
+            for name in ('reviewed_notes.json', 'model_review.json'):
+                shutil.copy2(output/name, transcription/name)
+        except Cancelled:
+            raise
+        except Exception as exc:
+            write_json(transcription/'model_review.json',
+                       {'status': 'unavailable', 'version': seam_review.VERSION,
+                        'candidate_notes': len(candidates), 'changed_notes': 0,
+                        'removed_notes': 0, 'error': str(exc)})
+            self.log('模型复核未执行，保留原转录：'+str(exc))
+        finally:
+            if process is not None and getattr(self.runner, 'process', None) is process:
+                self.runner.process = None
+
     # 4. Tempo, downbeat and key.
     def do_analyse(self, job):
         self.step('analyse', 'running', .05, '对照人声与伴奏，核对转录起音')
+        self.prepare_model_review(job)
         transcription = self.folder/'transcription'
         original = read_json(transcription/'notes.json')
         self.notes = original['notes']
-        report = {'timing': {'status': 'disabled', 'changed_notes': 0}, 'piano_cleanup': None}
+        model_report = read_json(transcription/'model_review.json', {})
+        reviewed = read_json(transcription/'reviewed_notes.json', {})
+        model_summary = {'status': 'not_run', 'changed_notes': 0}
+        (transcription/'model.mid').unlink(missing_ok=True)
+        # A completed review is an input, never a reason to rerun the model here. A stale
+        # report or one missing its derived notes must not be advertised as a new MIDI.
+        if job['options'].get('model_review', True) and isinstance(model_report, dict):
+            if model_report.get('status') == 'applied' and isinstance(reviewed, dict) and isinstance(reviewed.get('notes'), list):
+                self.notes = reviewed['notes']
+                model_summary = {k: v for k, v in model_report.items()
+                                 if k not in ('notes', 'changes', 'uncertain', 'windows', 'probes', 'reference_edits')}
+            elif model_report:
+                model_summary = {k: v for k, v in model_report.items()
+                                 if k not in ('notes', 'changes', 'uncertain', 'windows', 'probes', 'reference_edits')}
+                if model_report.get('status') == 'applied' or not model_report.get('status'):
+                    model_summary.update(status='unavailable', error='模型复核未完成或缺少复核音符文件')
+                model_summary['changed_notes'] = 0
+        elif not job['options'].get('model_review', True):
+            model_summary['status'] = 'disabled'
+        report = {'timing': {'status': 'disabled', 'changed_notes': 0}, 'piano_cleanup': None,
+                  'vocal_alignment': {'status': 'disabled', 'changed_notes': 0, 'changed_boundaries': 0}}
         # Raw model artifacts stay immutable. Derived notes feed both analysis and the arranger.
         for name in ('timed_notes.json', 'timing.mid', 'timing.json'):
             (transcription/name).unlink(missing_ok=True)
         if job['options'].get('timing', 'audio') != 'off':
             try:
-                features = timing.prepare_features(self.folder/'source'/'song.wav', LOCAL_CACHE.parent/'timing')
+                if hasattr(self, '_prepared_timing_error'):
+                    raise self._prepared_timing_error
+                features = getattr(self, '_prepared_timing_features', None)
+                if features is None:
+                    features = timing.prepare_features(self.folder/'source'/'song.wav', LOCAL_CACHE.parent/'timing')
             except Exception as exc:
                 # A missing separator/model must not discard an otherwise usable transcription.
                 report['timing'] = {'status': 'unavailable', 'changed_notes': 0, 'error': str(exc)}
-                self.log('音频校正未执行，保留原转录：'+str(exc))
+                report['vocal_alignment'].update(status='unavailable', error=str(exc))
+                self.log('音频校正未执行，保留校时前音符：'+str(exc))
             else:
                 self.step('analyse', progress=.35, detail='根据同音高起音证据校正时间，保留不确定音符')
-                self.notes, report['timing'] = timing.refine_onsets(self.notes, features)
+                # Long-window spectral rises are suitable for accompaniment attacks but
+                # can move vocals to the later vowel swell. Use independent F0 transitions.
+                accompaniment = {'accompaniment': features['accompaniment']} if 'accompaniment' in features else {}
+                self.notes, report['timing'] = timing.refine_onsets(self.notes, accompaniment)
                 report['timing']['status'] = 'applied'
-                if job['options'].get('piano_cleanup', True):
+                if features.get('vocals_f0') is not None:
+                    self.notes, report['vocal_alignment'] = vocal_alignment.align_vocals(self.notes, features['vocals_f0'])
+                    report['vocal_alignment']['status'] = 'unavailable' if report['vocal_alignment'].get('skipped') else 'applied'
+                else:
+                    report['vocal_alignment'].update(status='unavailable', skipped='missing_f0_features')
+                if job['options'].get('piano_cleanup', True) and 'accompaniment' in features:
                     self.notes, report['piano_cleanup'] = cleanup_piano(self.notes, features['accompaniment'])
                 write_json(transcription/'timed_notes.json', dict(original, notes=self.notes, refinement='timing.json'))
                 timing.write_transcription_midi(transcription/'timing.mid', self.notes, transcription/'muscriptor.mid')
+        if model_summary['status'] == 'applied':
+            # The model-review download is this version's final transcription, including
+            # any following vocal/comping timing corrections. Raw MIDI remains available.
+            timing.write_transcription_midi(transcription/'model.mid', self.notes, transcription/'muscriptor.mid')
         write_json(transcription/'timing.json', report)
         self.analysis = analyse(self.notes)
+        self.analysis['model_review'] = model_summary
         self.analysis['timing'] = {k: v for k, v in report['timing'].items() if k not in ('changes', 'release_adjustments')}
+        self.analysis['vocal_alignment'] = {k: v for k, v in report['vocal_alignment'].items() if k not in ('changes', 'uncertain')}
         if report['piano_cleanup'] is not None:
             self.analysis['piano_cleanup'] = {k: v for k, v in report['piano_cleanup'].items() if k not in ('changes', 'uncertain')}
         write_json(self.folder/'analysis.json', self.analysis)
         a = self.analysis
         detail = f"{a['bpm']:g} BPM，{a['key']['name']} 调（{'大调' if a['key']['mode'] == 'major' else '小调'}）"
         if report['timing']['status'] == 'unavailable':
-            self.step('analyse', 'warning', 1, detail+'；音频校正未执行，已保留原转录')
+            self.step('analyse', 'warning', 1, detail+'；音频校正未执行，已保留校时前音符')
         else:
             self.step('analyse', 'done', 1, detail+f"；校正起音 {report['timing'].get('changed_onsets', report['timing']['changed_notes'])} 个")
 
