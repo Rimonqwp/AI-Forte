@@ -112,7 +112,7 @@ export function AuthDialog({ user, busy, error, onLogin, onPasswordLogin, onPass
         onCheckIn={() => navigate('checkin')} onSettings={value => navigate('settings', value)}/>
       <main className="login-scene">
         <img className="login-background" src={artwork + 'mirrored-room-v3.png'} alt={tr('夕阳照进音乐教室，女孩戴着耳机弹尤克里里，小猫在柔软的地毯上安睡')}/>
-        <MotionSwap motionKey={mode} preset="page" onReady={() => { if (modeChanged.current) page.current?.querySelector('#login-page-title')?.focus({ preventScroll: true }); }}><section className={`login-card${registering ? ' register-card' : ''}`} aria-label={tr(registering ? '账号注册' : '账号登录')}>
+        <section className={`login-card auth-card${registering ? ' register-card' : ''}`} aria-label={tr(registering ? '账号注册' : '账号登录')}>
           <img className="login-cherry-foreground" src={artwork + 'cherry-foreground.png'} alt="" aria-hidden="true" draggable="false"/>
           <button className="login-close" aria-label={tr(registering ? '关闭注册窗口' : '关闭登录窗口')} disabled={busy} onClick={onClose}><X size={19}/></button>
           <div className="login-panel-brand brand"><BrandIdentity/></div>
@@ -123,6 +123,8 @@ export function AuthDialog({ user, busy, error, onLogin, onPasswordLogin, onPass
             {retry ? <button className="login-submit" disabled={busy} onClick={onRetry}>{tr(busy ? '正在同步…' : '重试账号同步')}</button> : <>
               <button className="login-google" disabled={busy} onClick={() => onLogin('google.com', remember)}><img className="login-cat-peek" src={artwork + 'cat-peek-v3.png'} alt="" aria-hidden="true" draggable="false"/><img src={artwork + 'google.svg'} alt=""/><span>{tr(busy ? '正在处理…' : '继续使用 Google')}</span></button>
               <div className="login-method-divider"><span>{tr(registering ? '邮箱注册' : '邮箱登录')}</span></div>
+              <div className="login-form-viewport" data-direction={registering ? 'forward' : 'backward'}>
+              <MotionSwap motionKey={mode} preset="auth-form" onReady={() => { if (modeChanged.current) page.current?.querySelector('#login-page-title')?.focus({ preventScroll: true }); }}><div className="login-form-step">
               <form className="login-form" onSubmit={submit}>
                 <label className="login-field"><EnvelopeSimple size={29} weight="regular" aria-hidden="true"/><span className="login-sr-only">{tr('邮箱')}</span><input aria-label={tr('邮箱账号')} name="email" type="email" autoComplete={registering ? 'email' : 'username'} placeholder={tr('邮箱')} required maxLength={254} disabled={busy} value={email} onChange={event => { setEmail(event.target.value); setResetSent(false); }}/></label>
                 <label className="login-field"><LockKey size={29} weight="regular" aria-hidden="true"/><span className="login-sr-only">{tr('密码')}</span><input aria-label={tr('密码')} name="password" type={visiblePassword ? 'text' : 'password'} autoComplete={registering ? 'new-password' : 'current-password'} minLength={registering ? 6 : undefined} aria-describedby={registering ? 'register-password-hint' : undefined} placeholder={tr('密码')} required maxLength={128} disabled={busy} value={password} onChange={event => { setPassword(event.target.value); setFormError(''); }}/><button type="button" className="login-password-visibility" aria-label={tr(visiblePassword ? '隐藏密码' : '显示密码')} aria-pressed={visiblePassword} disabled={busy} onClick={() => setVisiblePassword(value => !value)}>{visiblePassword ? <Eye size={25} weight="regular"/> : <EyeSlash size={25} weight="regular"/>}</button></label>
@@ -135,12 +137,14 @@ export function AuthDialog({ user, busy, error, onLogin, onPasswordLogin, onPass
                 <button type="submit" className="login-submit" disabled={busy}>{tr(registering ? (busy ? '正在创建账号…' : '创建账号') : (busy ? '正在登录…' : '开始登录'))}</button>
               </form>
               <p className="login-mode-switch"><span>{tr(registering ? '已经有账号了？' : '第一次来到谱芽岛？')}</span><button type="button" className="login-text-link" disabled={busy} onClick={() => changeMode(registering ? 'login' : 'register')}>{tr(registering ? '立即登录' : '注册账号')}</button></p>
+              </div></MotionSwap>
+              </div>
             </>}
           </div>
           <button className="login-security" type="button" aria-label={tr('服务条款')} onClick={event => openHelp('terms', event)} disabled={busy}>
             <img src={artwork + 'laurel-v2.png'} alt=""/><BookOpen size={27} weight="light" aria-hidden="true"/><span>{tr(registering ? '收藏喜欢的乐谱，记录每一点进步' : '登录后可继续练习、查看乐谱与社区内容')}</span><img className="mirrored" src={artwork + 'laurel-v2.png'} alt=""/>
           </button>
-        </section></MotionSwap>
+        </section>
       </main>
     </div>
     <MotionPresence show={!!help} preset="dialog">{help && <MotionSwap motionKey={help} preset="dialog" onReady={()=>helpDialog.current?.focus({preventScroll:true})}><div className="login-help-backdrop" onPointerDown={event => { if (!busy && event.target === event.currentTarget) setHelp(null); }}><section className="login-help-dialog" role="dialog" aria-modal="true" aria-labelledby="login-help-title" ref={helpDialog} tabIndex={-1}>
