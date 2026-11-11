@@ -87,6 +87,14 @@ def test_song_suggestion_and_credits_come_from_the_uploader():
 
 def relay_state():
     notes = song()
+    # Give the relay genuine phrase-ending techniques to select. A dense quarter-note melody
+    # may legitimately have no embellishments once its original bass and rests are respected.
+    voice = [n for n in notes if n['instrument'] == 'voice']
+    for i, n in enumerate(voice):
+        if i % 4 == 2:
+            n['end'] += BEAT
+        elif i % 4 == 3:
+            notes.remove(n)
     a = analyse(notes)
     state = arrange.arrange_rules(notes, a, 'test', log=lambda _: None)
     state['candidates'] = arrange.embellishment_candidates(state['placed'], state['grid'])
