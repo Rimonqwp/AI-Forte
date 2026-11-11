@@ -295,3 +295,5 @@ Animate both entry and exit for routes, dialogs, login/help, account sections, n
 ## Matching registration page
 
 The registration page must match the illustrated login design: reuse the sunset music room, right-side paper card, centered sprout branding, cherry blossoms, peeking cat, Google action and coral submit. Use a welcome-aboard title, email/password/confirmation fields and a reciprocal login/register link. Keep the same responsive, language, dark-theme and motion behavior; ?register=1 opens registration for preview without signing out the current user. Register through Firebase, retain anonymous account data, validate confirmation and show real errors; never simulate registration success.
+
+Blend the separate login/registration cherry foreground into the illustrated room by feathering its cropped top and right edges. Preserve the crisp lower-left sprig over the card, its placement, and unobstructed brand/close controls; avoid a visible rectangular image seam.
