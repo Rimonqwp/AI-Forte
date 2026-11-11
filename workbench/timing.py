@@ -12,7 +12,7 @@ from pathlib import Path
 import mido
 import numpy as np
 
-VERSION = 1
+VERSION = 2
 
 
 def audio_features(wave, rate):
@@ -66,29 +66,40 @@ def load_features(path):
         return {k: data[k] for k in ('times', 'salience', 'onsets')}
 
 
-def prepare_features(audio, cache_root):
-    """Cache evidence by audio content and algorithm version, shared by V2 and V3."""
+def feature_folder(audio, cache_root):
     digest = hashlib.sha256()
     with Path(audio).open('rb') as handle:
         while chunk := handle.read(1 << 20):
             digest.update(chunk)
-    folder = Path(cache_root)/f'{digest.hexdigest()[:24]}-v{VERSION}'
+    return Path(cache_root)/f'{digest.hexdigest()[:24]}-v{VERSION}'
+
+
+def prepare_features(audio, cache_root):
+    """Cache separated audio evidence and short-window vocal F0 by audio content."""
+    from .vocal_alignment import extract_features
+    folder = feature_folder(audio, cache_root)
     folder.mkdir(parents=True, exist_ok=True)
-    paths = {name: folder/f'{name}.npz' for name in ('vocals', 'accompaniment')}
+    paths = {name: folder/f'{name}.npz' for name in ('vocals', 'accompaniment', 'vocals_f0')}
     if not all(path.exists() for path in paths.values()):
         import torch
+        import soundfile as sf
         from demucs.api import Separator
         device = 'mps' if torch.backends.mps.is_available() else 'cuda' if torch.cuda.is_available() else 'cpu'
         separator = Separator('htdemucs', device=device, shifts=0)
         _, stems = separator.separate_audio_file(str(audio))
         waves = {'vocals': stems['vocals'], 'accompaniment': sum(w for name, w in stems.items() if name != 'vocals')}
-        for name, wave in waves.items():
-            features = audio_features(wave.cpu().numpy().T, separator.samplerate)
+        for name in paths:
+            wave = waves['vocals' if name == 'vocals_f0' else name].cpu().numpy().T
+            features = (extract_features if name == 'vocals_f0' else audio_features)(wave, separator.samplerate)
             partial = paths[name].with_suffix('.part')
             with partial.open('wb') as handle:
                 np.savez_compressed(handle, **features)
             partial.replace(paths[name])
-    return {name: load_features(path) for name, path in paths.items()}
+        sf.write(str(folder/'vocals.wav'), waves['vocals'].cpu().numpy().T, separator.samplerate, subtype='FLOAT')
+    result = {name: load_features(paths[name]) for name in ('vocals', 'accompaniment')}
+    with np.load(paths['vocals_f0']) as data:
+        result['vocals_f0'] = {k: data[k] for k in data.files}
+    return result
 
 
 def attack_proposal(note, features, max_shift=.18):

@@ -5,9 +5,9 @@ import {familyVersions, versionInfo} from '../classroom/src/workbench-versions.j
 const family = 'ni-hao-bu-hao-20261111';
 const job = (version, extra = {}) => ({id: `job-${version}`, version, version_family: family, state: 'done', ...extra});
 
-test('versions are ordered V1/V2/V3 independently of recency or label', () => {
-  const versions = familyVersions(job('v2'), [job('v3'), job('v1'), job('v2')]);
-  assert.deepEqual(versions.map(item => item.id), ['job-v1', 'job-v2', 'job-v3']);
+test('versions are ordered V1/V2/V3/V4 independently of recency or label', () => {
+  const versions = familyVersions(job('v4'), [job('v3'), job('v1'), job('v4'), job('v2')]);
+  assert.deepEqual(versions.map(item => item.id), ['job-v1', 'job-v2', 'job-v3', 'job-v4']);
 });
 
 test('switching only offers versions from the selected family', () => {
@@ -29,7 +29,10 @@ test('metadata labels are kept and legacy jobs receive no fabricated version', (
   assert.equal(versionInfo(job('V1', {version_label: '原始备份'})).label, '原始备份');
   assert.equal(versionInfo(job(2)).name, 'V2');
   assert.match(versionInfo(job('v3')).detail, /V2.*钢琴/);
-  for (const value of [null, {}, {version: 0}, {version: 'v4'}, {version: 'v2junk'}]) assert.equal(versionInfo(value), null);
+  assert.equal(versionInfo(job('v4')).name, 'V4');
+  assert.match(versionInfo(job('v4')).label, /模型复核.*人工参考/);
+  assert.match(versionInfo(job('v4')).detail, /人工参考.*人声音高.*换音/);
+  for (const value of [null, {}, {version: 0}, {version: 'v5'}, {version: 'v2junk'}]) assert.equal(versionInfo(value), null);
 });
 
 test('reading version options never mutates cached jobs', () => {

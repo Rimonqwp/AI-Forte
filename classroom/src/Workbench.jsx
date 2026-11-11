@@ -23,7 +23,7 @@ const LANGUAGES = ['华语', '粤语', '英语', '日语', '韩语', '其他'];
 const DOWNLOADS = [
   ['gp5', 'Guitar Pro（GP5）'], ['midi', '指弹 MIDI'], ['melody-midi', '旋律 MIDI'], ['accompaniment-midi', '伴奏 MIDI'],
   ['text', '文字六线谱'], ['rules-gp5', '规则全加花版 GP5'], ['muscriptor-midi', 'MuScriptor 原始转录 MIDI'], ['notes', '转录音符 JSON'],
-  ['timing-midi', '节奏校正 MIDI'],
+  ['timing-midi', '节奏校正 MIDI'], ['model-midi', '模型复核 MIDI'],
 ];
 const STATE_LABEL = {queued: '排队中', running: '处理中', done: '已完成', failed: '失败', cancelled: '已取消'};
 
@@ -117,6 +117,9 @@ function Progress({job, onCancel}) {
 
 function Summary({result}) {
   const {analysis, tab, check, embellish, job} = result;
+  const vocalAlignment = analysis.vocal_alignment?.status === 'disabled'
+    ? analysis.model_review?.vocal_alignment
+    : (analysis.vocal_alignment || analysis.model_review?.vocal_alignment);
   const roles = tab.events.reduce((counts, event) => ({...counts, [event.role]: (counts[event.role] || 0) + 1}), {});
   const kinds = {};
   for (const candidate of embellish.candidates) {
@@ -138,9 +141,18 @@ function Summary({result}) {
       <div><dt>手位</dt><dd>最高 {check.max_fret} 品<small>同时拨弦最多 {check.max_plucks} 个{check.max_harmonic_fret ? ` · 泛音 ${check.max_harmonic_fret} 品` : ''}</small></dd></div>
       <div><dt>难度估计</dt><dd className="wb-stars" aria-label={`${tab.level} 星`}>{Array.from({length: 5}, (_, i) => <Star key={i} size={15} weight={i < tab.level ? 'fill' : 'regular'}/>)}</dd></div>
     </dl>
+    {analysis.model_review?.status === 'applied' && Number.isInteger(analysis.model_review.removed_notes) && analysis.model_review.removed_notes >= 0 &&
+      <p className="wb-note">模型自动复核：移除 {analysis.model_review.removed_notes} 个疑似接缝短错音，保留不确定音符。</p>}
+    {analysis.model_review?.status === 'unavailable' && <p className="wb-note">模型自动复核未完成，已保留原转录。</p>}
+    {analysis.model_review?.status === 'not_needed' && <p className="wb-note">模型自动复核：没有需要复核的接缝短音。</p>}
+    {Number.isInteger(analysis.model_review?.reference_edit_count) && analysis.model_review.reference_edit_count >= 0 &&
+      <p className="wb-note">人工参考修正：本版按确认的参考调整了 {analysis.model_review.reference_edit_count} 处。</p>}
     {analysis.timing?.status === 'applied' && Number.isInteger(analysis.timing.changed_notes) && analysis.timing.changed_notes >= 0 &&
       <p className="wb-note">节奏校正：本版调整了 {analysis.timing.changed_notes} 个音符的起止时间。</p>}
-    {analysis.timing?.status === 'unavailable' && <p className="wb-note">音频校正未执行，本版保留原转录。</p>}
+    {analysis.timing?.status === 'unavailable' && <p className="wb-note">音频节奏校正未执行，保留校正前的起止时间。</p>}
+    {vocalAlignment?.status === 'applied' && Number.isInteger(vocalAlignment.changed_boundaries) && vocalAlignment.changed_boundaries >= 0 &&
+      <p className="wb-note">人声校时：调整了 {vocalAlignment.changed_boundaries} 个换音边界。</p>}
+    {vocalAlignment?.status === 'unavailable' && <p className="wb-note">人声校时未完成，已保留原换音时间。</p>}
     {analysis.piano_cleanup && <p className="wb-note">钢琴保守纠错：修正 {analysis.piano_cleanup.corrected_notes ?? 0} 个音，移除 {analysis.piano_cleanup.removed_notes ?? 0} 个疑似多余音，保留 {analysis.piano_cleanup.uncertain_notes ?? 0} 个不确定音。</p>}
     {tab.melody_info?.octave_shift ? <p className="wb-note">人声旋律整体{tab.melody_info.octave_shift > 0 ? '升高' : '降低'}一个八度，好让旋律落在低音之上。</p> : null}
     <div className={`wb-ai ${model ? '' : 'is-fallback'}`}>
@@ -148,7 +160,7 @@ function Summary({result}) {
       {model ? <>
         <p>{embellish.summary}</p>
         {embellish.sections?.length > 0 && <ul>{embellish.sections.map(section => <li key={section.bars.join('-')}><strong>第 {section.bars[0]}–{section.bars[1]} 小节</strong>{section.note}</li>)}</ul>}
-      </> : <p>{job.options?.arranger === 'rules' ? '这次选择了仅规则加花，没有调用模型；' : (embellish.error || '没有调用模型；')}所有通过检查的规则加花都保留在谱里。</p>}
+      </> : <p>{job.options?.arranger === 'rules' ? '这次选择了仅规则加花，没有调用加花模型；' : (embellish.error || '没有调用加花模型；')}所有通过检查的规则加花都保留在谱里。</p>}
       {embellish.restored?.length > 0 && <p className="wb-note">为了通过可弹性检查，自动恢复了 {embellish.restored.length} 个模型没有选的加花。</p>}
       <div className="wb-kinds">{Object.entries(kinds).map(([kind, count]) => <span key={kind}><b>{TECH_LABEL[kind]}</b>{count.kept}/{count.total}</span>)}</div>
     </div>
