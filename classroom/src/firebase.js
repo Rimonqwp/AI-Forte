@@ -3,7 +3,7 @@ import { getAuth, signInAnonymously, GoogleAuthProvider, GithubAuthProvider, OAu
 import { createBindingService, normalizeEmail } from './account-bindings-service.js';
 import { stateClient } from './sql-state-client.js';
 import { mergeAccountValue } from './account-data.js';
-import { authenticateProvider, authenticatePassword } from './account-auth-flow.js';
+import { authenticateProvider, authenticatePassword, registerPasswordAccount } from './account-auth-flow.js';
 import { sessionFromToken, captureSuccessfulLogin } from './login-history-store.js';
 
 // Firebase web configuration is public. Access is controlled by Authentication
@@ -128,6 +128,17 @@ export function signInPassword(email, password, prepareGuest) {
     user: auth.currentUser, email: normalizeEmail(email), password, prepareGuest,
     signIn: (address, secret) => signInWithEmailAndPassword(auth, address, secret).then(recordLoginCredential),
     rememberMerge, resumeData: resumeAccountData,
+  });
+}
+export async function registerPassword(email, password, prepareGuest) {
+  const user = await ensureVisitor();
+  return registerPasswordAccount({
+    user, email: normalizeEmail(email), password, prepareGuest,
+    link: (guest, address, secret) => {
+      if (auth.currentUser?.uid !== guest.uid || !auth.currentUser.isAnonymous) throw Object.assign(new Error(), { code: 'auth/session-changed' });
+      return linkWithCredential(guest, EmailAuthProvider.credential(address, secret)).then(recordLoginCredential);
+    },
+    resumeData: resumeAccountData,
   });
 }
 export async function resetLoginPassword(email) {

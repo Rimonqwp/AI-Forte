@@ -1,7 +1,7 @@
 import { MotionPresence } from './Motion.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { onIdTokenChanged, updateProfile, setPersistence, browserLocalPersistence, browserSessionPersistence } from 'firebase/auth';
-import { auth, ensureVisitor, readGuestState, signInProvider, signOutAccount, resumeAccountData, saveAccountProfile, accountBindingService, signInPassword, resetLoginPassword } from './firebase.js';
+import { auth, ensureVisitor, readGuestState, signInProvider, signOutAccount, resumeAccountData, saveAccountProfile, accountBindingService, signInPassword, registerPassword, resetLoginPassword } from './firebase.js';
 import { flushCloudStates } from './cloud-stores.js';
 import { AuthDialog } from './AuthDialog.jsx';
 import { AccountSettings } from './AccountSettings.jsx';
@@ -14,11 +14,27 @@ export { useAccount } from './account-context.js';
 export function AuthProvider({ children }) {
   const [, refreshProfile] = useState(0);
   const [user, setUser] = useState(null), [ready, setReady] = useState(false);
-  const [opened, setOpened] = useState(() => new URLSearchParams(window.location.search).get('login') === '1'), [busy, setBusy] = useState(false), [error, setError] = useState(null);
+  const [mode, setMode] = useState(() => new URLSearchParams(window.location.search).get('register') === '1' ? 'register' : 'login');
+  const [opened, setOpened] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('login') === '1' || params.get('register') === '1';
+  }), [busy, setBusy] = useState(false), [error, setError] = useState(null);
+  const changeMode = nextMode => {
+    if (busy) return;
+    const next = nextMode === 'register' ? 'register' : 'login';
+    setMode(next); setError(null);
+    const url = new URL(window.location.href);
+    url.searchParams.delete('login'); url.searchParams.delete('register');
+    url.searchParams.set(next, '1');
+    window.history.replaceState(window.history.state, '', url);
+  };
   const closeLogin = () => {
     setOpened(false);
     const url = new URL(window.location.href);
-    if (url.searchParams.has('login')) { url.searchParams.delete('login'); window.history.replaceState(window.history.state, '', url); }
+    if (url.searchParams.has('login') || url.searchParams.has('register')) {
+      url.searchParams.delete('login'); url.searchParams.delete('register');
+      window.history.replaceState(window.history.state, '', url);
+    }
   };
   const [settingsSection, setSettingsSection] = useState(null), settingsTrigger = useRef(null);
   const openSettings = (section = 'profile') => {
@@ -37,6 +53,7 @@ export function AuthProvider({ children }) {
   const login = async (provider, remember = true) => {
     setBusy(true); setError(null);
     try {
+      if (mode === 'register' && auth.currentUser && !auth.currentUser.isAnonymous) throw Object.assign(new Error(), { code: 'auth/already-signed-in' });
       const result = await signInProvider(provider, async uid => {
         if (!await flushCloudStates(uid)) throw Object.assign(new Error(), { code: 'auth/guest-sync-pending' });
         return readGuestState(uid);
@@ -60,6 +77,17 @@ export function AuthProvider({ children }) {
     } catch (value) { setUser(auth.currentUser); setError(value); }
     finally { setBusy(false); }
   };
+  const registerWithPassword = async (email, password, remember = true) => {
+    setBusy(true); setError(null);
+    try {
+      const result = await registerPassword(email, password, async uid => {
+        if (!await flushCloudStates(uid)) throw Object.assign(new Error(), { code: 'auth/guest-sync-pending' });
+        await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence);
+      });
+      setUser(result.user); closeLogin();
+    } catch (value) { setUser(auth.currentUser); setError(value); }
+    finally { setBusy(false); }
+  };
   const requestPasswordReset = async email => {
     setBusy(true); setError(null);
     try { await resetLoginPassword(email); return true; }
@@ -77,7 +105,7 @@ export function AuthProvider({ children }) {
   };
   const retry = async () => {
     setBusy(true); setError(null);
-    try { await resumeAccountData(auth.currentUser); window.location.reload(); }
+    try { await resumeAccountData(auth.currentUser); closeLogin(); window.location.reload(); }
     catch (value) { setError(value); }
     finally { setBusy(false); }
   };
@@ -103,9 +131,9 @@ export function AuthProvider({ children }) {
     window.addEventListener('storage', refresh);
     return () => window.removeEventListener('storage', refresh);
   }, []);
-  return <AccountContext.Provider value={{ user: displayedUser, ready, busy, login, logout, openSettings, openLogin: () => { setError(null); setOpened(true); } }}>
+  return <AccountContext.Provider value={{ user: displayedUser, ready, busy, login, logout, openSettings, openLogin: () => { setMode('login'); setError(null); setOpened(true); } }}>
     {ready ? <React.Fragment key={user?.uid || 'offline'}>{children}</React.Fragment> : <div className="account-bootstrap" role="status">正在打开谱芽岛…</div>}
     <MotionPresence show={!!settingsSection && !!user && !user.isAnonymous}>{settingsSection && user && !user.isAnonymous && <AccountSettings key={`settings-${user.uid}-${settingsSection}`} initialSection={settingsSection} user={displayedUser} onSaveProfile={saveProfile} bindings={bindings} returnFocus={settingsTrigger.current} onClose={() => setSettingsSection(null)}/>}</MotionPresence>
-    <MotionPresence show={opened}>{opened && <AuthDialog user={user} busy={busy} error={error} onLogin={login} onPasswordLogin={loginPassword} onPasswordReset={requestPasswordReset} onRetry={retry} onClose={() => { if (!busy) closeLogin(); }}/>}</MotionPresence>
+    <MotionPresence show={opened}>{opened && <AuthDialog user={user} busy={busy} error={error} initialMode={mode} onModeChange={changeMode} onPasswordRegister={registerWithPassword} onLogin={login} onPasswordLogin={loginPassword} onPasswordReset={requestPasswordReset} onRetry={retry} onClose={() => { if (!busy) closeLogin(); }}/>}</MotionPresence>
   </AccountContext.Provider>;
 }
