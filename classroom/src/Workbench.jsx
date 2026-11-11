@@ -10,6 +10,7 @@ import { writeContent } from './content-api.js';
 import { loadCatalog } from './useCatalog.js';
 import { useCloudState, localDay } from './useCloudState.js';
 import { DEVICE_NAMES, MODEL_NAMES, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
+import { familyVersions, versionInfo } from './workbench-versions.js';
 import './workbench.css';
 
 const assets = import.meta.env.BASE_URL + 'assets/';
@@ -22,6 +23,7 @@ const LANGUAGES = ['华语', '粤语', '英语', '日语', '韩语', '其他'];
 const DOWNLOADS = [
   ['gp5', 'Guitar Pro（GP5）'], ['midi', '指弹 MIDI'], ['melody-midi', '旋律 MIDI'], ['accompaniment-midi', '伴奏 MIDI'],
   ['text', '文字六线谱'], ['rules-gp5', '规则全加花版 GP5'], ['muscriptor-midi', 'MuScriptor 原始转录 MIDI'], ['notes', '转录音符 JSON'],
+  ['timing-midi', '节奏校正 MIDI'],
 ];
 const STATE_LABEL = {queued: '排队中', running: '处理中', done: '已完成', failed: '失败', cancelled: '已取消'};
 
@@ -136,6 +138,10 @@ function Summary({result}) {
       <div><dt>手位</dt><dd>最高 {check.max_fret} 品<small>同时拨弦最多 {check.max_plucks} 个{check.max_harmonic_fret ? ` · 泛音 ${check.max_harmonic_fret} 品` : ''}</small></dd></div>
       <div><dt>难度估计</dt><dd className="wb-stars" aria-label={`${tab.level} 星`}>{Array.from({length: 5}, (_, i) => <Star key={i} size={15} weight={i < tab.level ? 'fill' : 'regular'}/>)}</dd></div>
     </dl>
+    {analysis.timing?.status === 'applied' && Number.isInteger(analysis.timing.changed_notes) && analysis.timing.changed_notes >= 0 &&
+      <p className="wb-note">节奏校正：本版调整了 {analysis.timing.changed_notes} 个音符的起止时间。</p>}
+    {analysis.timing?.status === 'unavailable' && <p className="wb-note">音频校正未执行，本版保留原转录。</p>}
+    {analysis.piano_cleanup && <p className="wb-note">钢琴保守纠错：修正 {analysis.piano_cleanup.corrected_notes ?? 0} 个音，移除 {analysis.piano_cleanup.removed_notes ?? 0} 个疑似多余音，保留 {analysis.piano_cleanup.uncertain_notes ?? 0} 个不确定音。</p>}
     {tab.melody_info?.octave_shift ? <p className="wb-note">人声旋律整体{tab.melody_info.octave_shift > 0 ? '升高' : '降低'}一个八度，好让旋律落在低音之上。</p> : null}
     <div className={`wb-ai ${model ? '' : 'is-fallback'}`}>
       <h3><Robot size={20}/>{model ? `${MODEL_NAMES[embellish.model] || embellish.model} 的加花思路` : '加花说明'}</h3>
@@ -222,12 +228,33 @@ function PublishForm({result, onPublished}) {
   </form>;
 }
 
+function VersionSwitcher({job, jobs, onOpen}) {
+  const versions = familyVersions(job, jobs);
+  const current = versionInfo(job);
+  if (!versions.length) return null;
+  return <section className="glass-panel" aria-labelledby="wb-versions-heading">
+    <div className="wb-section-heading"><h2 id="wb-versions-heading"><Clock size={22}/>版本对照</h2>
+      <span className="wb-note">当前：{current.name} · {current.label}</span></div>
+    <div className="wb-download-list" role="group" aria-label="选择对照版本">
+      {versions.map(version => {
+        const info = versionInfo(version);
+        const selected = version.id === job.id;
+        return <button key={version.id} type="button" className={selected ? 'coral-button' : 'outline-button'}
+          aria-pressed={selected} title={info.detail} onClick={() => { if (!selected) onOpen(version.id); }}>
+          {selected && <CheckCircle size={16}/>}<strong>{info.name}</strong> · {info.label}{version.state !== 'done' && ` · ${STATE_LABEL[version.state] || version.state}`}
+        </button>;
+      })}
+    </div>
+    <p className="wb-note">{current.detail} 各版本分别保存，可随时切换试听。</p>
+  </section>;
+}
+
 function RecentJobs({jobs, current, onOpen}) {
   if (!jobs.length) return null;
   return <section className="wb-recent glass-panel" aria-labelledby="wb-recent-heading">
     <h2 id="wb-recent-heading"><Clock size={22}/>最近的转换</h2>
     <ul>{jobs.map(job => <li key={job.id}><button type="button" className={job.id === current ? 'active' : ''} onClick={() => onOpen(job.id)}>
-      <img src={job.video.thumbnail} alt=""/><span><strong>{job.video.suggestion?.title || job.video.title}</strong><small>{STATE_LABEL[job.state]}{job.published ? ' · 已发布' : ''} · {new Date(job.created_at * 1000).toLocaleString('zh-CN', {hour12: false})}</small></span>
+      <img src={job.video.thumbnail} alt=""/><span><strong>{job.video.suggestion?.title || job.video.title}</strong><small>{versionInfo(job) && `${versionInfo(job).name} · ${versionInfo(job).label} · `}{STATE_LABEL[job.state]}{job.published ? ' · 已发布' : ''} · {new Date(job.created_at * 1000).toLocaleString('zh-CN', {hour12: false})}</small></span>
     </button></li>)}</ul>
   </section>;
 }
@@ -254,7 +281,7 @@ export default function Workbench({hash}) {
   const resultRef = useRef(null);
 
   useEffect(() => { const previous = document.title; document.title = '转谱工作台 · 谱芽岛'; return () => { document.title = previous; }; }, []);
-  const refreshRecent = () => workbenchRequest('/jobs?limit=8').then(data => setRecent(data.items)).catch(() => {});
+  const refreshRecent = () => workbenchRequest('/jobs?limit=50').then(data => setRecent(data.items)).catch(() => {});
   const refreshHealth = () => workbenchRequest('/health').then(data => { setHealth(data); setOffline(''); }).catch(error => setOffline(error.message));
   useEffect(() => { refreshHealth(); refreshRecent(); }, []);
   // The GPU computer may be switched on while the settings are open.
@@ -357,9 +384,11 @@ export default function Workbench({hash}) {
             {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { setJob(null); setJobId(null); setHashQuietly('url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
             {!video && !job && !videoState.busy && <section className="wb-empty glass-panel"><Guitar size={40} weight="duotone"/><h2>从一首喜欢的歌开始</h2><p>在上面粘贴 YouTube 链接，或在首页搜索框里粘贴链接，都会来到这里。整首歌（最长 10 分钟）在 Mac 上转录大约需要 3–10 分钟，也可以交给局域网里的 RTX 4060 Ti。</p></section>}
           </div>
-          <aside className="wb-side"><RecentJobs jobs={recent} current={jobId} onOpen={openJob}/></aside>
+          <aside className="wb-side"><RecentJobs jobs={recent.slice(0, 8)} current={jobId} onOpen={openJob}/></aside>
         </div>
+        {!result && <VersionSwitcher job={job} jobs={recent} onOpen={openJob}/>}
         {result && <div ref={resultRef} className="wb-result">
+          <VersionSwitcher job={job} jobs={result.versions || recent} onOpen={openJob}/>
           <Summary result={result}/>
           <section className="wb-tab glass-panel" aria-labelledby="wb-tab-heading">
             <h2 id="wb-tab-heading"><Guitar size={24}/>六线谱预览 <small>点一个小节可从那里开始试听；圈出的音是加花</small></h2>
