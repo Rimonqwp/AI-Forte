@@ -404,7 +404,7 @@ export default function Workbench({hash}) {
           <Summary result={result}/>
           <section className="wb-tab glass-panel" aria-labelledby="wb-tab-heading">
             <h2 id="wb-tab-heading"><Guitar size={24}/>六线谱预览 <small>点一个小节可从那里开始试听；圈出的音是加花</small></h2>
-            <TabSheet tab={result.tab} marks={marks} audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} title={result.video.suggestion?.title}/>
+            <TabSheet key={result.job.id} jobId={result.job.id} tab={result.tab} marks={marks} audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} title={result.video.suggestion?.title}/>
           </section>
           <Downloads jobId={result.job.id} files={result.files}/>
           {published ? <section className="wb-published glass-panel" role="status"><CheckCircle size={30} weight="fill"/><div><h2>已发布到曲库</h2><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份六线谱。</p></div>

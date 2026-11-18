@@ -148,6 +148,15 @@ test('upstrokes and downstrokes preserve their order and shared release when sch
   }
 });
 
+test('light sing-along brushes change the recorded guitar envelope without changing pitch or timing', () => {
+  const full = player([note()]), soft = player([note({gain: 0.55})]);
+  for (const p of [full, soft]) p.engine.schedule(0, 16, 10, 0, 1);
+  const peak = ctx => Math.max(...envelope(ctx).map(event => event.value));
+  near(peak(soft.ctx), peak(full.ctx) * 0.55);
+  assert.deepEqual(sources(soft.ctx)[0].starts, sources(full.ctx)[0].starts);
+  assert.deepEqual(sources(soft.ctx)[0].playbackRate.events, sources(full.ctx)[0].playbackRate.events);
+});
+
 test('a connected slide crossing scheduling windows stays one continuous recorded voice', () => {
   const events = [note({step: 12}), note({step: 16, fret: 7, tech: 'slide'}), note({step: 20, fret: 9, tech: 'slide'})];
   const {ctx, engine} = player(events);

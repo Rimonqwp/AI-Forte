@@ -23,7 +23,7 @@ import traceback
 import uuid
 from pathlib import Path
 
-from . import arrange, embellish, media, remote, seam_review, timing, vocal_alignment
+from . import arrange, embellish, media, remote, seam_review, singalong, timing, vocal_alignment
 from .note_cleanup import cleanup_piano
 from .analysis import analyse
 
@@ -622,6 +622,25 @@ class Pipeline:
         write_json(folder/'embellish.json', dict(self.selection, kept=chosen['kept'], restored=chosen['restored'], candidates=candidates))
         detail = '0 个问题，按规则判断可以弹奏' if not problems else f'{len(problems)} 个问题'
         self.step('check', 'done' if not problems else 'warning', 1, detail)
+
+
+def accompaniment_tab(folder, style):
+    """Prepare a listening edition on demand, including for jobs finished before this mode existed."""
+    tab = read_json(folder/'arrangement'/'final'/'tab.json')
+    if not tab:
+        return None
+    transcription = folder/'transcription'
+    form = (read_json(folder/'arrangement'/'final'/'embellish.json') or {}).get('sections') or []
+    files = ['timed_notes.json']
+    review = (read_json(folder/'analysis.json') or {}).get('model_review') or {}
+    if review.get('status') == 'applied':
+        files.append('reviewed_notes.json')
+    files.append('notes.json')
+    for name in files:
+        data = read_json(transcription/name)
+        if isinstance(data, dict) and isinstance(data.get('notes'), list):
+            return singalong.make_tab(tab, data['notes'], style, form)
+    return singalong.make_tab(tab, None, style, form)
 
 
 def result(store, job_id):
