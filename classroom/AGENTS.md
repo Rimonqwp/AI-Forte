@@ -314,4 +314,4 @@ Keep 弹唱伴奏 in the tablature listening controls. Preserve the instrumental
 
 Default to section-aware accompaniment. Use individual chord tones for verses and quiet choruses. Introduce light, partial-string brushes only in supported louder sections, maintain a clear per-bar stroke limit, and let sung phrases and chord changes breathe. The band's note density alone must never trigger additional strums.
 
-Clicking a tablature bar during playback seeks immediately. Pressing and dragging previews an inclusive bar range. On release, active playback starts at its first bar and stops after its last bar. An idle selection waits for the Play button.
+Clicking a tablature bar during playback seeks immediately. Pressing and dragging previews an inclusive bar range. On release, active playback starts at its first bar and stops after its last bar. An idle selection waits for the Play button. Use a pale fill for selected bars and a deeper fill only for the bar currently playing. Pausing returns the bar to its selection color.

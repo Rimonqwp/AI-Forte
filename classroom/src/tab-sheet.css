@@ -1,4 +1,4 @@
-.tab-sheet { --tab-top: 38px; --tab-gap: 15px; --tab-paper: #fffdf8; --tab-line: #d9bfae; --tab-selection: #fbe0d2; --tab-selection-edge: #d88166; color: var(--ink); }
+.tab-sheet { --tab-top: 38px; --tab-gap: 15px; --tab-paper: #fffdf8; --tab-line: #d9bfae; --tab-hover: #fff3e9; --tab-selection: #fff0e6; --tab-selection-edge: #e7b8a1; --tab-playing: #f5c5ae; --tab-playing-line: #bd8f79; color: var(--ink); }
 .tab-sheet.has-strums { --tab-top: 50px; }
 .tab-sheet.has-sections { --tab-top: 58px; }
 .tab-sheet.has-sections.has-strums { --tab-top: 70px; }
@@ -34,10 +34,11 @@
 .tab-strings span:nth-child(6) { top: calc(var(--tab-top) + 5 * var(--tab-gap)); }
 .tab-bar { position: relative; display: block; height: calc(var(--tab-top) + 6 * var(--tab-gap)); padding: 0; border-left: 1px solid #c9a693; border-radius: 0; text-align: left; cursor: pointer; }
 .tab-bar:last-child { border-right: 1px solid #c9a693; }
-.tab-bar { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-.tab-bar:hover { background: #fff3e9; }
+.tab-sheet .tab-bar { background-color: var(--tab-bar-fill, var(--tab-paper)); -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.tab-bar:hover { --tab-bar-fill: var(--tab-hover); }
+.tab-bar[aria-pressed=true] { --tab-bar-fill: var(--tab-selection); }
 .tab-bar.is-start .tab-bar-number { color: #fff; background: #ef7c67; }
-.tab-bar.is-playing { background: #ffeede; }
+.tab-bar.is-playing { --tab-bar-fill: var(--tab-playing); --tab-line: var(--tab-playing-line); }
 .tab-bar-number { position: absolute; top: 2px; left: 4px; padding: 0 5px; border-radius: 8px; font-size: 10px; line-height: 15px; color: #b08573; }
 .tab-chords { position: absolute; top: 2px; left: 28px; right: 4px; height: 18px; font-size: 12px; font-weight: 700; color: #a2536a; }
 .tab-chords span { position: absolute; left: 0; white-space: nowrap; }
@@ -51,9 +52,7 @@
 .tab-lines i:nth-child(6) { top: calc(var(--tab-top) + 5 * var(--tab-gap)); }
 .tab-cursor { position: absolute; top: 20px; bottom: 4px; width: 2px; margin-left: -1px; background: #ef7c67; border-radius: 1px; box-shadow: 0 0 6px #ef7c6780; }
 .tab-strum-arrow { position: absolute; top: calc(var(--tab-top) - 16px); transform: translate(-50%, -50%); color: #a2536a; font: 700 15px/16px ui-monospace, Menlo, monospace; }
-.tab-note { position: absolute; z-index: 1; transform: translate(-50%, -50%); padding: 0 2px; border-radius: 4px; background: var(--tab-paper); font: 700 12px/14px ui-monospace, Menlo, monospace; white-space: nowrap; }
-.tab-bar:hover .tab-note { background: #fff3e9; }
-.tab-bar.is-playing .tab-note { background: #ffeede; }
+.tab-note { position: absolute; z-index: 1; transform: translate(-50%, -50%); padding: 0 2px; border-radius: 4px; background: var(--tab-bar-fill, var(--tab-paper)); font: 700 12px/14px ui-monospace, Menlo, monospace; white-space: nowrap; }
 .role-melody { color: #4f1f15; }
 .tab-note.role-melody { font-size: 13px; }
 .role-bass { color: #5f8a3c; }
@@ -72,11 +71,9 @@
   .tab-note { font-size: 11px; }
 }
 
-[data-theme=dark] .tab-sheet { --tab-paper: #2b2629; --tab-line: #6b5548; --tab-selection: #533931; --tab-selection-edge: #c9856c; }
+[data-theme=dark] .tab-sheet { --tab-paper: #2b2629; --tab-line: #6b5548; --tab-hover: #3a3033; --tab-selection: #534541; --tab-selection-edge: #8d6d60; --tab-playing: #5a3025; --tab-playing-line: #94705e; }
 [data-theme=dark] .tab-rows { border-color: #4d3e37; }
 [data-theme=dark] .tab-legend, [data-theme=dark] .tab-tool, [data-theme=dark] .tab-source { background: #2b2629; border-color: #5a4840; color: #e6cdb8; }
-[data-theme=dark] .tab-bar:hover, [data-theme=dark] .tab-bar:hover .tab-note { background: #3a3033; }
-[data-theme=dark] .tab-bar.is-playing, [data-theme=dark] .tab-bar.is-playing .tab-note { background: #46342f; }
 [data-theme=dark] .role-melody { color: #f6dcc6; }
 [data-theme=dark] .role-bass { color: #9fcb7b; }
 [data-theme=dark] .role-fill { color: #e7bd5c; }
@@ -86,5 +83,4 @@
 [data-theme=dark] .tab-source button { color: #d8b9a4; }
 [data-theme=dark] .tab-source button.active { background: #5a3a30; color: #ffe6d6; }
 
-.tab-sheet .tab-bar[data-in-range] { background: var(--tab-selection); box-shadow: inset 0 2px var(--tab-selection-edge), inset 0 -2px var(--tab-selection-edge); }
-.tab-sheet .tab-bar[data-in-range] .tab-note { background: var(--tab-selection); }
+.tab-bar[data-in-range] { box-shadow: inset 0 2px var(--tab-selection-edge), inset 0 -2px var(--tab-selection-edge); }
