@@ -421,7 +421,7 @@ export default function Workbench({hash}) {
           <VersionSwitcher job={job} jobs={result.versions || recent} onOpen={openJob}/>
           <Summary result={result}/>
           <section className="wb-tab glass-panel" aria-labelledby="wb-tab-heading">
-            <h2 id="wb-tab-heading"><Guitar size={24}/>六线谱预览 <small>点一个小节可从那里开始试听；圈出的音是加花</small></h2>
+            <h2 id="wb-tab-heading"><Guitar size={24}/>六线谱预览 <small>点击小节跳播，按住拖动可选段试听</small></h2>
             <TabSheet key={result.job.id} jobId={result.job.id} tab={result.tab} marks={marks} audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} title={result.video.suggestion?.title}/>
           </section>
           <Downloads jobId={result.job.id} files={result.files}/>

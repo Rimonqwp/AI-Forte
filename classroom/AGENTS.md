@@ -313,3 +313,5 @@ Use the existing CC0 Meta Nylon Guitar recordings for six-string tablature previ
 Keep 弹唱伴奏 in the tablature listening controls. Preserve the instrumental lead through the actual vocal entrance, including a mid-bar pickup. Use the song's harmony for strumming or fingerpicked chords during sung passages, and bring back the melody for instrumental breaks. Playback and the displayed frets must follow the same arrangement, capo and tracked beats.
 
 Default to section-aware accompaniment. Use individual chord tones for verses and quiet choruses. Introduce light, partial-string brushes only in supported louder sections, maintain a clear per-bar stroke limit, and let sung phrases and chord changes breathe. The band's note density alone must never trigger additional strums.
+
+Clicking a tablature bar during playback seeks immediately. Pressing and dragging previews an inclusive bar range. On release, active playback starts at its first bar and stops after its last bar. An idle selection waits for the Play button.
