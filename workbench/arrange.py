@@ -195,7 +195,16 @@ def passage_octaves(passage):
     for phrase in phrases:
         pitches = [max(passage[s]) for s in phrase if max(passage[s]) >= MELODY_FLOOR]
         shift = min((0, -12, 12, -24, 24), key=lambda v: (sum(not 40 <= p+v <= 84 for p in pitches), abs(v)))
-        result.update((s, shift) for s in phrase)
+        for step in phrase:
+            # A wide piano passage can span more than the guitar in every octave.
+            # Keep the common shift except at attacks it would put beyond every capo.
+            top = max(passage[step])
+            offset = shift
+            while top+offset < OPEN[6]:
+                offset += 12
+            while top+offset > OPEN[1]+5+15:
+                offset -= 12
+            result[step] = offset
     return result
 
 

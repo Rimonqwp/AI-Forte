@@ -67,6 +67,15 @@ def test_isolated_octave_jump_uses_independent_pitch_confirmation(confirmed, exp
     assert info['octave_fixes'] == int(not confirmed)
 
 
+def test_wide_piano_phrase_keeps_every_attack_within_a_playable_octave():
+    pitches = [85, 62, 98, 97, 101, 100]
+    passage = {i: {p: {'instrument': 'piano'}} for i, p in enumerate(pitches)}
+    offsets = arrange.passage_octaves(passage)
+    placed = [p+offsets[i] for i, p in enumerate(pitches)]
+    assert placed == [61, 50, 74, 73, 77, 76]
+    assert all(arrange.placements(p, 2, 'melody') for p in placed)
+
+
 def stroke_group(strings=(1, 2, 3, 4), step=0):
     """An E-C-G-E chord, with the melody held longer than its inner voices."""
     frets = {1: 0, 2: 1, 3: 0, 4: 2, 5: 3, 6: 0}

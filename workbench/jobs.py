@@ -28,6 +28,7 @@ from . import arrange, embellish, media, remote, seam_review, singalong, timing,
 from . import voice_evidence as mix_pitch
 from .note_cleanup import cleanup_piano
 from .analysis import analyse
+from .audio_grid import calibrate_grid
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = Path(os.environ.get('WORKBENCH_RUNTIME', ROOT/'.runtime'/'workbench'))
@@ -588,6 +589,12 @@ class Pipeline:
         self.analysis = analyse(self.notes)
         # The first model to finish analysis publishes the grid before its peer chooses one.
         with self.store.video_lock(job['video']['video_id']):
+            audio = self.folder/'source'/'song.wav'
+            if job['options'].get('timing') != 'off' and audio.is_file() and 'audio_grid' not in self.analysis:
+                try:
+                    self.analysis.update(calibrate_grid(audio, self.analysis))
+                except Exception as exc:
+                    self.log('音频节拍核对未完成，沿用转录拍点：'+str(exc))
             self.analysis['model_review'] = model_summary
             self.analysis['timing'] = {k: v for k, v in report['timing'].items() if k not in ('changes', 'release_adjustments')}
             self.analysis['vocal_alignment'] = {k: v for k, v in report['vocal_alignment'].items() if k not in ('changes', 'uncertain')}
