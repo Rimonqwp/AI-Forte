@@ -377,7 +377,7 @@ def test_cancellation_during_process_start_kills_and_reaps_the_new_child(case, m
 
     def launch(*_args, **_kwargs):
         assert case.pipeline.runner.process is None
-        jobs.Runner.cancel(case.pipeline.runner, case.job['id'])
+        jobs.ModelWorker.cancel(case.pipeline.runner, case.job['id'])
         return Process()
 
     monkeypatch.setattr(jobs.subprocess, 'Popen', launch)
