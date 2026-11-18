@@ -176,9 +176,10 @@ def test_a_restarted_workbench_waits_for_the_job_already_on_the_gpu_computer(tmp
     jobs.write_json(folder/'transcription'/'remote.json', {'url': found['url'], 'worker_job': sent['id'], 'state': 'running', 'device': {}})
     store.update(job['id'], lambda j: j.update(state='running'))
     runner = jobs.Runner.__new__(jobs.Runner)
-    runner.store, runner.queue, runner.cancelled, runner.keys, runner.relay_key, runner.process = store, __import__('queue').Queue(), set(), {}, None, None
+    submitted = []
+    runner.store, runner.cancelled, runner.submit = store, set(), submitted.append
     runner.recover()
-    assert store.get(job['id'])['state'] == 'queued' and runner.queue.get_nowait() == job['id']
+    assert store.get(job['id'])['state'] == 'queued' and submitted == [job['id']]
     pipeline = jobs.Pipeline(runner, job['id'])
     pipeline.do_model(job)
     pipeline.do_transcribe(job)

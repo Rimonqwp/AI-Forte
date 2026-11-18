@@ -76,30 +76,39 @@ def feature_folder(audio, cache_root):
 
 def prepare_features(audio, cache_root):
     """Cache separated audio evidence and short-window vocal F0 by audio content."""
-    from .vocal_alignment import extract_features
+    from filelock import FileLock
+
     folder = feature_folder(audio, cache_root)
     folder.mkdir(parents=True, exist_ok=True)
     paths = {name: folder/f'{name}.npz' for name in ('vocals', 'accompaniment', 'vocals_f0')}
-    if not all(path.exists() for path in paths.values()):
-        import torch
-        import soundfile as sf
-        from demucs.api import Separator
-        device = 'mps' if torch.backends.mps.is_available() else 'cuda' if torch.cuda.is_available() else 'cpu'
-        separator = Separator('htdemucs', device=device, shifts=0)
-        _, stems = separator.separate_audio_file(str(audio))
-        waves = {'vocals': stems['vocals'], 'accompaniment': sum(w for name, w in stems.items() if name != 'vocals')}
-        for name in paths:
-            wave = waves['vocals' if name == 'vocals_f0' else name].cpu().numpy().T
-            features = (extract_features if name == 'vocals_f0' else audio_features)(wave, separator.samplerate)
-            partial = paths[name].with_suffix('.part')
-            with partial.open('wb') as handle:
-                np.savez_compressed(handle, **features)
-            partial.replace(paths[name])
-        sf.write(str(folder/'vocals.wav'), waves['vocals'].cpu().numpy().T, separator.samplerate, subtype='FLOAT')
+    vocal_audio = folder/'vocals.wav'
+    # Both models can reach the same audio evidence at once, including after a restart.
+    with FileLock(folder/'prepare.lock'):
+        if not all(path.exists() for path in paths.values()):
+            _write_features(audio, paths, vocal_audio)
     result = {name: load_features(paths[name]) for name in ('vocals', 'accompaniment')}
     with np.load(paths['vocals_f0']) as data:
         result['vocals_f0'] = {k: data[k] for k in data.files}
     return result
+
+
+def _write_features(audio, paths, vocal_audio):
+    from .vocal_alignment import extract_features
+    import torch
+    import soundfile as sf
+    from demucs.api import Separator
+    device = 'mps' if torch.backends.mps.is_available() else 'cuda' if torch.cuda.is_available() else 'cpu'
+    separator = Separator('htdemucs', device=device, shifts=0)
+    _, stems = separator.separate_audio_file(str(audio))
+    waves = {'vocals': stems['vocals'], 'accompaniment': sum(w for name, w in stems.items() if name != 'vocals')}
+    for name in paths:
+        wave = waves['vocals' if name == 'vocals_f0' else name].cpu().numpy().T
+        features = (extract_features if name == 'vocals_f0' else audio_features)(wave, separator.samplerate)
+        partial = paths[name].with_suffix('.part')
+        with partial.open('wb') as handle:
+            np.savez_compressed(handle, **features)
+        partial.replace(paths[name])
+    sf.write(str(vocal_audio), waves['vocals'].cpu().numpy().T, separator.samplerate, subtype='FLOAT')
 
 
 def attack_proposal(note, features, max_shift=.18):

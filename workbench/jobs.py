@@ -1,4 +1,4 @@
-"""Workbench jobs: one at a time on this machine, every intermediate file kept in the job folder.
+"""Workbench jobs: one pipeline per transcription model, every intermediate file kept in the job folder.
 
 Folder layout (.runtime/workbench/<job id>/):
   job.json                      state, steps, options, errors (never the relay key)
@@ -21,6 +21,7 @@ import threading
 import time
 import traceback
 import uuid
+import weakref
 from pathlib import Path
 
 from . import arrange, embellish, media, remote, seam_review, singalong, timing, vocal_alignment
@@ -60,6 +61,15 @@ def write_json(path, value):
     os.replace(partial, path)
 
 
+def copy_artifact(source, dest):
+    partial = dest.with_name(dest.name+'.part')
+    try:
+        shutil.copy2(source, partial)
+        partial.replace(dest)
+    finally:
+        partial.unlink(missing_ok=True)
+
+
 def read_json(path, default=None):
     try:
         return json.loads(path.read_text(encoding='utf-8'))
@@ -72,6 +82,12 @@ class Store:
         self.root = Path(root)
         self.root.mkdir(parents=True, exist_ok=True)
         self.lock = threading.RLock()
+        self.video_locks = weakref.WeakValueDictionary()
+
+    def video_lock(self, video_id):
+        """Jobs for one video share its source audio and comparison grid."""
+        with self.lock:
+            return self.video_locks.setdefault(video_id, threading.Lock())
 
     def folder(self, job_id):
         if not job_id.isalnum() or len(job_id) > 40:
@@ -120,17 +136,26 @@ def with_vocal_pass(folder):
 
 
 class Runner:
-    """A single background worker: MuScriptor on this machine's GPU runs one song at a time."""
+    """Dispatch jobs to independent FIFO workers for MuScriptor and Dettato."""
 
     def __init__(self, store, relay_keys=None):
         self.store = store
-        self.relay_keys = relay_keys or dict  # () -> {model: relay key}, read from .env when a job needs it
-        self.queue = queue.Queue()
-        self.keys = {}       # job id -> relay key typed on the page; memory only, dropped after use
+        self.relay_keys = relay_keys or dict
         self.cancelled = set()
-        self.process = None
-        self.thread = threading.Thread(target=self.work, daemon=True)
-        self.thread.start()
+        self.workers = {}
+
+    def worker_for(self, job_id):
+        model = self.store.get(job_id)['options'].get('transcriber', 'muscriptor-large')
+        with self.store.lock:
+            if model not in self.workers:
+                self.workers[model] = ModelWorker(self.store, self.relay_keys, self.cancelled)
+            return self.workers[model]
+
+    def submit(self, job_id, key=None):
+        self.worker_for(job_id).queue.put((job_id, key))
+
+    def cancel(self, job_id):
+        self.worker_for(job_id).cancel(job_id)
 
     def recover(self):
         """After a restart, a job whose audio is on another computer's worker carries on from there;
@@ -141,14 +166,18 @@ class Runner:
             sent = read_json(self.store.folder(job['id'])/'transcription'/'remote.json', {})
             if sent.get('state') == 'running' and sent.get('worker_job') and job['options'].get('device') in remote.TARGETS:
                 self.store.update(job['id'], lambda j: j.update(state='queued', error=None))
-                self.queue.put(job['id'])
+                self.submit(job['id'])
             else:
                 self.store.update(job['id'], lambda j: j.update(state='failed', error='本机服务重启，任务已中断，可重新开始。'))
 
-    def submit(self, job_id, key=None):
-        if key:
-            self.keys[job_id] = key
-        self.queue.put(job_id)
+
+class ModelWorker:
+    def __init__(self, store, relay_keys, cancelled):
+        self.store, self.relay_keys, self.cancelled = store, relay_keys, cancelled
+        self.queue = queue.Queue()
+        self.keys = {}  # Page-supplied relay keys live only in memory.
+        self.process = None
+        threading.Thread(target=self.work, daemon=True).start()
 
     def cancel(self, job_id):
         self.cancelled.add(job_id)
@@ -158,16 +187,19 @@ class Runner:
 
     def work(self):
         while True:
-            job_id = self.queue.get()
+            job_id, key = self.queue.get()
             try:
                 if job_id in self.cancelled:
                     self.store.update(job_id, lambda j: j.update(state='cancelled'))
                     continue
+                if key:
+                    self.keys[job_id] = key
                 Pipeline(self, job_id).run()
             except Exception:  # The worker must survive any single job.
                 traceback.print_exc()
             finally:
                 self.keys.pop(job_id, None)
+                del key
 
 
 class Pipeline:
@@ -218,7 +250,12 @@ class Pipeline:
     # 1. Audio and cover.
     def do_download(self, job):
         vid = job['video']['video_id']
-        self.step('download', 'running', 0, '正在下载音频')
+        self.step('download', 'running', 0, '准备音频')
+        with self.store.video_lock(vid):
+            self.prepare_source(job, vid)
+
+    def prepare_source(self, job, vid):
+        self.step('download', detail='正在获取音频')
         source = self.folder/'source'
         if (source/'song.wav').exists():  # A job resumed after a restart.
             self.step('download', 'done', 1, '音频已在任务文件夹里')
@@ -239,7 +276,7 @@ class Pipeline:
             if all((folder/p).exists() for p in paths) and (accept is None or accept(folder)):
                 for p in paths:
                     (self.folder/p).parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(folder/p, self.folder/p)
+                    copy_artifact(folder/p, self.folder/p)
                 self.log(f'沿用任务 {other["id"]} 的 {", ".join(paths)}')
                 return other['id']
         return None
@@ -292,20 +329,28 @@ class Pipeline:
                                        stderr=log, text=True, bufsize=1)
             process.job_id = self.id
             self.runner.process = process
-            for line in process.stdout:
-                try:
-                    message = json.loads(line)
-                except ValueError:
-                    continue
-                if message.get('stage') == 'loaded':
-                    self.step('transcribe', detail=f'模型已载入（{message["seconds"]} 秒），开始逐段转录')
-                elif 'completed' in message:
-                    done, total = message['completed'], message['total']
-                    elapsed = time.time()-started
-                    remaining = elapsed/done*(total-done) if done else 0
-                    self.step('transcribe', progress=done/total, detail=f'第 {done}/{total} 段（每段 5 秒），约剩 {remaining/60:.1f} 分钟')
-            process.wait()
-            self.runner.process = None
+            try:
+                if self.id in self.runner.cancelled:
+                    raise Cancelled()
+                for line in process.stdout:
+                    try:
+                        message = json.loads(line)
+                    except ValueError:
+                        continue
+                    if message.get('stage') == 'loaded':
+                        self.step('transcribe', detail=f'模型已载入（{message["seconds"]} 秒），开始逐段转录')
+                    elif 'completed' in message:
+                        done, total = message['completed'], message['total']
+                        elapsed = time.time()-started
+                        remaining = elapsed/done*(total-done) if done else 0
+                        self.step('transcribe', progress=done/total, detail=f'第 {done}/{total} 段（每段 5 秒），约剩 {remaining/60:.1f} 分钟')
+            except BaseException:
+                process.kill()
+                raise
+            finally:
+                process.stdout.close()
+                process.wait()
+                self.runner.process = None
         if self.id in self.runner.cancelled:
             raise Cancelled()
         if process.returncode or not (out/'notes.json').exists():
@@ -540,12 +585,14 @@ class Pipeline:
             timing.write_transcription_midi(transcription/'model.mid', self.notes, transcription/'muscriptor.mid')
         write_json(transcription/'timing.json', report)
         self.analysis = analyse(self.notes)
-        self.analysis['model_review'] = model_summary
-        self.analysis['timing'] = {k: v for k, v in report['timing'].items() if k not in ('changes', 'release_adjustments')}
-        self.analysis['vocal_alignment'] = {k: v for k, v in report['vocal_alignment'].items() if k not in ('changes', 'uncertain')}
-        if report['piano_cleanup'] is not None:
-            self.analysis['piano_cleanup'] = {k: v for k, v in report['piano_cleanup'].items() if k not in ('changes', 'uncertain')}
-        write_json(self.folder/'analysis.json', self.analysis)
+        # The first model to finish analysis publishes the grid before its peer chooses one.
+        with self.store.video_lock(job['video']['video_id']):
+            self.analysis['model_review'] = model_summary
+            self.analysis['timing'] = {k: v for k, v in report['timing'].items() if k not in ('changes', 'release_adjustments')}
+            self.analysis['vocal_alignment'] = {k: v for k, v in report['vocal_alignment'].items() if k not in ('changes', 'uncertain')}
+            if report['piano_cleanup'] is not None:
+                self.analysis['piano_cleanup'] = {k: v for k, v in report['piano_cleanup'].items() if k not in ('changes', 'uncertain')}
+            write_json(self.folder/'analysis.json', self.analysis)
         a = self.analysis
         detail = f"{a['bpm']:g} BPM，{a['key']['name']} 调（{'大调' if a['key']['mode'] == 'major' else '小调'}）"
         if report['timing']['status'] == 'unavailable':

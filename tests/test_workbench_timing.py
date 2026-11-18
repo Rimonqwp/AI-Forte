@@ -2,6 +2,8 @@
 import collections
 import copy
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor, TimeoutError
 from types import SimpleNamespace
 
 import mido
@@ -9,6 +11,55 @@ import numpy as np
 import pytest
 
 from workbench import timing
+
+
+@pytest.mark.parametrize('first_fails', [False, True])
+def test_parallel_models_share_complete_features_and_retry_failed_preparation(tmp_path, monkeypatch, first_fails):
+    clips = [tmp_path/'muscriptor.wav', tmp_path/'dettato.wav']
+    for clip in clips:
+        clip.write_bytes(b'same recording')
+    cache = tmp_path/'timing-cache'
+    writing, release, second_started = threading.Event(), threading.Event(), threading.Event()
+    writes = []
+
+    def write_features(audio, paths, vocal_audio):
+        writes.append(audio)
+        data = dict(times=[0], salience=[[2]], onsets=[[3]])
+        np.savez(paths['vocals'], **data)
+        if audio == clips[0]:
+            writing.set()
+            assert release.wait(5)
+            if first_fails:
+                raise RuntimeError('separation interrupted')
+        np.savez(paths['accompaniment'], **data)
+        np.savez(paths['vocals_f0'], pitch=[60])
+        vocal_audio.write_bytes(b'complete vocal stem')
+
+    def prepare_second():
+        second_started.set()
+        return timing.prepare_features(clips[1], cache)
+
+    monkeypatch.setattr(timing, '_write_features', write_features)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(timing.prepare_features, clips[0], cache)
+        assert writing.wait(5)
+        second = pool.submit(prepare_second)
+        try:
+            assert second_started.wait(5)
+            with pytest.raises(TimeoutError):
+                second.result(timeout=.1)
+        finally:
+            release.set()
+        if first_fails:
+            with pytest.raises(RuntimeError, match='interrupted'):
+                first.result(timeout=5)
+        else:
+            assert first.result(timeout=5)['vocals_f0']['pitch'].tolist() == [60]
+        features = second.result(timeout=5)
+        assert features['vocals']['salience'].tolist() == [[2]]
+        assert features['accompaniment']['onsets'].tolist() == [[3]]
+        assert features['vocals_f0']['pitch'].tolist() == [60]
+    assert writes == (clips if first_fails else [clips[0]])
 
 
 def note(pitch=60, start=.58, duration=.25, instrument='acoustic_piano'):

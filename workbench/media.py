@@ -157,10 +157,15 @@ def download_audio(vid, folder, progress=lambda fraction: None):
             raise MediaError('下载音频失败：没有找到音频文件。')
         original = matches[0]
     wav = folder/'song.wav'
-    result = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-y', '-loglevel', 'error', '-i', str(original),
-                             '-ac', '2', '-ar', '44100', str(wav)], capture_output=True, text=True)
-    if result.returncode or not wav.exists():
-        raise MediaError('音频转换失败：'+(result.stderr.strip()[-200:] or '未知错误'))
+    partial = folder/'song.part.wav'
+    try:
+        result = subprocess.run([imageio_ffmpeg.get_ffmpeg_exe(), '-y', '-loglevel', 'error', '-i', str(original),
+                                 '-ac', '2', '-ar', '44100', str(partial)], capture_output=True, text=True)
+        if result.returncode or not partial.exists():
+            raise MediaError('音频转换失败：'+(result.stderr.strip()[-200:] or '未知错误'))
+        partial.replace(wav)
+    finally:
+        partial.unlink(missing_ok=True)
     return original, wav
 
 

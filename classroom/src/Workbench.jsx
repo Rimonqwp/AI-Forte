@@ -293,9 +293,27 @@ export default function Workbench({hash}) {
   const resultRef = useRef(null);
 
   useEffect(() => { const previous = document.title; document.title = '转谱工作台 · 谱芽岛'; return () => { document.title = previous; }; }, []);
-  const refreshRecent = () => workbenchRequest('/jobs?limit=50').then(data => setRecent(data.items)).catch(() => {});
+  const recentRequest = useRef(0);
+  const refreshRecent = React.useCallback(async () => {
+    const request = ++recentRequest.current;
+    try {
+      const data = await workbenchRequest('/jobs?limit=50');
+      if (request === recentRequest.current) setRecent(data.items);
+    } catch { /* Keep the last successful list while the service is unavailable. */ }
+  }, []);
   const refreshHealth = () => workbenchRequest('/health').then(data => { setHealth(data); setOffline(''); }).catch(error => setOffline(error.message));
   useEffect(() => { refreshHealth(); refreshRecent(); }, []);
+  const hasActiveRecent = recent.slice(0, 8).some(item => ['queued', 'running'].includes(item.state));
+  useEffect(() => {
+    if (!hasActiveRecent) return undefined;
+    let stopped = false, timer;
+    const poll = async () => {
+      await refreshRecent();
+      if (!stopped) timer = setTimeout(poll, 4000);
+    };
+    timer = setTimeout(poll, 4000);
+    return () => { stopped = true; clearTimeout(timer); };
+  }, [hasActiveRecent, refreshRecent]);
   // The GPU computer may be switched on while the settings are open.
   const choosing = !!video && !job;
   useEffect(() => { if (!choosing) return undefined; const timer = setInterval(refreshHealth, 8000); return () => clearInterval(timer); }, [choosing]);
