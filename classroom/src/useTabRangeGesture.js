@@ -102,7 +102,13 @@ export function useTabRangeGesture(onSelect) {
     if (gesture.current?.id === event.pointerId) cancel();
   }
 
-  return {draft, sheetProps: {
+  const cancelGesture = () => {
+    if (!gesture.current) return false;
+    cancel();
+    return true;
+  };
+
+  return {draft, cancelGesture, sheetProps: {
     ref: sheet,
     onPointerDown: pointerDown,
     onPointerMove: pointerMove,
