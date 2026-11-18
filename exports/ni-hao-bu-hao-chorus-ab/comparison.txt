@@ -1,0 +1,30 @@
+《你，好不好？》第一段副歌 · Dettato 与 MuScriptor Large
+周兴哲官方 MV，01:12.42–01:36.72。8 小节，共 24.30 秒。
+https://www.youtube.com/watch?v=wSBXfzgqHtE&t=72s
+
+这段副歌的 Dettato 版更接近原唱旋律。先听第 6 小节，即选段 00:15.20–00:18.20、原片 01:27.62–01:30.62。压缩包内的 bar6-original-dettato-muscriptor.mp3 依次播放原唱、Dettato 纯旋律、MuScriptor 纯旋律，相邻片段间隔 0.4 秒。reference.mp3 是该选段的原唱混音。
+
+两版各自目录中的文件
+  mix-transcription.mid    模型直接转录混音所得的原始 MIDI
+  vocal-transcription.mid  模型从分离人声转录的音符，保留原音高和时间
+  melody.mid / melody.mp3  指弹编配的主旋律，尼龙吉他试听
+  fingerstyle.mid / .mp3   完整指弹编配及试听，含低音与内声部
+  fingerstyle.gp5          可在 Guitar Pro 中打开的标准调弦六线谱
+  fingerstyle_tab.txt      可用等宽字体查看的六线谱
+两版均夹第 5 品。MIDI 和 MP3 跟随原曲逐拍速度，GP5 使用这八小节的平均速度 79 BPM。
+
+                         Dettato 2.0.0     MuScriptor Large 0.4.0
+混音转录的音符数               190                    122
+混音中标为人声的音符数          55                      0
+从同一人声轨转录的音符数        55                     50
+指弹谱的主旋律音符数            54                     50
+原音高人声转录吻合率         81.88%                 76.38%
+指弹主旋律吻合率             80.00%                 75.15%
+第 6 小节指弹主旋律吻合率    87.36%                 59.77%
+
+两套模型在 Google Cloud 新加坡的同一次 NVIDIA RTX PRO 6000 GPU 执行中运行。两者先转录同一段 44.1 kHz 立体声 WAV，再各自转录同一条 Demucs htdemucs 分离的人声。MuScriptor 使用项目已有 Large 权重，CFG 为 1，人声转录限定 voice。Dettato 使用其官方四阶段模型，人声转录保留有音高的音符。两版使用同一套工作台规则合并转录，同一份整曲节拍与调性资料，同一指弹编配与弦别采样。使用基础指弹编配，无额外加花。已将两份 GP5 回读，逐个核对起音格、弦、品位，并核对导出的 MIDI 和 MP3 时长。
+
+评分用 Praat 自相关和 pYIN 从分离人声独立估计基频，每 10 毫秒取一次样，只采用二者相差不超过 50 音分且人声清晰的 1,545 帧，共 15.45 秒。pYIN 有声概率至少 0.50，Praat 强度至少 0.75，局部 RMS 高于该段第 95 百分位 RMS 减 36 dB。预测在同一时刻与参考相差不超过 50 音分计一次吻合，漏音计未吻合。原音高转录遇到重叠时取最近起音的活动音。吉他编配把部分乐句整体升了一个八度，故指弹主旋律计分允许整八度移动。采用自动人声参考，结果只覆盖这八小节的高置信有声部分。
+
+输入 WAV SHA-256
+b622a71dbe0cbf77814baf52b6ecb7c89297156dd261deaa085816dc5a39a67c
