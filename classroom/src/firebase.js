@@ -9,7 +9,7 @@ import { sessionFromToken, captureSuccessfulLogin } from './login-history-store.
 // Firebase web configuration is public. Access is controlled by Authentication
 // and the authenticated account API; no database key belongs in the browser bundle.
 const app = initializeApp({
-  apiKey: 'AIzaSyDEfVuPiIw9bO9r66GVvrwZosGnbPV2RAY',
+  apiKey: import.meta.env.VITE_FIREBASE_API_KEY.trim(),
   authDomain: 'puyadao.top',
   projectId: 'puyadao-75dd0',
   appId: '1:783569378912:web:955ac462d0295906506d05',
