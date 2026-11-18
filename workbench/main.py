@@ -8,6 +8,7 @@ Keys are never written to disk by this service or returned by it.
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -153,6 +154,16 @@ def read_result(job_id: str):
     if job['state'] != 'done':
         raise HTTPException(409, '任务还没有完成。')
     return jobs.result(app.state.store, job_id)
+
+
+@app.get('/api/workbench/jobs/{job_id}/accompaniment')
+def read_accompaniment(job_id: str, style: Literal['auto', 'strum', 'arpeggio'] = 'auto'):
+    if get_job(job_id)['state'] != 'done':
+        raise HTTPException(409, '任务还没有完成。')
+    tab = jobs.accompaniment_tab(app.state.store.folder(job_id), style)
+    if tab is None:
+        raise HTTPException(404, '找不到这份任务的六线谱。')
+    return tab
 
 
 @app.post('/api/workbench/jobs/{job_id}/cancel')

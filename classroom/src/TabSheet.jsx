@@ -1,15 +1,20 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Pause, Play, Stop, Waveform, Guitar, SpeakerHigh } from '@phosphor-icons/react';
+import { Pause, Play, Stop, Waveform, Guitar, SpeakerHigh, MusicNotes } from '@phosphor-icons/react';
 import { CustomSelect } from './CustomSelect.jsx';
 import { strumGroups, STRUM_LABEL } from './tab-strum.js';
 import {createGuitarPlayer} from './tab-guitar.js';
 import {loadGuitarBank} from './tab-guitar-bank.js';
+import {workbenchRequest} from './workbench-api.js';
 import './tab-sheet.css';
 
 // Real six-string tablature from a workbench score (format guitar-tab-v1): 16 sixteenth steps per bar,
 // string 1 (high e) on top, frets counted from the capo. Playback uses recorded nylon guitar samples.
 const LABELS = ['e', 'B', 'G', 'D', 'A', 'E'];
 const ROLE_LABEL = {melody: '旋律', bass: '低音', fill: '内声部', ornament: '装饰音'};
+const SECTION_LABEL = {intro: '前奏旋律', vocal: '演唱伴奏', interlude: '间奏旋律', outro: '尾奏旋律'};
+const TEXTURE_LABEL = {picked: '分解伴奏', brush: '轻扫伴奏', lift: '副歌加强'};
+const sectionLabel = section => TEXTURE_LABEL[section.texture] || SECTION_LABEL[section.kind];
+const STYLES = [{value: 'auto', label: '自动分段'}, {value: 'arpeggio', label: '分解和弦'}, {value: 'strum', label: '轻扫弦'}];
 export const TECH_LABEL = {hammer: '击弦', pull: '勾弦', slide: '滑弦', harmonic: '自然泛音', vibrato: '揉弦', ornament: '乐句间装饰音'};
 
 function noteText(event, previousFret) {
@@ -57,7 +62,7 @@ export function tabClock(tab) {
   return {time, step};
 }
 
-export function TabSheet({tab, marks, audioUrl, title}) {
+export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
   const host = useRef(null);
   const perRow = useBarsPerRow(host);
   const [playing, setPlaying] = useState(false);
@@ -65,19 +70,42 @@ export function TabSheet({tab, marks, audioUrl, title}) {
   const [playError, setPlayError] = useState('');
   const [rate, setRate] = useState(1);
   const [source, setSource] = useState('tab');
+  const [style, setStyle] = useState('auto');
+  const [editions, setEditions] = useState({});
+  const [editionError, setEditionError] = useState('');
+  const [retry, setRetry] = useState(0);
   const [cursor, setCursor] = useState(null);
   const [startBar, setStartBar] = useState(0);
   const context = useRef(null), guitar = useRef(null), frame = useRef(0), audio = useRef(null), clock = useRef(null), master = useRef(null);
   const request = useRef(0), starting = useRef(false);
+  const singalong = source === 'accompaniment';
+  const edition = singalong && editions[style];
+  const pending = singalong && !edition;
+  const tab = edition || score;
   const totalSteps = tab.bars * 16;
   const timing = useMemo(() => tabClock(tab), [tab]);
+  const chordNames = tab.shape_chords || tab.chords;
+  const estimated = useMemo(() => new Set(tab.estimated_halves), [tab]);
+  const sources = [['tab', '谱面', Guitar]];
+  if (jobId) sources.push(['accompaniment', '弹唱伴奏', MusicNotes]);
+  if (audioUrl) sources.push(['original', '原曲', Waveform], ['both', '对照', SpeakerHigh]);
+
+  useEffect(() => {
+    if (!pending || !jobId) return undefined;
+    const controller = new AbortController();
+    setEditionError('');
+    workbenchRequest(`/jobs/${encodeURIComponent(jobId)}/accompaniment?style=${style}`, {signal: controller.signal})
+      .then(value => { if (!controller.signal.aborted) setEditions(previous => ({...previous, [style]: value})); })
+      .catch(error => { if (!controller.signal.aborted) setEditionError(error.message); });
+    return () => controller.abort();
+  }, [jobId, pending, style, retry]);
 
   const cells = useMemo(() => {
     const previous = {};
     return [...tab.events].sort((a, b) => a.step - b.step).map(event => {
       const text = noteText(event, previous[event.string] ?? 0);
       previous[event.string] = event.fret;
-      return {...event, text, mark: marks?.get(`${event.step}:${event.string}`)};
+      return {...event, text, mark: event.source !== 'accompaniment' && marks?.get(`${event.step}:${event.string}`)};
     });
   }, [tab, marks]);
   const rows = useMemo(() => {
@@ -96,6 +124,15 @@ export function TabSheet({tab, marks, audioUrl, title}) {
       const bar = Math.floor(strum.step / 16);
       if (!map.has(bar)) map.set(bar, []);
       map.get(bar).push(strum);
+    }
+    return map;
+  }, [tab]);
+  const sectionsByBar = useMemo(() => {
+    const map = new Map();
+    for (const section of tab.sections || []) {
+      const bar = Math.floor(section.step / 16);
+      if (!map.has(bar)) map.set(bar, []);
+      map.get(bar).push(section);
     }
     return map;
   }, [tab]);
@@ -153,7 +190,7 @@ export function TabSheet({tab, marks, audioUrl, title}) {
         ahead();
         clock.current = setInterval(ahead, 400);
       }
-      if (source !== 'tab' && audio.current) {
+      if ((source === 'original' || source === 'both') && audio.current) {
         audio.current.playbackRate = rate;
         // The first bar may begin before the recording does; then the recording waits for its own start.
         const target = tab.t0 + timing.time(fromStep);
@@ -188,33 +225,45 @@ export function TabSheet({tab, marks, audioUrl, title}) {
     host.current?.querySelector(`[data-bar="${cursorBar}"]`)?.scrollIntoView({block: 'nearest', behavior: 'smooth'});
   }, [cursorBar, playing]);
 
-  return <div className={`tab-sheet${strumsByBar.size ? ' has-strums' : ''}`} ref={host}>
+  return <div className={`tab-sheet${strumsByBar.size ? ' has-strums' : ''}${sectionsByBar.size ? ' has-sections' : ''}`} ref={host}>
     <div className="tab-sheet-toolbar" role="group" aria-label="试听控制">
-      <button type="button" className="tab-play" onClick={play} aria-label={loading ? '取消加载吉他音色' : playing ? '暂停' : '从选中的小节开始试听'} aria-busy={loading}>{playing ? <Pause size={18} weight="fill"/> : <Play size={18} weight="fill"/>}{loading ? '正在准备…' : playing ? '暂停' : '试听'}</button>
+      <button type="button" className="tab-play" onClick={play} disabled={pending} aria-label={loading ? '取消加载吉他音色' : playing ? '暂停' : '从选中的小节开始试听'} aria-busy={loading || pending}>{playing ? <Pause size={18} weight="fill"/> : <Play size={18} weight="fill"/>}{loading ? '正在准备…' : playing ? '暂停' : '试听'}</button>
       <button type="button" className="tab-tool" onClick={() => { stop(); setCursor(null); setStartBar(0); }} aria-label="停止并回到开头"><Stop size={15} weight="fill"/></button>
       <CustomSelect label="试听速度" className="tab-rate" value={String(rate)} onChange={value => setRate(Number(value))}
         options={[0.5, 0.75, 1].map(value => ({value: String(value), label: `速度 ${Math.round(value * 100)}%`}))}/>
-      {audioUrl && <div className="tab-source" role="radiogroup" aria-label="试听内容">
-        {[['tab', '谱面', Guitar], ['original', '原曲', Waveform], ['both', '对照', SpeakerHigh]].map(([value, label, Icon]) =>
+      {sources.length > 1 && <div className="tab-source" role="radiogroup" aria-label="试听内容">
+        {sources.map(([value, label, Icon]) =>
           <button type="button" key={value} role="radio" aria-checked={source === value} className={source === value ? 'active' : ''} onClick={() => setSource(value)}><Icon size={14}/>{label}</button>)}
       </div>}
+      {singalong && <CustomSelect label="伴奏奏法" className="tab-style" value={style} onChange={setStyle} options={STYLES}/>}
       <span className="tab-sheet-facts">{source !== 'original' && '尼龙弦吉他 · '}变调夹 {tab.capo} 品 · {Math.round(tab.bpm)} BPM · {tab.bars} 小节 · 从第 {startBar + 1} 小节播放</span>
       {audioUrl && <audio ref={audio} src={audioUrl} preload="auto" onEnded={stop}/>}
     </div>
     {playError && <p className="tab-play-error" role="alert">{playError}</p>}
+    {pending && (editionError
+      ? <p className="tab-play-error" role="alert">{editionError} <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button></p>
+      : <p className="tab-edition-status" role="status">正在根据这首歌的人声和伴奏准备谱面…</p>)}
+    {edition?.accompaniment_notice && <p className="tab-edition-status" role="status">{edition.accompaniment_notice}</p>}
     <div className="tab-legend" aria-label="图例">
       {Object.entries(ROLE_LABEL).map(([role, label]) => <span key={role} className={`tab-legend-item role-${role}`}><i/>{label}</span>)}
       <span className="tab-legend-item is-marked"><i/>加花</span>
       {strumsByBar.size > 0 && <span className="tab-strum-legend"><span title={STRUM_LABEL.down}>↓ 下扫</span><span title={STRUM_LABEL.up}>↑ 上扫</span></span>}
+      {tab.shape_chords && <span>{tab.capo > 0 && '和弦名为变调夹后的指法。'}{estimated.size > 0 && '带 ? 的和弦为估计。'}</span>}
       <span className="tab-legend-text">h 击弦 · p 勾弦 · / \ 滑弦 · &lt;12&gt; 泛音 · ~ 揉弦</span>
     </div>
     <div className="tab-rows" aria-label={`${title || ''}六线谱`}>
       {rows.map(row => <div className="tab-row" key={row[0]} style={{'--bars': row.length}}>
         <div className="tab-strings" aria-hidden="true">{LABELS.map(label => <span key={label}>{label}</span>)}</div>
         {row.map(bar => <button type="button" key={bar} data-bar={bar} className={`tab-bar${bar === cursorBar ? ' is-playing' : ''}${bar === startBar ? ' is-start' : ''}`}
-          onClick={() => { if (!playing) setStartBar(bar); }} aria-label={`第 ${bar + 1} 小节，和弦 ${tab.chords[bar * 2] || ''} ${tab.chords[bar * 2 + 1] || ''}`}>
+          onClick={() => { if (!playing) setStartBar(bar); }} aria-label={`第 ${bar + 1} 小节，和弦 ${chordNames[bar * 2] || ''} ${chordNames[bar * 2 + 1] || ''} ${(sectionsByBar.get(bar) || []).map(sectionLabel).join('、')}`.trim()}>
           <span className="tab-bar-number">{bar + 1}</span>
-          <span className="tab-chords"><span>{tab.chords[bar * 2]}</span>{tab.chords[bar * 2 + 1] !== tab.chords[bar * 2] && <span style={{left: '50%'}}>{tab.chords[bar * 2 + 1]}</span>}</span>
+          <span className="tab-chords">{[bar*2, bar*2+1].map((half, i) => {
+            if (!chordNames[half] || (i && chordNames[half] === chordNames[half-1] && estimated.has(half) === estimated.has(half-1))) return null;
+            return <span key={half} style={{left: i ? '50%' : 0}} title={tab.shape_chords ? `实音 ${tab.chords[half]} · 指法 ${chordNames[half]}` : undefined}>
+              {chordNames[half]}{estimated.has(half) && <sup>?</sup>}</span>;
+          })}</span>
+          {(sectionsByBar.get(bar) || []).map(s => <span key={s.step} className="tab-section-label"
+            style={{left: `min(${s.step % 16 / 16 * 100}%, 100% - 4.8em)`}}>{sectionLabel(s)}</span>)}
           <span className="tab-lines">{LABELS.map(label => <i key={label}/>)}</span>
           {(strumsByBar.get(bar) || []).map(strum => <span key={`${strum.step}-${strum.direction}`}
             className="tab-strum-arrow" role="img" aria-label={`${STRUM_LABEL[strum.direction]}，${strum.count} 根弦`}

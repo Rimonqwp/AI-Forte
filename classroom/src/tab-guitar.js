@@ -90,7 +90,8 @@ export function createGuitarPlayer(ctx, output, bank, tab, timing) {
           nodes.push(lfo, depth);
         }
         const soft = ['hammer', 'pull', 'slide'].includes(event.tech);
-        const level = (event.role === 'melody' ? 0.7 : event.role === 'bass' ? 0.5 : 0.42) * (soft ? 0.75 : 1);
+        const dynamics = Number.isFinite(event.gain) ? Math.max(0, Math.min(event.gain, 1)) : 1;
+        const level = (event.role === 'melody' ? 0.7 : event.role === 'bass' ? 0.5 : 0.42) * (soft ? 0.75 : 1) * dynamics;
         // Preserve the recording's pluck and natural decay, fading only at release.
         const attack = Math.min(soft ? 0.018 : 0.002, length / 4);
         gain.gain.setValueAtTime(0, time);
