@@ -25,6 +25,7 @@ import weakref
 from pathlib import Path
 
 from . import arrange, embellish, media, remote, seam_review, singalong, timing, vocal_alignment
+from . import voice_evidence as mix_pitch
 from .note_cleanup import cleanup_piano
 from .analysis import analyse
 

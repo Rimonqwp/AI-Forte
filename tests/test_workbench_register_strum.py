@@ -41,6 +41,32 @@ def test_low_verse_does_not_raise_an_already_high_chorus_or_piano_intro():
     assert [n['pitch'] for n in verse] == [58, 60, 62, 65, 70, 69]
 
 
+def test_playable_phrase_with_a_low_pickup_keeps_its_register():
+    melody = melody_phrase([49, 54, 55, 57, 61, 66, 69])
+    original = copy.deepcopy(melody)
+    assert arrange.arrange_voice_register(melody) == []
+    assert melody == original
+
+
+def test_octave_repair_keeps_the_start_and_end_of_a_new_vocal_register():
+    pitches = [55, 57, 57, 55, 54, 55, 57, 56, 69, 67, 66, 67, 69, 55, 54, 52]
+    melody = melody_phrase(pitches)
+    assert arrange.fix_octaves(melody) == 0
+    assert [n['pitch'] for n in melody] == pitches
+
+
+@pytest.mark.parametrize('confirmed, expected', [(True, 74), (False, 62)])
+def test_isolated_octave_jump_uses_independent_pitch_confirmation(confirmed, expected):
+    pitches = [60, 62, 60, 62, 74, 62, 60, 62, 60]
+    grid = arrange.Grid(120, 0, {}, '')
+    notes = [dict(start=i*.25, end=(i+1)*.25, instrument='voice', pitch=p) for i, p in enumerate(pitches)]
+    if confirmed:
+        notes[4]['pitch_confirmed'] = True
+    melody, _, info = arrange.build_melody(notes, grid)
+    assert [m['pitch'] for m in melody] == pitches[:4] + [expected] + pitches[5:]
+    assert info['octave_fixes'] == int(not confirmed)
+
+
 def stroke_group(strings=(1, 2, 3, 4), step=0):
     """An E-C-G-E chord, with the melody held longer than its inner voices."""
     frets = {1: 0, 2: 1, 3: 0, 4: 2, 5: 3, 6: 0}
