@@ -375,33 +375,66 @@ def low_root(note):
 
 
 def estimate_chords(notes, bars, g):
-    """Best diatonic triad per half bar from everything except drums, with a little inertia.
+    """Choose the root diatonically, then check its third against sustained accompaniment.
 
     Roots come from the bass and, where a song has none, from the low notes of the piano or guitar.
     """
+    def coverage(spans):
+        # Doubling a short stab on multiple instruments does not turn it into a sustained third.
+        total, end = 0., float('-inf')
+        for start, stop in sorted(spans):
+            total += max(0., stop - max(end, start))
+            end = max(end, stop)
+        return total
+
+    diatonic = getattr(g, '_diatonic_chords', g.chords)
+    borrowed = {}
     chords = []
-    previous = g.tonic if g.tonic in g.chords else next(iter(g.chords))
+    previous = g.tonic if g.tonic in diatonic else next(iter(diatonic))
     for half in range(bars*2):
         a, b = g.time_of(half*8), g.time_of((half+1)*8)
+        span = b - a
         weight = collections.Counter()
         root_weight = collections.Counter()
+        accompaniment = collections.defaultdict(list)
+        entry_bass = []
         for n in notes:
             if n['instrument'] == 'drums': continue
-            overlap = min(n['end'], b)-max(n['start'], a)
+            start, end = max(n['start'], a), min(n['end'], b)
+            overlap = end - start
             if overlap <= 0: continue
             bass = is_bass(n['instrument']) and n['pitch'] < 60
             factor = .5 if n['instrument'] == 'voice' else 3. if bass else .5 if is_bass(n['instrument']) else 1.
             weight[n['pitch'] % 12] += overlap*factor
             if low_root(n):
                 root_weight[n['pitch'] % 12] += overlap*(1. if bass else .8)
+            if n['instrument'] != 'voice':
+                if not is_bass(n['instrument']):
+                    accompaniment[n['pitch'] % 12].append((start, end))
+                if n['pitch'] < 60 and start <= a + span/16 and end >= a + span*.1:
+                    entry_bass.append(n['pitch'])
 
         def score(name):
-            tones = g.chords[name]
+            tones = diatonic[name]
             return (sum(v for k, v in weight.items() if k in tones)-.6*sum(v for k, v in weight.items() if k not in tones)
                     +3.*root_weight[tones[0]]+.15*(name == previous))
-        current = max(g.chords, key=score) if weight else previous
-        chords.append(current)
+        current = max(diatonic, key=score) if weight else previous
         previous = current
+        root, third, fifth = diatonic[current]
+        interval = (third - root) % 12
+        if entry_bass and min(entry_bass) % 12 == root and interval in (3, 4) and fifth == (root+7) % 12:
+            other = (root + (4 if interval == 3 else 3)) % 12
+            conflicting_bass = any(w >= span*.5 for pc, w in root_weight.items() if pc not in (root, other, fifth))
+            if (not conflicting_bass and coverage(accompaniment[other]) >= span*.5
+                    and coverage(accompaniment[third]) <= span*.05):
+                current = current.removesuffix('m') if interval == 3 else current + 'm'
+                borrowed[current] = (root, other, fifth)
+        chords.append(current)
+    # The fingering and ornament passes need these tones. Keep the song's original vocabulary
+    # for root selection, including when the same grid is reused to estimate another passage.
+    if borrowed or hasattr(g, '_diatonic_chords'):
+        g._diatonic_chords = diatonic
+        g.chords = {**diatonic, **borrowed}
     return chords
 
 
