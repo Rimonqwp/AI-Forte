@@ -301,7 +301,7 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
         {row.map(bar => {
           const inRange = last !== null && bar >= first && bar <= last;
           return <button type="button" key={bar} data-bar={bar}
-          className={`tab-bar${bar === cursorBar ? ' is-playing' : ''}${bar === first ? ' is-start' : ''}`}
+          className={`tab-bar${playing && bar === cursorBar ? ' is-playing' : ''}${bar === first ? ' is-start' : ''}`}
           aria-pressed={inRange || bar === first} data-in-range={inRange || undefined}
           onClick={event => event.shiftKey ? selectBars(Math.min(startBar, bar), Math.max(startBar, bar)) : selectBars(bar, null)}
           aria-label={`第 ${bar + 1} 小节，和弦 ${chordNames[bar * 2] || ''} ${chordNames[bar * 2 + 1] || ''} ${(sectionsByBar.get(bar) || []).map(sectionLabel).join('、')}`.trim()}>
