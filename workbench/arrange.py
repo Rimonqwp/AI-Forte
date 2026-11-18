@@ -218,7 +218,12 @@ def arrange_voice_register(melody):
             return (sum(not 50 <= p <= 84 for p in pitches),
                     sum(max(0, 58-p)**2+2*max(0, p-79)**2 for p in pitches)+.05*abs(shift))
         pitches = [n['pitch'] for n in phrase]
-        shift = 0 if min(pitches) >= 55 and max(pitches) <= 84 else min((0, 12, -12), key=cost)
+        # A line already reaching the open first string can keep a playable low pickup.
+        # Compact phrases centred on the lower strings still get the thumb clear of the tune.
+        low, high = min(pitches), max(pitches)
+        spans_upper_strings = low >= OPEN[6] and high >= OPEN[1] and np.median(pitches) >= 55
+        keep_register = high <= 84 and (low >= 55 or spans_upper_strings)
+        shift = 0 if keep_register else min((0, 12, -12), key=cost)
         if shift:
             changes.append({'start_step': phrase[0]['step'], 'end_step': phrase[-1]['end'], 'semitones': shift})
             for n in phrase:
@@ -246,6 +251,8 @@ def build_melody(notes, g):
     picked = {}
     for step, n in lead_line(groups).items():
         picked[step] = {'step': step, 'pitch': n['pitch']+octave, 'end': max(step+1, n['end_step']), 'source': 'voice'}
+        if n.get('pitch_confirmed'):
+            picked[step]['pitch_confirmed'] = True
     passage = collections.defaultdict(dict)  # step -> {pitch: note}, outside the sung sections
     for n in notes:
         if n['instrument'] in ('drums', 'voice') or is_bass(n['instrument']):
@@ -309,25 +316,42 @@ def build_melody(notes, g):
 
 
 def fix_octaves(melody, window=32, limit=9):
-    """Move sung notes that sit far outside the surrounding singing by octaves.
+    """Repair brief unsupported octave excursions that return to the same vocal register.
 
-    The transcriber sometimes labels a low backing line or an octave error as the voice; left
-    alone, such notes drag the melody onto the bass strings. Instrumental lines are left as they
-    are, because their octave leaps are usually part of the riff. Window is in sixteenth steps.
+    A new singer or an ascending phrase may sit well above the earlier local median. Only
+    shift a short run when the octave change reconnects both ends of the line.
     """
     sung = [m for m in melody if m['source'] == 'voice']
-    pitches = [m['pitch'] for m in sung]
-    steps = [m['step'] for m in sung]
-    changed = 0
-    for m in sung:
-        around = sorted(p for p, s in zip(pitches, steps) if abs(s-m['step']) <= window and s != m['step'])
-        if len(around) < 4:
+    runs = []
+    for n in sung:
+        if (not runs or n['step'] - runs[-1][-1]['end'] >= 3
+                or abs(n['pitch'] - runs[-1][-1]['pitch']) > limit):
+            runs.append([])
+        runs[-1].append(n)
+    repairs = []
+    for left, run, right in zip(runs, runs[1:], runs[2:]):
+        first, last = run[0], run[-1]
+        if len(run) > 2 or last['end'] - first['step'] > 8 or any(n.get('pitch_confirmed') for n in run):
             continue
-        median = around[len(around)//2]
-        before = m['pitch']
-        while m['pitch'] < median-limit: m['pitch'] += 12
-        while m['pitch'] > median+limit: m['pitch'] -= 12
-        changed += m['pitch'] != before
+        before, after = left[-1], right[0]
+        if first['step'] - before['end'] >= 3 or after['step'] - last['end'] >= 3:
+            continue
+        shift = 12 * round(((before['pitch'] - first['pitch']) + (after['pitch'] - last['pitch'])) / 24)
+        # Two distinct attacks can be an intentional high or low response. A two-octave
+        # detour has stronger evidence of an error than an ordinary register change.
+        if not shift or (len(run) > 1 and abs(shift) == 12):
+            continue
+        if max(abs(first['pitch'] + shift - before['pitch']), abs(last['pitch'] + shift - after['pitch'])) > 5:
+            continue
+        around = [n['pitch'] for n in sung if first['step'] - window <= n['step'] <= last['step'] + window
+                  and not first['step'] <= n['step'] <= last['step']]
+        if len(around) >= 4 and abs(np.median(around) - first['pitch']) > limit:
+            repairs.append((run, shift))
+    changed = 0
+    for run, shift in repairs:
+        for n in run:
+            n['pitch'] += shift
+        changed += len(run)
     return changed
 
 
