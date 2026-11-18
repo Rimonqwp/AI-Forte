@@ -4,6 +4,7 @@ import { CustomSelect } from './CustomSelect.jsx';
 import { strumGroups, STRUM_LABEL } from './tab-strum.js';
 import {createGuitarPlayer} from './tab-guitar.js';
 import {loadGuitarBank} from './tab-guitar-bank.js';
+import {useTabRangeGesture} from './useTabRangeGesture.js';
 import {workbenchRequest} from './workbench-api.js';
 import './tab-sheet.css';
 
@@ -75,14 +76,14 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
   const [editionError, setEditionError] = useState('');
   const [retry, setRetry] = useState(0);
   const [cursor, setCursor] = useState(null);
-  const [startBar, setStartBar] = useState(0);
-  const context = useRef(null), guitar = useRef(null), frame = useRef(0), audio = useRef(null), clock = useRef(null), master = useRef(null);
-  const request = useRef(0), starting = useRef(false);
   const singalong = source === 'accompaniment';
   const edition = singalong && editions[style];
   const pending = singalong && !edition;
   const tab = edition || score;
-  const totalSteps = tab.bars * 16;
+  const [selection, setSelection] = useState({first: 0, last: null});
+  const startBar = Math.max(0, Math.min(selection.first, tab.bars - 1));
+  const endBar = selection.last === null ? null : Math.max(startBar, Math.min(selection.last, tab.bars - 1));
+  const context = useRef(null), audio = useRef(null), master = useRef(null), playback = useRef(null);
   const timing = useMemo(() => tabClock(tab), [tab]);
   const chordNames = tab.shape_chords || tab.chords;
   const estimated = useMemo(() => new Set(tab.estimated_halves), [tab]);
@@ -138,32 +139,41 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
   }, [tab]);
 
   const stop = () => {
-    request.current += 1;
-    starting.current = false;
-    cancelAnimationFrame(frame.current);
-    guitar.current?.stop();
-    guitar.current = null;
-    clearInterval(clock.current);
-    clearTimeout(clock.audio);
-    audio.current?.pause();
+    const run = playback.current;
+    if (run) {
+      playback.current = null;
+      cancelAnimationFrame(run.frame);
+      clearInterval(run.scheduler);
+      clearTimeout(run.audioStart);
+      clearTimeout(run.endTimer);
+      run.guitar?.stop();
+      run.media?.pause();
+    }
     setLoading(false);
     setPlaying(false);
   };
   useEffect(() => () => { stop(); context.current?.close(); }, []);
-  useEffect(() => { stop(); setCursor(null); setPlayError(''); }, [rate, source, tab, audioUrl, startBar]);
+  useEffect(() => { stop(); setCursor(null); setPlayError(''); }, [rate, source, tab, audioUrl]);
 
-  const play = async () => {
-    if (playing || starting.current) { stop(); return; }
-    const token = ++request.current;
-    starting.current = true;
+  const playFrom = async (first, last) => {
+    stop();
+    const run = {};
+    playback.current = run;
     setLoading(true);
     setPlayError('');
+    const fromStep = first * 16, endStep = ((last ?? tab.bars - 1) + 1) * 16;
+    setCursor(fromStep);
+    const finish = () => {
+      if (playback.current !== run) return;
+      stop();
+      setCursor(null);
+    };
     try {
       context.current ||= new (window.AudioContext || window.webkitAudioContext)();
       const ctx = context.current;
       // Resume in the click gesture; calculate the clock only after samples are ready.
       const [, bank] = await Promise.all([ctx.resume(), source === 'original' ? null : loadGuitarBank()]);
-      if (token !== request.current) return;
+      if (playback.current !== run) return;
       master.current ||= (() => {
         const node = ctx.createGain(), limiter = ctx.createDynamicsCompressor();
         node.gain.value = 0.8;
@@ -172,63 +182,95 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
         node.connect(limiter); limiter.connect(ctx.destination);
         return node;
       })();
-      if (bank) guitar.current = createGuitarPlayer(ctx, master.current, bank, tab, timing);
-      const fromStep = startBar * 16;
       const startAt = ctx.currentTime + 0.12;
-      // Position in steps at a context time: the elapsed (rate-scaled) seconds mapped back through the beats.
-      const stepAt = time => timing.step(timing.time(fromStep) + (time - startAt) * rate);
-      if (source !== 'original') {
+      const fromTime = timing.time(fromStep), endTime = timing.time(endStep);
+      const endAt = startAt + (endTime - fromTime) / rate;
+      const scoreTimeAt = time => fromTime + (time - startAt) * rate;
+      if (bank) {
+        run.guitar = createGuitarPlayer(ctx, master.current, bank, tab, timing);
+        // A string or slide may ring beyond the last selected bar. Cut its output on the audio clock.
+        const volume = master.current.gain;
+        volume.cancelScheduledValues(ctx.currentTime);
+        volume.setValueAtTime(0.8, ctx.currentTime);
+        if (last !== null) {
+          volume.setValueAtTime(0.8, Math.max(startAt, endAt - 0.008));
+          volume.linearRampToValueAtTime(0, endAt);
+        }
         // Schedule in two-second windows so long songs do not create thousands of nodes at once.
         let scheduled = fromStep;
         const ahead = () => {
-          const until = Math.min(totalSteps, Math.ceil(stepAt(ctx.currentTime + 2)));
+          const until = Math.min(endStep, Math.ceil(timing.step(scoreTimeAt(ctx.currentTime + 2))));
           if (until > scheduled) {
-            guitar.current.schedule(scheduled, until, startAt, fromStep, rate);
+            run.guitar.schedule(scheduled, until, startAt, fromStep, rate);
             scheduled = until;
           }
         };
         ahead();
-        clock.current = setInterval(ahead, 400);
+        run.scheduler = setInterval(ahead, 400);
       }
       if ((source === 'original' || source === 'both') && audio.current) {
-        audio.current.playbackRate = rate;
+        const media = audio.current;
+        run.media = media;
+        media.playbackRate = rate;
         // The first bar may begin before the recording does; then the recording waits for its own start.
-        const target = tab.t0 + timing.time(fromStep);
-        audio.current.currentTime = Math.max(0, target);
-        audio.current.volume = source === 'both' ? 0.55 : 1;
+        const target = tab.t0 + fromTime;
+        media.currentTime = Math.max(0, target);
+        media.volume = source === 'both' ? 0.55 : 1;
         const delay = (startAt - ctx.currentTime + Math.max(0, -target) / rate) * 1000;
-        clock.audio = setTimeout(() => audio.current?.play().catch(() => {
-          if (token !== request.current) return;
+        run.audioStart = setTimeout(() => media.play().catch(() => {
+          if (playback.current !== run) return;
           stop(); setPlayError('原曲播放失败，请重试或切换到谱面试听。');
         }), delay);
       }
-      starting.current = false;
       setLoading(false);
       setPlaying(true);
-      const tick = () => {
-        const position = stepAt(ctx.currentTime);
-        if (position >= totalSteps) { stop(); setCursor(null); return; }
-        setCursor(position >= fromStep ? position : fromStep);
-        frame.current = requestAnimationFrame(tick);
+      // Once the recording begins its media clock accounts for seeking, buffering and output latency.
+      const scoreTime = () => {
+        const time = scoreTimeAt(ctx.currentTime);
+        return run.media && tab.t0 + time >= 0 ? run.media.currentTime - tab.t0 : time;
       };
-      frame.current = requestAnimationFrame(tick);
+      // The recording must also stop when animation frames are suspended in a background tab.
+      const checkEnd = () => {
+        if (playback.current !== run) return;
+        const remaining = (endTime - scoreTime()) / rate;
+        if (remaining <= 0) finish();
+        else run.endTimer = setTimeout(checkEnd, Math.max(4, remaining * 1000));
+      };
+      run.endTimer = setTimeout(checkEnd, Math.max(0, endAt - ctx.currentTime) * 1000);
+      const tick = () => {
+        const position = timing.step(scoreTime());
+        if (position >= endStep) { finish(); return; }
+        setCursor(position >= fromStep ? position : fromStep);
+        run.frame = requestAnimationFrame(tick);
+      };
+      run.frame = requestAnimationFrame(tick);
     } catch {
-      if (token !== request.current) return;
+      if (playback.current !== run) return;
       stop();
       setPlayError(source === 'original' ? '无法开始播放，请重试。' : '吉他音色加载或播放失败，请点击试听重试。');
     }
   };
 
+  const selectBars = (first, last) => {
+    setSelection({first, last});
+    if (playback.current) playFrom(first, last);
+    else { setCursor(null); setPlayError(''); }
+  };
+  const {draft, sheetProps} = useTabRangeGesture(selectBars);
+  const first = draft?.first ?? startBar, last = draft?.last ?? endBar;
+  const rangeLabel = last === null ? `从第 ${first + 1} 小节播放`
+    : `仅播放第 ${first + 1}${last === first ? '' : '–' + (last + 1)} 小节`;
   const cursorBar = cursor === null ? -1 : Math.floor(cursor / 16);
+  const dragging = !!draft;
   useEffect(() => {
-    if (!playing || cursorBar < 0) return;
+    if (!playing || dragging || cursorBar < 0) return;
     host.current?.querySelector(`[data-bar="${cursorBar}"]`)?.scrollIntoView({block: 'nearest', behavior: 'smooth'});
-  }, [cursorBar, playing]);
+  }, [cursorBar, playing, dragging]);
 
   return <div className={`tab-sheet${strumsByBar.size ? ' has-strums' : ''}${sectionsByBar.size ? ' has-sections' : ''}`} ref={host}>
     <div className="tab-sheet-toolbar" role="group" aria-label="试听控制">
-      <button type="button" className="tab-play" onClick={play} disabled={pending} aria-label={loading ? '取消加载吉他音色' : playing ? '暂停' : '从选中的小节开始试听'} aria-busy={loading || pending}>{playing ? <Pause size={18} weight="fill"/> : <Play size={18} weight="fill"/>}{loading ? '正在准备…' : playing ? '暂停' : '试听'}</button>
-      <button type="button" className="tab-tool" onClick={() => { stop(); setCursor(null); setStartBar(0); }} aria-label="停止并回到开头"><Stop size={15} weight="fill"/></button>
+      <button type="button" className="tab-play" onClick={() => playback.current ? stop() : playFrom(startBar, endBar)} disabled={pending} aria-label={loading ? '取消加载吉他音色' : playing ? '暂停' : endBar === null ? '从选中的小节开始试听' : '试听选中的小节范围'} aria-busy={loading || pending}>{playing ? <Pause size={18} weight="fill"/> : <Play size={18} weight="fill"/>}{loading ? '正在准备…' : playing ? '暂停' : '试听'}</button>
+      <button type="button" className="tab-tool" onClick={() => { stop(); setCursor(null); setSelection({first: 0, last: null}); }} aria-label="停止并回到开头"><Stop size={15} weight="fill"/></button>
       <CustomSelect label="试听速度" className="tab-rate" value={String(rate)} onChange={value => setRate(Number(value))}
         options={[0.5, 0.75, 1].map(value => ({value: String(value), label: `速度 ${Math.round(value * 100)}%`}))}/>
       {sources.length > 1 && <div className="tab-source" role="radiogroup" aria-label="试听内容">
@@ -236,8 +278,10 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
           <button type="button" key={value} role="radio" aria-checked={source === value} className={source === value ? 'active' : ''} onClick={() => setSource(value)}><Icon size={14}/>{label}</button>)}
       </div>}
       {singalong && <CustomSelect label="伴奏奏法" className="tab-style" value={style} onChange={setStyle} options={STYLES}/>}
-      <span className="tab-sheet-facts">{source !== 'original' && '尼龙弦吉他 · '}变调夹 {tab.capo} 品 · {Math.round(tab.bpm)} BPM · {tab.bars} 小节 · 从第 {startBar + 1} 小节播放</span>
-      {audioUrl && <audio ref={audio} src={audioUrl} preload="auto" onEnded={stop}/>}
+      <span className="tab-sheet-facts">{source !== 'original' && '尼龙弦吉他 · '}变调夹 {tab.capo} 品 · {Math.round(tab.bpm)} BPM · {tab.bars} 小节 · {rangeLabel}</span>
+      {audioUrl && <audio ref={audio} src={audioUrl} preload="auto" onEnded={event => {
+        if (event.currentTarget.ended && playback.current?.media === event.currentTarget) { stop(); setCursor(null); }
+      }}/>}
     </div>
     {playError && <p className="tab-play-error" role="alert">{playError}</p>}
     {pending && (editionError
@@ -251,11 +295,16 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
       {tab.shape_chords && <span>{tab.capo > 0 && '和弦名为变调夹后的指法。'}{estimated.size > 0 && '带 ? 的和弦为估计。'}</span>}
       <span className="tab-legend-text">h 击弦 · p 勾弦 · / \ 滑弦 · &lt;12&gt; 泛音 · ~ 揉弦</span>
     </div>
-    <div className="tab-rows" aria-label={`${title || ''}六线谱`}>
+    <div className="tab-rows" {...sheetProps} aria-label={`${title || ''}六线谱`}>
       {rows.map(row => <div className="tab-row" key={row[0]} style={{'--bars': row.length}}>
         <div className="tab-strings" aria-hidden="true">{LABELS.map(label => <span key={label}>{label}</span>)}</div>
-        {row.map(bar => <button type="button" key={bar} data-bar={bar} className={`tab-bar${bar === cursorBar ? ' is-playing' : ''}${bar === startBar ? ' is-start' : ''}`}
-          onClick={() => { if (!playing) setStartBar(bar); }} aria-label={`第 ${bar + 1} 小节，和弦 ${chordNames[bar * 2] || ''} ${chordNames[bar * 2 + 1] || ''} ${(sectionsByBar.get(bar) || []).map(sectionLabel).join('、')}`.trim()}>
+        {row.map(bar => {
+          const inRange = last !== null && bar >= first && bar <= last;
+          return <button type="button" key={bar} data-bar={bar}
+          className={`tab-bar${bar === cursorBar ? ' is-playing' : ''}${bar === first ? ' is-start' : ''}`}
+          aria-pressed={inRange || bar === first} data-in-range={inRange || undefined}
+          onClick={event => event.shiftKey ? selectBars(Math.min(startBar, bar), Math.max(startBar, bar)) : selectBars(bar, null)}
+          aria-label={`第 ${bar + 1} 小节，和弦 ${chordNames[bar * 2] || ''} ${chordNames[bar * 2 + 1] || ''} ${(sectionsByBar.get(bar) || []).map(sectionLabel).join('、')}`.trim()}>
           <span className="tab-bar-number">{bar + 1}</span>
           <span className="tab-chords">{[bar*2, bar*2+1].map((half, i) => {
             if (!chordNames[half] || (i && chordNames[half] === chordNames[half-1] && estimated.has(half) === estimated.has(half-1))) return null;
@@ -274,7 +323,8 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
             className={`tab-note role-${cell.role}${cell.tech ? ' tech-' + cell.tech : ''}${cell.mark ? ' is-marked' : ''}`}
             style={{left: `${((cell.step % 16) + 0.5) / 16 * 100}%`, top: `calc(var(--tab-top) + ${(cell.string - 1)} * var(--tab-gap))`}}
             title={`${ROLE_LABEL[cell.role]} · ${cell.string} 弦 ${cell.fret} 品${cell.tech ? ' · ' + TECH_LABEL[cell.tech] : ''}${cell.vibrato ? ' · 揉弦' : ''}${cell.mark ? ' · 加花：' + TECH_LABEL[cell.mark] : ''}${STRUM_LABEL[cell.strum] ? ' · ' + STRUM_LABEL[cell.strum] : ''}`}>{cell.text}</span>)}
-        </button>)}
+        </button>;
+        })}
       </div>)}
     </div>
   </div>;
