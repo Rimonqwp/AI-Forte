@@ -9,6 +9,7 @@ import { useCloudState } from './useCloudState.js';
 import { useScoreHistory } from './score-history.js';
 import { AccountBindings } from './AccountBindings.jsx';
 import { prepareAvatar } from './profile-editor.js';
+import { UserAvatar } from './UserAvatar.jsx';
 import { LoginHistory } from './LoginHistory.jsx';
 import './account-settings.css';
 import { ProfilePreferences } from './ProfilePreferences.jsx';
@@ -44,7 +45,7 @@ export function AccountSettings({ user, onClose, returnFocus, onSaveProfile, bin
   const [section, setSection] = useState(() => sections.some(item => item.id === initialSection) ? initialSection : 'profile');
   close.current = onClose;
   const name = user.displayName || user.providerData?.find(item => item.displayName)?.displayName || user.email?.split('@')[0] || tr('我的账号');
-  const photo = user.photoURL || user.providerData?.find(item => item.photoURL)?.photoURL || import.meta.env.BASE_URL + 'assets/avatar-musician.png';
+  const photo = user.photoURL || user.providerData?.find(item => item.photoURL)?.photoURL || '';
   const providers = [...new Set((user.providerData || []).map(item => item.providerId))];
   const current = sections.find(item => item.id === section);
   const [draftName, setDraftName] = useState(name), [draftPhoto, setDraftPhoto] = useState(photo);
@@ -132,7 +133,7 @@ export function AccountSettings({ user, onClose, returnFocus, onSaveProfile, bin
     <section className={`account-settings${section === 'recent' ? ' account-settings-recent' : ''}`} role="dialog" aria-modal="true" aria-labelledby="account-settings-title" tabIndex={-1} ref={dialog}>
       <aside className="settings-sidebar">
         <button type="button" className="settings-identity" aria-label={`${name} · ${tr('账号资料')}`} aria-controls="settings-content" onClick={() => selectSection('profile')}>
-          <img src={photo} alt="" referrerPolicy="no-referrer" onError={event => { event.currentTarget.onerror = null; event.currentTarget.src = import.meta.env.BASE_URL + 'assets/avatar-musician.png'; }}/>
+          <UserAvatar user={user} alt=""/>
           <span className="settings-identity-copy"><strong title={name}>{name}</strong><span className="settings-identity-meta"><span className="settings-identity-level" title={tr('等级展示示例')} aria-label={`Lv.6 · ${tr('等级展示示例')}`}>Lv.6</span><span className="settings-identity-role">{tr('音乐学习者')}</span></span></span>
           <CaretRight className="settings-identity-arrow" size={14} aria-hidden="true"/>
         </button>
@@ -156,7 +157,7 @@ export function AccountSettings({ user, onClose, returnFocus, onSaveProfile, bin
             {section === 'profile' && <div className="profile-editor" aria-busy={saving || readingPhoto}>
               <div className="profile-avatar-row">
                 <button type="button" className="profile-avatar-trigger" aria-label={tr('更换头像')} title={`${tr('更换头像')} · ${tr('支持 JPG、PNG，最大 5 MB')} · ${tr('头像仅保存在当前浏览器，按账号分别保存。')}`} disabled={saving || bindingBusy || readingPhoto} onClick={() => fileInput.current?.click()}>
-                <img className="profile-avatar" src={draftPhoto} alt={tr('我的头像')} referrerPolicy="no-referrer" onError={event => { event.currentTarget.onerror = null; event.currentTarget.src = import.meta.env.BASE_URL + 'assets/avatar-musician.png'; }}/>
+                <UserAvatar className="profile-avatar" user={user} src={draftPhoto} alt={tr('我的头像')}/>
                   <span className="profile-avatar-camera" aria-hidden="true"><Camera size={18}/></span>
                 </button>
                 <div className="profile-identity-editor">

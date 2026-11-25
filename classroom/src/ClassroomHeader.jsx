@@ -4,6 +4,7 @@ import { MusicNotes, Globe, Bell, CaretDown, Heart, Check, List, PianoKeys, Guit
 import { useAccount } from './account-context.js';
 import { languages, setLanguage, tr, useLanguage } from './language.js';
 import { BrandIdentity } from './BrandIdentity.jsx';
+import { UserAvatar } from './UserAvatar.jsx';
 import './classroom-header.css';
 
 export function shortenName(name) {
@@ -79,7 +80,7 @@ export function ClassroomHeader({ idPrefix = 'header', userName = '音乐同学'
           </section>}</MotionPresence>
         </div>
         <div className="dropdown-wrap" ref={profile}>
-          <button className={`profile ${signedIn ? '' : 'login-trigger'}`} title={fullName} aria-label={fullName} aria-expanded={signedIn ? menu === 'profile' : undefined} aria-controls={signedIn ? `${idPrefix}-profile-menu` : undefined} onClick={() => signedIn ? toggle('profile') : run(account.openLogin)}>{signedIn ? <img src={account.user.photoURL || assets + 'avatar-musician.png'} referrerPolicy="no-referrer" onError={event => { event.currentTarget.onerror = null; event.currentTarget.src = assets + 'avatar-musician.png'; }} alt={tr('我的头像')}/> : <UserCircle size={25}/>}<span>{signedIn ? shortenName(fullName) : fullName}</span>{signedIn && <CaretDown size={13}/>}</button>
+          <button className={`profile ${signedIn ? '' : 'login-trigger'}`} title={fullName} aria-label={fullName} aria-expanded={signedIn ? menu === 'profile' : undefined} aria-controls={signedIn ? `${idPrefix}-profile-menu` : undefined} onClick={() => signedIn ? toggle('profile') : run(account.openLogin)}>{signedIn ? <UserAvatar user={account.user} assets={assets} alt={tr('我的头像')}/> : <UserCircle size={25}/>}<span>{signedIn ? shortenName(fullName) : fullName}</span>{signedIn && <CaretDown size={13}/>}</button>
           <MotionPresence show={menu === 'profile' && signedIn}>{menu === 'profile' && signedIn && <div className="dropdown profile-menu" id={`${idPrefix}-profile-menu`}><strong>{tr('你好，')}{fullName}</strong><small className="account-email">{account.user.email}</small><button onClick={() => run(() => openSettings('favorites'))}><Heart size={18}/>{tr('我的收藏')}{Number.isFinite(savedCount) && `（${savedCount}）`}</button><button onClick={() => run(openSettings)}><GearSix size={18}/>{tr('设定')}</button><div className="account-menu-divider" role="separator"/><button className="account-signout" disabled={account.busy} onClick={() => run(account.logout)}><SignOut size={18}/>{tr('退出登录')}</button></div>}</MotionPresence>
         </div>
         <button className="icon-button mobile-toggle" aria-label={tr('展开导航')} aria-expanded={mobileNav} onClick={() => { setMenu(null); setMobileNav(previous => !previous); }}><List size={25}/></button>
