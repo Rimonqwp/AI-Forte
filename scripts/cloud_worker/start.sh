@@ -2,7 +2,7 @@
 # Start the MuScriptor worker in the background, restarting it if it stops.
 # Listens on 127.0.0.1:8011 only; the Mac workbench reaches it through an SSH tunnel.
 # Run at every boot from /etc/autodl.sh (AutoDL runs that file when the instance starts).
-H="${PUYADAO_HOME:-/root/autodl-tmp/puyadao}"
+H="${PUYADAO_HOME:-/root/puyadao}"
 if pgrep -f 'workbench[.]gpu_worker' >/dev/null; then
   echo "worker already running"
   exit 0

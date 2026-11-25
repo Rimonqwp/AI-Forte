@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { CaretRight, ChatCircle, ChatsCircle, Fire, Heart, MusicNotes, UsersThree } from '@phosphor-icons/react';
 import { useAccount } from './account-context.js';
+import { UserAvatar } from './UserAvatar.jsx';
 import { useCommunity } from './useCommunity.js';
 import { tr, useLanguage } from './language.js';
 import './home-community.css';
@@ -28,7 +29,7 @@ export function HomeCommunity({category, onCategoryChange, onOpen, dialogOpen}) 
       <div className="post-grid">{feed.posts.map(post => <article className="post-card" key={post.id}>
         <button className="post-cover" aria-label={`${tr('查看讨论')}：${post.title}`} onClick={() => openPost(post)}><img src={cover(post)} alt=""/><span className="play-bubble"><ChatCircle size={23}/></span></button>
         <h3><button onClick={() => openPost(post)}>{post.title}</button></h3>
-        <div className="post-meta"><img src={assets + 'avatar-musician.png'} alt=""/><span>{post.author}</span><button aria-label={`${post.liked ? tr('取消点赞') : tr('点赞')}：${post.title}`} aria-pressed={post.liked} disabled={feed.busy} onClick={() => feed.like(post)}><Heart size={16} weight={post.liked ? 'fill' : 'regular'}/>{post.likes.toLocaleString()}</button><button aria-label={`${tr('查看评论')}：${post.title}`} onClick={() => openPost(post)}><ChatCircle size={15}/>{post.comments}</button></div>
+        <div className="post-meta">{post.owned && user && !user.isAnonymous ? <UserAvatar user={user} assets={assets} alt=""/> : <img src={assets + 'avatar-musician.png'} alt=""/>}<span>{post.author}</span><button aria-label={`${post.liked ? tr('取消点赞') : tr('点赞')}：${post.title}`} aria-pressed={post.liked} disabled={feed.busy} onClick={() => feed.like(post)}><Heart size={16} weight={post.liked ? 'fill' : 'regular'}/>{post.likes.toLocaleString()}</button><button aria-label={`${tr('查看评论')}：${post.title}`} onClick={() => openPost(post)}><ChatCircle size={15}/>{post.comments}</button></div>
       </article>)}</div>
       {feed.loading && !feed.posts.length && <div className="empty-feed" role="status">{tr('正在加载作品…')}</div>}
       {feed.error && <div className="empty-feed" role="alert"><p>{feed.error}</p><button className="outline-button" onClick={() => feed.refresh()}>{tr('重试')}</button></div>}

@@ -1,0 +1,99 @@
+.user-avatar-badge {
+  display: inline-grid;
+  place-items: center;
+  border-radius: 50%;
+  flex-shrink: 0;
+  overflow: hidden;
+  user-select: none;
+}
+
+.user-avatar-badge > svg {
+  width: 58%;
+  height: 58%;
+}
+
+.user-avatar-badge.is-email {
+  background: #f6e1d3;
+  color: #b85a40;
+  border: 1px solid #fff7f0;
+}
+
+.user-avatar-badge.is-phone {
+  background: #e8efe2;
+  color: #5c784a;
+  border: 1px solid #fff7f0;
+}
+
+.profile > .user-avatar-badge {
+  display: inline-grid;
+  width: 30px;
+  height: 30px;
+  border: 1px solid #fff;
+}
+
+.detail-site-header .profile > .user-avatar-badge {
+  width: 27px;
+  height: 27px;
+}
+
+.settings-sidebar > .settings-identity > .user-avatar-badge {
+  width: 52px;
+  height: 52px;
+  border: 3px solid #fffaf4;
+  box-shadow: 0 0 0 1px #edcdb0;
+}
+
+.post-meta > .user-avatar-badge {
+  width: 22px;
+  height: 22px;
+}
+
+@media (max-width: 1150px) {
+  .post-meta > .user-avatar-badge {
+    width: 18px;
+    height: 18px;
+  }
+}
+
+@media (max-width: 900px) {
+  .post-meta > .user-avatar-badge {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+@media (min-width: 601px) and (max-width: 900px) {
+  .settings-sidebar > .settings-identity > .user-avatar-badge {
+    width: 44px;
+    height: 44px;
+  }
+}
+
+@media (max-width: 600px) {
+  .settings-sidebar > .settings-identity > .user-avatar-badge {
+    width: 44px;
+    height: 44px;
+  }
+
+  .post-meta > .user-avatar-badge {
+    width: 25px;
+    height: 25px;
+  }
+}
+
+:root[data-theme=dark] .user-avatar-badge.is-email {
+  background: #4a352c;
+  color: #f2a98d;
+  border-color: #70574a;
+}
+
+:root[data-theme=dark] .user-avatar-badge.is-phone {
+  background: #33402e;
+  color: #a8c796;
+  border-color: #5c6d54;
+}
+
+:root[data-theme=dark] .settings-sidebar > .settings-identity > .user-avatar-badge {
+  border-color: #343035;
+  box-shadow: 0 0 0 1px #655249;
+}

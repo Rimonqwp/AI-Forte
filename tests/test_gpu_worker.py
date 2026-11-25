@@ -152,10 +152,19 @@ def test_cloud_server_is_offered_only_when_set_and_explains_ssh_failures(tmp_pat
     monkeypatch.setenv('WORKBENCH_CLOUD_SSH', 'root@example.invalid:49226')
     monkeypatch.setenv('WORKBENCH_CLOUD_PORT', '18999')
     remote.forget()
-    tunnel = remote.config('cloud')['tunnel']
+    tunnel, = remote.config('cloud')['tunnels']
     assert (tunnel.target, tunnel.port, tunnel.url) == ('root@example.invalid', '49226', 'http://127.0.0.1:18999')
     found = remote.find('cloud', max_age=0)
     assert found['configured'] and not found['available'] and 'Connection refused' in found['detail']
+    # Several servers (e.g. after copying the instance's image to a new one): each gets its own local port,
+    # and when none answers the page says what happened to each.
+    monkeypatch.setenv('WORKBENCH_CLOUD_SSH', 'root@new.invalid:43809, root@example.invalid:49226')
+    remote.forget()
+    first, second = remote.config('cloud')['tunnels']
+    assert (first.target, first.port, first.url, second.url) == ('root@new.invalid', '43809', 'http://127.0.0.1:18999', 'http://127.0.0.1:19000')
+    detail = remote.find('cloud', max_age=0)['detail']
+    assert detail.startswith('new.invalid：') and 'example.invalid：' in detail
+    monkeypatch.setenv('WORKBENCH_CLOUD_SSH', 'root@example.invalid:49226')
     # The page's background check never blocks: it answers at once and fills in the result later.
     remote.forget()
     assert remote.find('cloud', wait=False)['detail'] == '正在检测…'

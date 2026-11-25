@@ -3,7 +3,8 @@
 Two kinds of worker:
   gpu    the RTX 4060 Ti PC on the local network. Found from WORKBENCH_GPU_URL + WORKBENCH_GPU_TOKEN
          in .env, or from the .runtime/gpu-worker.json file it writes into the shared project folder.
-  cloud  a rented GPU server reached over SSH (WORKBENCH_CLOUD_SSH=user@host:port in .env). The
+  cloud  a rented GPU server reached over SSH (WORKBENCH_CLOUD_SSH=user@host:port in .env; several
+         servers separated by commas are tried in order and the first one that answers is used). The
          workbench opens the SSH tunnel itself and reads the worker's token over SSH, so no port is
          exposed on the internet and the token is never written on this Mac.
 """
@@ -31,13 +32,13 @@ class RemoteError(RuntimeError):
 
 
 def config(target='gpu'):
-    """{'urls': [...], 'token': ...} (or {'tunnel': ...} for the cloud) or None when not set up."""
+    """{'urls': [...], 'token': ...} (or {'tunnels': [...]} for the cloud) or None when not set up."""
     if target == 'gcp':
         from . import cloud_run
         return cloud_run.config()
     if target == 'cloud':
-        spec = os.environ.get('WORKBENCH_CLOUD_SSH')
-        return {'tunnel': tunnel_for(spec)} if spec else None
+        specs = [s.strip() for s in os.environ.get('WORKBENCH_CLOUD_SSH', '').split(',') if s.strip()]
+        return {'tunnels': [tunnel_for(spec, i) for i, spec in enumerate(specs)]} if specs else None
     url, secret = os.environ.get('WORKBENCH_GPU_URL'), os.environ.get('WORKBENCH_GPU_TOKEN')
     if url and secret:
         return {'urls': [url.rstrip('/')], 'token': secret}
@@ -53,7 +54,11 @@ def config(target='gpu'):
 class Tunnel:
     """ssh -L from 127.0.0.1:<local port> to the worker on the server's own 127.0.0.1:8011."""
 
-    def __init__(self, spec, key=None, local_port=18011, remote_port=8011, home='/root/autodl-tmp/puyadao'):
+    # Where start.sh keeps the worker: /root/puyadao (system disk, so it survives copying the instance's
+    # image to a new one), or /root/autodl-tmp/puyadao on the first server.
+    HOMES = ('/root/puyadao', '/root/autodl-tmp/puyadao')
+
+    def __init__(self, spec, key=None, local_port=18011, remote_port=8011, home=None):
         target, _, port = spec.rpartition(':') if spec.rpartition(':')[2].isdigit() else (spec, '', '22')
         self.spec, self.target, self.port = spec, target, port
         self.key = os.path.expanduser(key or '~/.ssh/puyadao_cloud')
@@ -99,7 +104,9 @@ class Tunnel:
         if self.secret and not refresh:
             return self.secret
         try:
-            done = subprocess.run(self.ssh() + ['cat', shlex.quote(self.home+'/worker-token.txt')], capture_output=True, text=True, timeout=25)
+            homes = [self.home] if self.home else self.HOMES
+            command = ' || '.join(f'cat {shlex.quote(h+"/worker-token.txt")} 2>/dev/null' for h in homes)
+            done = subprocess.run(self.ssh() + [command], capture_output=True, text=True, timeout=25)
         except subprocess.TimeoutExpired:
             raise RemoteError('云服务器连接超时') from None
         if done.returncode or len(done.stdout.strip()) < 20:
@@ -116,11 +123,12 @@ class Tunnel:
 _tunnels = {}
 
 
-def tunnel_for(spec):
-    if spec not in _tunnels:
-        _tunnels[spec] = Tunnel(spec, os.environ.get('WORKBENCH_CLOUD_KEY'), os.environ.get('WORKBENCH_CLOUD_PORT', 18011),
-                                home=os.environ.get('WORKBENCH_CLOUD_HOME', '/root/autodl-tmp/puyadao'))
-    return _tunnels[spec]
+def tunnel_for(spec, index=0):
+    """One tunnel per server, each on its own local port, so a job's saved url names its server."""
+    port = int(os.environ.get('WORKBENCH_CLOUD_PORT', 18011))+index
+    if (spec, port) not in _tunnels:
+        _tunnels[spec, port] = Tunnel(spec, os.environ.get('WORKBENCH_CLOUD_KEY'), port, home=os.environ.get('WORKBENCH_CLOUD_HOME'))
+    return _tunnels[spec, port]
 
 
 atexit.register(lambda: [t.close() for t in _tunnels.values()])
@@ -206,21 +214,13 @@ def probe(target):
     if not cfg:
         return {'available': False, 'configured': False, 'detail': '未设置：在那台电脑上运行 scripts/start_gpu_worker.bat'}
     if target == 'cloud':
-        tunnel = cfg['tunnel']
-        try:
-            tunnel.ensure()
-            for attempt in range(2):
-                client = Client(tunnel.url, tunnel.token(refresh=attempt > 0), label=label, before=tunnel.ensure)
-                try:
-                    return describe(client, client.health(timeout=(3, 8)), tunnel.target.split('@')[-1])
-                except RemoteError as exc:
-                    if '令牌' not in str(exc) or attempt:
-                        raise
-        except RemoteError as exc:
-            detail = str(exc)
-            if detail.startswith('连接不到'):
-                detail = '云服务器已连上，但转录服务没有运行'
-            return {'available': False, 'configured': True, 'detail': detail}
+        failures = []
+        for tunnel in cfg['tunnels']:
+            found = probe_tunnel(tunnel, label)
+            if found['available']:
+                return found
+            failures.append(found['detail'] if len(cfg['tunnels']) == 1 else f"{tunnel.target.split('@')[-1]}：{found['detail']}")
+        return {'available': False, 'configured': True, 'detail': '；'.join(failures)}
     value = {'available': False, 'configured': True, 'detail': f'{label} 电脑没有开机或转录服务没有运行'}
     for url in cfg['urls']:
         client = Client(url, cfg['token'], label=f'{label} 电脑')
@@ -231,6 +231,23 @@ def probe(target):
                 value['detail'] = str(exc)
                 break
     return value
+
+
+def probe_tunnel(tunnel, label):
+    try:
+        tunnel.ensure()
+        for attempt in range(2):
+            client = Client(tunnel.url, tunnel.token(refresh=attempt > 0), label=label, before=tunnel.ensure)
+            try:
+                return describe(client, client.health(timeout=(3, 8)), tunnel.target.split('@')[-1])
+            except RemoteError as exc:
+                if '令牌' not in str(exc) or attempt:
+                    raise
+    except RemoteError as exc:
+        detail = str(exc)
+        if detail.startswith('连接不到'):
+            detail = '云服务器已连上，但转录服务没有运行'
+        return {'available': False, 'configured': True, 'detail': detail}
 
 
 _cache = {t: {'at': 0., 'value': None, 'checking': False} for t in TARGETS}
