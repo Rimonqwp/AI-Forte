@@ -16,6 +16,8 @@ import { ProfilePreferences } from './ProfilePreferences.jsx';
 import { FavoritesLibrary, FavoritesSidebar, MusicFootprint } from './FavoritesLibrary.jsx';
 import { usePlaylists, useMediaFavorites } from './favorites-store.js';
 import { favoriteEntries, favoriteFolders } from './favorite-folders.js';
+import { useCatalog } from './useCatalog.js';
+import { buildMyScores } from './my-scores.js';
 
 const sections = [
   { id: 'profile', title: '账号资料', icon: UserCircle, group: '用户设定' },
@@ -38,10 +40,12 @@ export function AccountSettings({ user, onClose, returnFocus, onSaveProfile, bin
   const folders = favoriteFolders(playlists, entries);
   const [favoritesExpanded, setFavoritesExpanded] = useState(initialSection === 'favorites');
   const [favoriteFolder, setFavoriteFolder] = useState('default'), [playlistEditor, setPlaylistEditor] = useState(null);
+  const { songs: songCatalog, versions } = useCatalog();
   const [arrangements] = useCloudState('practice-favorites', [], 'classroom.practice.saved');
   const [recent] = useScoreHistory(user.uid, 'recent');
   const [practiced] = useScoreHistory(user.uid, 'practiced');
-  const counts = { favorites: entries.length, scores: new Set([...arrangements, ...practiced.map(item => `${item.songId}:${item.versionId}`)]).size, recent: recent.length };
+  const myScores = buildMyScores({ songs: songCatalog, versions, arrangements, practiced });
+  const counts = { favorites: entries.length, scores: myScores.all.length, recent: recent.length };
   const [section, setSection] = useState(() => sections.some(item => item.id === initialSection) ? initialSection : 'profile');
   close.current = onClose;
   const name = user.displayName || user.providerData?.find(item => item.displayName)?.displayName || user.email?.split('@')[0] || tr('我的账号');

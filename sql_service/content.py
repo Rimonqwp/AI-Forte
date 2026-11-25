@@ -240,15 +240,20 @@ def create_router(identity):
             owned=bool(user and row['uid'] == user['uid'])).items() if key != 'uid'} for row in rows]
 
     @router.get('/catalog')
-    def catalog(request: Request):
+    def catalog(request: Request, user=Depends(optional_identity)):
         with request.app.state.engine.connect() as db:
             songs = [dict(row) for row in db.execute(select(s.songs).order_by(s.songs.c.position, s.songs.c.id)).mappings()]
             versions = [dict(row) for row in db.execute(select(s.arrangements).order_by(s.arrangements.c.song_id, s.arrangements.c.id)).mappings()]
             sources = {row['song_id']: public_source(row) for row in db.execute(select(s.song_sources)).mappings()}
+            owned_scores = set()
+            if user and user.get('firebase', {}).get('sign_in_provider') != 'anonymous':
+                owned_scores = set(db.execute(select(s.scores.c.song_id, s.scores.c.arrangement_id).where(s.scores.c.uid == user['uid'])).all())
         for song in songs:
             song.pop('search_text', None)
             if song['id'] in sources:
                 song['source'] = sources[song['id']]
+        for version in versions:
+            version['owned'] = (version['song_id'], version['id']) in owned_scores
         return {'songs': songs, 'versions': versions}
 
     @router.get('/songs')
