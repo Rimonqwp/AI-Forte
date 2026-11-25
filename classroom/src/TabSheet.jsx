@@ -140,6 +140,18 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
     }
     return map;
   }, [tab]);
+  const lyricsByBar = useMemo(() => {
+    const map = new Map();
+    const list = tab.lyrics?.length ? tab.lyrics : score.lyrics || [];
+    for (const item of list) {
+      if (!item?.text || typeof item.step !== 'number') continue;
+      const bar = Math.floor(item.step / 16);
+      if (bar < 0 || bar >= tab.bars) continue;
+      if (!map.has(bar)) map.set(bar, []);
+      map.get(bar).push(item);
+    }
+    return map;
+  }, [tab, score]);
 
   const stop = () => {
     const run = playback.current;
@@ -353,7 +365,7 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
     };
   }, []);
 
-  return <div className={`tab-sheet${strumsByBar.size ? ' has-strums' : ''}${sectionsByBar.size ? ' has-sections' : ''}`} ref={host}>
+  return <div className={`tab-sheet${strumsByBar.size ? ' has-strums' : ''}${sectionsByBar.size ? ' has-sections' : ''}${lyricsByBar.size ? ' has-lyrics' : ''}`} ref={host}>
     <div className="tab-sheet-toolbar" role="group" aria-label="试听控制">
       <button type="button" className="tab-play" onClick={togglePlayback} aria-keyshortcuts="Space" title="空格播放或暂停" disabled={pending} aria-label={loading ? '取消加载吉他音色' : playing ? '暂停' : endBar === null ? '从选中的小节开始试听' : '试听选中的小节范围'} aria-busy={loading || pending}>{playing ? <Pause size={18} weight="fill"/> : <Play size={18} weight="fill"/>}{loading ? '正在准备…' : playing ? '暂停' : '试听'}</button>
       <button type="button" className="tab-tool" onClick={() => { stop(); setCursor(null); setRange(null); setCue(0); }} aria-label="停止并回到开头"><Stop size={15} weight="fill"/></button>
@@ -383,9 +395,13 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
     </div>
     <div className="tab-rows" {...sheetProps} role="group" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Escape" aria-label={`${title || ''}六线谱`}>
       {rows.map(row => <div className="tab-row" key={row[0]} style={{'--bars': row.length}}>
-        <div className="tab-strings" aria-hidden="true">{LABELS.map(label => <span key={label}>{label}</span>)}</div>
+        <div className="tab-strings" aria-hidden="true">
+          {LABELS.map(label => <span key={label}>{label}</span>)}
+          {lyricsByBar.size > 0 && <span className="tab-lyric-label">词</span>}
+        </div>
         {row.map(bar => {
           const inRange = last !== null && bar >= first && bar <= last;
+          const barLyrics = lyricsByBar.get(bar) || [];
           return <button type="button" key={bar} data-bar={bar}
           className={`tab-bar${playing && bar === cursorBar ? ' is-playing' : ''}${bar === cueBar ? ' is-start' : ''}`}
           aria-pressed={inRange} aria-current={bar === cueBar ? 'step' : undefined} data-in-range={inRange || undefined}
@@ -409,6 +425,17 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
             className={`tab-note role-${cell.role}${cell.tech ? ' tech-' + cell.tech : ''}${cell.mark ? ' is-marked' : ''}`}
             style={{left: `${((cell.step % 16) + 0.5) / 16 * 100}%`, top: `calc(var(--tab-top) + ${(cell.string - 1)} * var(--tab-gap))`}}
             title={`${ROLE_LABEL[cell.role]} · ${cell.string} 弦 ${cell.fret} 品${cell.tech ? ' · ' + TECH_LABEL[cell.tech] : ''}${cell.vibrato ? ' · 揉弦' : ''}${cell.mark ? ' · 加花：' + TECH_LABEL[cell.mark] : ''}${STRUM_LABEL[cell.strum] ? ' · ' + STRUM_LABEL[cell.strum] : ''}`}>{cell.text}</span>)}
+          {barLyrics.length > 0 && <span className="tab-lyrics" aria-hidden="true">
+            {barLyrics.map(item => {
+              const offset = item.step - bar * 16;
+              const pct = ((offset + 0.5) / 16) * 100;
+              const active = playing && cursorBar === bar && Math.floor(cursor) === item.step;
+              return <span key={`${item.step}-${item.text}`}
+                className={`tab-lyric${active ? ' is-active' : ''}`}
+                style={{left: `${Math.max(4.5, Math.min(95.5, pct))}%`}}
+                title={item.text}>{item.text}</span>;
+            })}
+          </span>}
         </button>;
         })}
       </div>)}
