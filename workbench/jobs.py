@@ -24,7 +24,7 @@ import uuid
 import weakref
 from pathlib import Path
 
-from . import arrange, embellish, media, remote, seam_review, singalong, timing, vocal_alignment
+from . import arrange, embellish, lyrics, media, remote, seam_review, singalong, timing, vocal_alignment
 from . import voice_evidence as mix_pitch
 from .note_cleanup import cleanup_piano
 from .analysis import analyse
@@ -672,6 +672,7 @@ class Pipeline:
         level = arrange.difficulty_level(report, state['bars'], seconds)
         data = dict(chosen['data'], title=self.title, key=self.analysis['key']['name'], level=level,
                     melody_info=state['melody_info'])
+        _ensure_tab_lyrics(data, self.folder, job)
         write_json(folder/'tab.json', data)
         write_json(folder/'check.json', report)
         write_json(folder/'embellish.json', dict(self.selection, kept=chosen['kept'], restored=chosen['restored'], candidates=candidates))
@@ -679,11 +680,44 @@ class Pipeline:
         self.step('check', 'done' if not problems else 'warning', 1, detail)
 
 
+def _ensure_tab_lyrics(tab, folder, job=None, *, persist=False, allow_network=True):
+    """Attach syllable-aligned `lyrics` to `tab` if not already present."""
+    if not isinstance(tab, dict) or not tab.get('events'):
+        return tab
+    if isinstance(tab.get('lyrics'), list) and tab['lyrics'] and tab.get('lyrics_version') == lyrics.ALIGN_VERSION:
+        return tab
+    try:
+        src_info = read_json(folder/'source'/'info.json') or {}
+        job_data = job or read_json(folder/'job.json') or {}
+        job_video = job_data.get('video') or {}
+        video_info = {**src_info, **job_video}
+        if not video_info.get('description') and src_info.get('description'):
+            video_info['description'] = src_info['description']
+        if not video_info.get('suggestion') and src_info.get('suggestion'):
+            video_info['suggestion'] = src_info['suggestion']
+        vid = str(video_info.get('video_id') or '')
+        can_net = bool(allow_network and media.VIDEO_ID.match(vid))
+        aligned = lyrics.lyrics_for_tab(
+            tab, video_info, cache_dir=LOCAL_CACHE.parent/'lyrics', allow_network=can_net,
+        )
+        if aligned:
+            tab['lyrics'] = aligned
+            tab['lyrics_version'] = lyrics.ALIGN_VERSION
+            if persist:
+                tab_path = folder/'arrangement'/'final'/'tab.json'
+                if tab_path.is_file():
+                    write_json(tab_path, tab)
+    except Exception:
+        pass
+    return tab
+
+
 def accompaniment_tab(folder, style):
     """Prepare a listening edition on demand, including for jobs finished before this mode existed."""
     tab = read_json(folder/'arrangement'/'final'/'tab.json')
     if not tab:
         return None
+    _ensure_tab_lyrics(tab, folder, persist=True)
     transcription = folder/'transcription'
     form = (read_json(folder/'arrangement'/'final'/'embellish.json') or {}).get('sections') or []
     files = ['timed_notes.json']
@@ -691,11 +725,17 @@ def accompaniment_tab(folder, style):
     if review.get('status') == 'applied':
         files.append('reviewed_notes.json')
     files.append('notes.json')
+    out = None
     for name in files:
         data = read_json(transcription/name)
         if isinstance(data, dict) and isinstance(data.get('notes'), list):
-            return singalong.make_tab(tab, data['notes'], style, form)
-    return singalong.make_tab(tab, None, style, form)
+            out = singalong.make_tab(tab, data['notes'], style, form)
+            break
+    if out is None:
+        out = singalong.make_tab(tab, None, style, form)
+    if isinstance(out, dict) and tab.get('lyrics') and 'lyrics' not in out:
+        out['lyrics'] = tab['lyrics']
+    return out
 
 
 def result(store, job_id):
@@ -707,7 +747,8 @@ def result(store, job_id):
     if job.get('version_family'):
         # Family members remain reachable even after they fall out of the recent-job list.
         versions = [j for j in store.list(None) if j.get('version_family') == job['version_family']]
-    return {'job': job, 'analysis': read_json(folder/'analysis.json'), 'tab': read_json(final/'tab.json'),
+    tab = _ensure_tab_lyrics(read_json(final/'tab.json'), folder, job, persist=True)
+    return {'job': job, 'analysis': read_json(folder/'analysis.json'), 'tab': tab,
             'versions': versions,
             'rules_tab': read_json(folder/'arrangement'/'rules'/'tab.json'), 'check': read_json(final/'check.json'),
             'embellish': read_json(final/'embellish.json'), 'video': read_json(folder/'source'/'info.json'),
