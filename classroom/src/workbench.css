@@ -53,7 +53,9 @@
 .wb-instrument:disabled { opacity: .55; cursor: not-allowed; }
 .wb-device-detail { display: block; margin-top: 6px; font-size: 12px; line-height: 1.5; color: var(--muted); }
 .wb-device-detail.is-off { color: #b5523b; }
-.wb-fixed { display: flex; align-items: center; gap: 7px; min-height: 36px; padding: 0 12px; border: 1px dashed #ebcdb9; border-radius: 10px; font-size: 13px; color: #7a4a3a; background: #fffaf4; }
+.wb-fixed { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 12px; border: 1px dashed #ebcdb9; border-radius: 10px; font-size: 13px; color: #7a4a3a; background: #fffaf4; }
+.wb-fixed span { min-width: 0; overflow-wrap: anywhere; }
+.wb-author-avatar { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; flex-shrink: 0; border: 1px solid #ebcdb9; }
 .wb-key input, .wb-input input, .wb-input textarea { width: 100%; min-height: 36px; padding: 7px 12px; border: 1px solid #ebcdb9; border-radius: 10px; background: #fffdfa; color: #5b2b20; font: inherit; font-size: 13px; outline: 0; }
 .wb-input textarea { resize: vertical; }
 .wb-key input:focus, .wb-input input:focus, .wb-input textarea:focus { border-color: #e48b6e; box-shadow: 0 0 0 3px #f6c7b455; }
@@ -194,3 +196,4 @@
 [data-theme=dark] .wb-note code { background: #3a2f2c; }
 [data-theme=dark] .wb-device-detail.is-off { color: #f09a85; }
 [data-theme=dark] .wb-recent-status.state-running { color: #f09a85; }
+[data-theme=dark] .wb-author-avatar { border-color: #5a4840; }
