@@ -309,7 +309,7 @@ export default function Workbench({hash}) {
   const [offline, setOffline] = useState('');
   const [instrument, setInstrument] = useState('guitar');
   const [arranger, setArranger] = useState('claude-opus-5-5');
-  const [device, setDevice] = useState('mac');
+  const [device, setDevice] = useState('gcp');
   const [relayKey, setRelayKey] = useState('');
   const [starting, setStarting] = useState(false);
   const [jobId, setJobId] = useState(query.get('job') || null);
