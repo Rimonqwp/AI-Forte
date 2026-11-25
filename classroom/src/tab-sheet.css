@@ -13,6 +13,12 @@
 .tab-tool { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border: 1px solid #ecd2c1; border-radius: 50%; background: #fffaf3; color: #a1563f; }
 .tab-rate { min-width: 128px; }
 .tab-style { min-width: 108px; }
+.tab-embellish { min-width: 168px; }
+.tab-embellish-note { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
+.tab-embellish-note.is-error { color: #c0392b; }
+.tab-spin { animation: tab-spin 0.9s linear infinite; }
+@keyframes tab-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .tab-spin { animation: none; } }
 .tab-source { display: inline-flex; padding: 3px; gap: 2px; border: 1px solid #ecd2c1; border-radius: 18px; background: #fffaf3; }
 .tab-source button { display: inline-flex; align-items: center; gap: 4px; height: 26px; padding: 0 11px; border-radius: 14px; color: #8c5a48; font-size: 12px; }
 .tab-source button.active { background: #ffe1d3; color: #6e2f20; font-weight: 700; box-shadow: inset 0 0 0 1px #eba98f; }

@@ -1,5 +1,5 @@
 import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { Pause, Play, Stop, Waveform, Guitar, SpeakerHigh, MusicNotes } from '@phosphor-icons/react';
+import { Pause, Play, Stop, Waveform, Guitar, SpeakerHigh, MusicNotes, CircleNotch } from '@phosphor-icons/react';
 import { CustomSelect } from './CustomSelect.jsx';
 import { strumGroups, STRUM_LABEL } from './tab-strum.js';
 import {createGuitarPlayer} from './tab-guitar.js';
@@ -63,7 +63,7 @@ export function tabClock(tab) {
   return {time, step};
 }
 
-export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
+export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishment}) {
   const host = useRef(null);
   const perRow = useBarsPerRow(host);
   const [playing, setPlaying] = useState(false);
@@ -376,6 +376,13 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId}) {
           <button type="button" key={value} role="radio" aria-checked={source === value} className={source === value ? 'active' : ''} onClick={() => setSource(value)}><Icon size={14}/>{label}</button>)}
       </div>}
       {singalong && <CustomSelect label="伴奏奏法" className="tab-style" value={style} onChange={setStyle} options={STYLES}/>}
+      {embellishment && !singalong && <CustomSelect label="加花版本" className="tab-style tab-embellish" value={embellishment.value}
+        onChange={embellishment.onChange} disabled={!!embellishment.busy}
+        options={embellishment.options.map(option => ({value: option.id, disabled: !option.ready && !option.key,
+          label: option.ready ? option.label : `${option.label}（${option.key ? '选择后生成' : '缺少密钥'}）`}))}/>}
+      {embellishment?.busy && !singalong && <span className="tab-embellish-note" role="status">
+        <CircleNotch size={14} className="tab-spin"/>{embellishment.busy.ready ? '正在载入…' : `正在请 ${embellishment.busy.label.replace(/ 加花$/, '')} 挑选加花，约需一分钟…`}</span>}
+      {embellishment?.error && !embellishment.busy && !singalong && <span className="tab-embellish-note is-error" role="alert">{embellishment.error}</span>}
       <span className="tab-sheet-facts">{source !== 'original' && '尼龙弦吉他 · '}变调夹 {tab.capo} 品 · {Math.round(tab.bpm)} BPM · {tab.bars} 小节 · {rangeLabel}</span>
       {audioUrl && <audio ref={audio} src={audioUrl} preload="auto" onEnded={event => {
         if (event.currentTarget.ended && playback.current?.media === event.currentTarget) { stop(); setCursor(null); }

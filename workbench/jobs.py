@@ -616,6 +616,7 @@ class Pipeline:
         state = arrange.arrange_rules(self.notes, self.analysis, self.title, log=self.log)
         state['candidates'] = arrange.embellishment_candidates(state['placed'], state['grid'])
         self.state = state
+        save_arrangement_state(self.folder, state)
         g = state['grid']
         for name, placed in (('rules', state['placed']), ('plain', state['plain'])):
             data, text, problems, fingering = arrange.checked(placed, state['capo'], state['bars'], state['chords'], g, self.title)
@@ -659,25 +660,158 @@ class Pipeline:
     # 7. Apply, re-check, export and report.
     def do_check(self, job):
         self.step('check', 'running', .2, '应用加花并重新检查')
-        state = self.state
-        chosen = arrange.apply_selection(state, self.selection['keep'], self.title, log=self.log)
-        g = state['grid']
         folder = self.folder/'arrangement'/'final'
-        problems = arrange.check(chosen['data'], chosen['text'])[0]
-        report = arrange.report_for(chosen['data'], problems, chosen['fingering'])
-        arrange.export(folder, chosen['placed'], chosen['data'], chosen['text'], state['capo'], state['bars'], state['chords'], g, self.title)
-        kept = set(chosen['kept'])
-        candidates = [dict(c, kept=c['id'] in kept, restored=c['id'] in set(chosen['restored'])) for c in state['candidates']]
-        seconds = state['bars']*16*g.step
-        level = arrange.difficulty_level(report, state['bars'], seconds)
-        data = dict(chosen['data'], title=self.title, key=self.analysis['key']['name'], level=level,
-                    melody_info=state['melody_info'])
+        data, report, chosen = apply_embellishment(folder, self.state, self.selection, self.title, self.analysis['key']['name'], log=self.log)
         _ensure_tab_lyrics(data, self.folder, job)
         write_json(folder/'tab.json', data)
         write_json(folder/'check.json', report)
-        write_json(folder/'embellish.json', dict(self.selection, kept=chosen['kept'], restored=chosen['restored'], candidates=candidates))
+        write_json(folder/'embellish.json', chosen)
+        problems = report['problems']
         detail = '0 个问题，按规则判断可以弹奏' if not problems else f'{len(problems)} 个问题'
         self.step('check', 'done' if not problems else 'warning', 1, detail)
+
+
+def apply_embellishment(folder, state, selection, title, key_name, log=print):
+    """Apply an embellishment choice to the rule arrangement, re-check it and export it into `folder`."""
+    chosen = arrange.apply_selection(state, selection['keep'], title, log=log)
+    g = state['grid']
+    problems = arrange.check(chosen['data'], chosen['text'])[0]
+    report = arrange.report_for(chosen['data'], problems, chosen['fingering'])
+    arrange.export(folder, chosen['placed'], chosen['data'], chosen['text'], state['capo'], state['bars'], state['chords'], g, title)
+    kept, restored = set(chosen['kept']), set(chosen['restored'])
+    candidates = [dict(c, kept=c['id'] in kept, restored=c['id'] in restored) for c in state['candidates']]
+    level = arrange.difficulty_level(report, state['bars'], state['bars']*16*g.step)
+    data = dict(chosen['data'], title=title, key=key_name, level=level, melody_info=state['melody_info'])
+    return data, report, dict(selection, kept=chosen['kept'], restored=chosen['restored'], candidates=candidates)
+
+
+def save_arrangement_state(folder, state):
+    """Keep the full rule arrangement (with fields tab.json leaves out) so another model can embellish it later."""
+    g = state['grid']
+    write_json(folder/'arrangement'/'state.json', {
+        'grid': {'bpm': g.bpm, 't0': g.t0, 'chords': g.chords, 'tonic': g.tonic, 'beats': list(g.beats)},
+        **{k: state[k] for k in ('capo', 'bars', 'chords', 'placed', 'candidates', 'melody_info')}})
+
+
+# Most refined first: the notes the arranger was given for each kind of job.
+ARRANGED_NOTES = ('vocal_refined_notes.json', 'mix_refined_notes.json', 'timed_notes.json', 'reviewed_notes.json',
+                  'vocal_guided_notes.json', 'notes.json')
+
+
+def arrangement_state(folder, title):
+    """The rule arrangement models choose embellishments from, or None when it cannot be restored exactly.
+
+    New jobs keep it in arrangement/state.json. For older jobs the arranger is run again on the saved
+    notes, and the result is used only if it reproduces the saved rule tab and candidates exactly.
+    """
+    arranged = folder/'arrangement'
+    saved = read_json(arranged/'state.json')
+    if saved:
+        grid = saved['grid']
+        g = arrange.Grid(grid['bpm'], grid['t0'], {k: tuple(v) for k, v in grid['chords'].items()}, grid['tonic'], tuple(grid['beats']))
+        state = dict(saved, grid=g)
+    else:
+        analysis, rules = read_json(folder/'analysis.json'), read_json(arranged/'rules'/'tab.json')
+        saved_candidates = read_json(arranged/'candidates.json')
+        name = next((n for n in ARRANGED_NOTES if (folder/'transcription'/n).is_file()), None)
+        if not (analysis and rules and saved_candidates is not None and name):
+            return None
+        try:
+            state = arrange.arrange_rules(read_json(folder/'transcription'/name)['notes'], analysis, title, log=lambda *_: None)
+        except (arrange.ArrangeError, KeyError, TypeError, ValueError):
+            return None
+        state['candidates'] = arrange.embellishment_candidates(state['placed'], state['grid'])
+        rebuilt = arrange.checked(state['placed'], state['capo'], state['bars'], state['chords'], state['grid'], title)[0]
+        if rebuilt['events'] != rules['events'] or [c['id'] for c in state['candidates']] != [c['id'] for c in saved_candidates]:
+            return None
+    state['data'], state['text'], _, state['fingering'] = arrange.checked(
+        state['placed'], state['capo'], state['bars'], state['chords'], state['grid'], title)
+    return state
+
+
+EMBELLISHMENT_BASES = {'plain': '不加花', 'rules': '全部规则加花'}
+
+
+class EmbellishmentUnavailable(Exception):
+    pass
+
+
+def embellishment_options(folder, keys):
+    """The embellishment versions the tab can switch between; other models are generated on first use."""
+    own = read_json(folder/'arrangement'/'final'/'embellish.json') or {}
+    own_model = own.get('model') if own.get('status') == 'model' else None
+    options = [{'id': 'final', 'label': f"{embellish.MODELS[own_model]['label']} 加花" if own_model in embellish.MODELS else '全部规则加花',
+                'ready': True}]
+    for model, info in embellish.MODELS.items():
+        if model != own_model:
+            options.append({'id': model, 'label': f"{info['label']} 加花", 'model': model,
+                            'ready': (folder/'arrangement'/'models'/model/'tab.json').is_file(), 'key': bool(keys.get(model))})
+    if own_model:
+        options.append({'id': 'rules', 'label': EMBELLISHMENT_BASES['rules'], 'ready': True})
+    options.append({'id': 'plain', 'label': EMBELLISHMENT_BASES['plain'], 'ready': True})
+    return options
+
+
+def embellishment_version(folder, variant):
+    """{tab, check, embellish} of one embellishment version, or None if it has not been made yet."""
+    arranged = folder/'arrangement'
+    final, own = read_json(arranged/'final'/'tab.json'), read_json(arranged/'final'/'embellish.json') or {}
+    if not final:
+        return None
+    if variant == 'final':
+        return {'variant': variant, 'tab': final, 'check': read_json(arranged/'final'/'check.json'), 'embellish': own}
+    if variant in EMBELLISHMENT_BASES:
+        source = arranged/variant
+        candidates = own.get('candidates') or read_json(arranged/'candidates.json') or []
+        keep = [c['id'] for c in candidates] if variant == 'rules' else []
+        chosen = {'model': None, 'status': 'rules' if variant == 'rules' else 'none', 'keep': keep, 'kept': keep, 'restored': [],
+                  'sections': [], 'summary': '', 'error': None,
+                  'candidates': [dict(c, kept=variant == 'rules', restored=False) for c in candidates]}
+    elif variant in embellish.MODELS:
+        source = arranged/'models'/variant
+        chosen = read_json(source/'embellish.json')
+    else:
+        return None
+    tab, check = read_json(source/'tab.json'), read_json(source/'check.json')
+    if not (tab and check and chosen):
+        return None
+    seconds = tab['bars']*16*tab['step_seconds']
+    # The sung melody is the same in every version, so the lyrics and song facts carry over.
+    extra = {k: final[k] for k in ('title', 'key', 'melody_info', 'lyrics', 'lyrics_version') if k in final}
+    tab = dict(tab, **extra, level=tab.get('level') or arrange.difficulty_level(check, tab['bars'], seconds))
+    return {'variant': variant, 'tab': tab, 'check': check, 'embellish': chosen}
+
+
+_embellishing = collections.defaultdict(threading.Lock)
+
+
+def embellish_with_model(store, job, model, keys):
+    """Have another model choose embellishments for a finished job, once; later calls read the saved result."""
+    folder = store.folder(job['id'])
+    with _embellishing[(job['id'], model)]:
+        ready = embellishment_version(folder, model)
+        if ready:
+            return ready
+        final = read_json(folder/'arrangement'/'final'/'tab.json') or {}
+        title = final.get('title') or 'fingerstyle'
+        state = arrangement_state(folder, title)
+        if state is None:
+            raise EmbellishmentUnavailable('这份谱由旧版编配生成，无法在原谱上换模型加花；重新转换这首歌后就可以切换。')
+        key = keys.get(model)
+        if not key:
+            raise EmbellishmentUnavailable(f"没有 {embellish.MODELS[model]['label']} 的中转站密钥，请先在 .env 里配置。")
+        analysis = read_json(folder/'analysis.json')
+        song = job['video']['suggestion']['title'] or job['video']['title']
+        result = embellish.request_selection(key, song, analysis, state, model)
+        out = folder/'arrangement'/'models'/model
+        write_json(out/'embellish_request.json', result.pop('request'))
+        selection = {'model': model, 'status': 'model', 'keep': result['keep'], 'sections': result['sections'],
+                     'summary': result['summary'], 'usage': result.get('usage', {}), 'error': None}
+        data, report, chosen = apply_embellishment(out, state, selection, title, analysis['key']['name'], log=lambda *_: None)
+        write_json(out/'check.json', report)
+        write_json(out/'embellish.json', chosen)
+        write_json(out/'tab.json', data)
+    return embellishment_version(folder, model)
 
 
 def _ensure_tab_lyrics(tab, folder, job=None, *, persist=False, allow_network=True):
