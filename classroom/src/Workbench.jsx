@@ -31,13 +31,14 @@ const params = hash => new URLSearchParams(hash.split('?')[1] || '');
 const setHashQuietly = query => history.replaceState(null, '', '#workbench' + (query ? '?' + query : ''));
 const minutes = seconds => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
 
-function StepIcon({state}) {
-  if (state === 'done') return <CheckCircle size={20} weight="fill" className="wb-step-done"/>;
-  if (state === 'running') return <CircleNotch size={20} className="wb-spin"/>;
-  if (state === 'failed') return <XCircle size={20} weight="fill" className="wb-step-failed"/>;
-  if (state === 'warning') return <Warning size={20} weight="fill" className="wb-step-warning"/>;
-  if (state === 'skipped') return <CheckCircle size={20} className="wb-step-skipped"/>;
-  return <Clock size={20} className="wb-step-pending"/>;
+function StepIcon({state, size = 20}) {
+  if (state === 'done') return <CheckCircle size={size} weight="fill" className="wb-step-done"/>;
+  if (state === 'running') return <CircleNotch size={size} className="wb-spin"/>;
+  if (state === 'failed') return <XCircle size={size} weight="fill" className="wb-step-failed"/>;
+  if (state === 'warning') return <Warning size={size} weight="fill" className="wb-step-warning"/>;
+  if (state === 'skipped') return <CheckCircle size={size} className="wb-step-skipped"/>;
+  if (state === 'cancelled') return <XCircle size={size} className="wb-step-pending"/>;
+  return <Clock size={size} className="wb-step-pending"/>;
 }
 
 function VideoCard({video}) {
@@ -261,13 +262,26 @@ function VersionSwitcher({job, jobs, onOpen}) {
   </section>;
 }
 
+const isActiveJob = job => job.state === 'running' || job.state === 'queued';
+
 function RecentJobs({jobs, current, onOpen}) {
   if (!jobs.length) return null;
   return <section className="wb-recent glass-panel" aria-labelledby="wb-recent-heading">
     <h2 id="wb-recent-heading"><Clock size={22}/>最近的转换</h2>
-    <ul>{jobs.map(job => <li key={job.id}><button type="button" className={job.id === current ? 'active' : ''} onClick={() => onOpen(job.id)}>
-      <img src={job.video.thumbnail} alt=""/><span><strong>{job.video.suggestion?.title || job.video.title}</strong><small>{versionInfo(job) && `${versionInfo(job).name} · ${versionInfo(job).label} · `}{STATE_LABEL[job.state]}{job.published ? ' · 已发布' : ''} · {new Date(job.created_at * 1000).toLocaleString('zh-CN', {hour12: false})}</small></span>
-    </button></li>)}</ul>
+    <ul>{jobs.map(job => {
+      const stateLabel = STATE_LABEL[job.state] || job.state;
+      const mode = versionInfo(job) ? `${versionInfo(job).name} · ${versionInfo(job).label}` : '';
+      const time = new Date(job.created_at * 1000).toLocaleString('zh-CN', {hour12: false});
+      return <li key={job.id}><button type="button" className={job.id === current ? 'active' : ''} onClick={() => onOpen(job.id)}>
+        <span className={`wb-recent-status state-${job.state}`} title={stateLabel} aria-label={stateLabel}><StepIcon state={job.state} size={16}/></span>
+        <img src={job.video.thumbnail} alt=""/>
+        <span className="wb-recent-body">
+          <strong>{job.video.suggestion?.title || job.video.title}</strong>
+          {mode && <small>{mode}</small>}
+          <small>{time}{job.published ? ' · 已发布' : ''}</small>
+        </span>
+      </button></li>;
+    })}</ul>
   </section>;
 }
 
@@ -414,7 +428,7 @@ export default function Workbench({hash}) {
             {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { setJob(null); setJobId(null); setHashQuietly('url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
             {!video && !job && !videoState.busy && <section className="wb-empty glass-panel"><Guitar size={40} weight="duotone"/><h2>从一首喜欢的歌开始</h2><p>在上面粘贴 YouTube 链接，或在首页搜索框里粘贴链接，都会来到这里。整首歌（最长 10 分钟）在 Mac 上转录大约需要 3–10 分钟，也可以交给局域网里的 RTX 4060 Ti。</p></section>}
           </div>
-          <aside className="wb-side"><RecentJobs jobs={recent.slice(0, 8)} current={jobId} onOpen={openJob}/></aside>
+          <aside className="wb-side"><RecentJobs jobs={[...recent].sort((a, b) => Number(isActiveJob(b)) - Number(isActiveJob(a))).slice(0, 8)} current={jobId} onOpen={openJob}/></aside>
         </div>
         {!result && <VersionSwitcher job={job} jobs={recent} onOpen={openJob}/>}
         {result && <div ref={resultRef} className="wb-result">
