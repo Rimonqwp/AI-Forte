@@ -248,7 +248,14 @@ function PublishForm({result, onPublished}) {
         <label className="wb-input wb-wide"><span>版本简介</span><textarea value={form.description} maxLength={120} rows={2} onChange={event => change('description', event.target.value)}/></label>
         <div className="wb-input"><span>难度</span><div className="wb-level" role="radiogroup" aria-label="难度">{[1, 2, 3, 4, 5].map(level =>
           <button type="button" key={level} role="radio" aria-checked={Number(form.level) === level} aria-label={`${level} 星`} onClick={() => change('level', level)}><Star size={20} weight={level <= form.level ? 'fill' : 'regular'}/></button>)}</div></div>
-        <div className="wb-input"><span>编配作者</span><p className="wb-fixed">{signedIn ? (account.user.displayName || account.user.email) : '登录后自动使用你的账号名'}</p></div>
+        <div className="wb-input"><span>编配作者</span><p className="wb-fixed">
+          {signedIn && <img className="wb-author-avatar" src={account.user.photoURL || account.user.providerData?.find(item => item.photoURL)?.photoURL || assets + 'avatar-musician.png'} referrerPolicy="no-referrer"
+            onError={event => { event.currentTarget.onerror = null; event.currentTarget.src = assets + 'avatar-musician.png'; }} alt=""/>}
+          <span>{signedIn ? (() => {
+            const username = account.user.displayName || account.user.providerData?.find(item => item.displayName)?.displayName || account.user.email?.split('@')[0] || '我的账号';
+            return account.user.email ? `${account.user.email} / ${username}` : username;
+          })() : '登录后自动使用你的账号名'}</span>
+        </p></div>
       </div>
     </div>
     <p className="wb-note">发布后会写入数据库：歌名、原唱、作词、作曲、视频来源与频道、编配作者、转录与加花模型、完整六线谱。其他人可以在曲库搜索歌名、歌手、作词作曲、频道或编配作者找到它。</p>
