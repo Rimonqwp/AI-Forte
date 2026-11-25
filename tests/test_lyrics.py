@@ -104,3 +104,59 @@ def test_align_lrc_detects_an_mv_intro_longer_than_the_fine_search():
     assert [it['step'] for it in aligned[:4]] == [32, 34, 36, 38]
     assert aligned[4]['step'] == round(8.25 / 0.125)
     assert aligned[-4]['step'] == round(starts[-1] / 0.125)
+
+
+DESCRIPTION_WITH_BLURB = (
+    '❖歌詞在下面❖\n\n阿拉斯加海灣 - 藍心羽\n\n作詞 : 菲道爾/李康寧\n作曲 : 菲道爾\n\n'
+    '上天啊\n難道你看不出我很愛她\n怎麼明明相愛的兩個人\n你要拆散他們啊\n上天啊\n你千萬不要偷偷告訴她\n\n'
+    '------------------------------------------------\n'
+    '🎶本頻道不定期分享視頻混剪，歡迎大家關註！\n🎶如果您喜歡頻道中的視頻，請幫助傳播。謝謝！\n'
+    '🎶Like, Comment, Share & Subscribe\n🎶喜歡的請分享及訂閱本頻道'
+)
+
+
+def test_description_lyrics_above_a_divider_win_over_the_channel_blurb():
+    assert lyrics.extract_plain_lyrics(DESCRIPTION_WITH_BLURB) == [
+        '上天啊', '難道你看不出我很愛她', '怎麼明明相愛的兩個人', '你要拆散他們啊', '上天啊', '你千萬不要偷偷告訴她']
+
+
+def test_lrc_search_finds_the_other_script_and_the_cut_matching_the_video(tmp_path, monkeypatch):
+    lrc = '\n'.join(f'[00:{20 + 8 * i:02d}.00] {line}' for i, line in enumerate(
+        ['上天啊 難道你看不出我很愛他', '怎麼明明相愛的兩個人 你要拆散他們啊', '上天啊 你千萬不要偷偷告訴他', '在無數夜深人靜的夜晚']))
+    item = lambda i, title, artist, duration: {'id': i, 'trackName': title, 'artistName': artist, 'duration': duration,
+                                               'syncedLyrics': lrc.replace('20.00', f'{i:02d}.00')}
+    results = {
+        '阿拉斯加海灣 藍心羽': [],  # the uploader's Traditional spelling finds nothing
+        '阿拉斯加海灣': [item(1, '阿拉斯加海灣 (劇集插曲)', '谷婭溦', 246.0), item(2, '阿拉斯加海湾', '蓝心羽', 237.0)],
+        '阿拉斯加海湾 蓝心羽': [item(3, '阿拉斯加海湾', '蓝心羽', 250.0), item(4, '阿拉斯加海湾 伴奏', '蓝心羽', 250.0)],
+    }
+    asked = []
+
+    class Reply:
+        ok = True
+
+        def __init__(self, body):
+            self.body = body
+
+        def json(self):
+            return self.body
+
+    def search(url, params, timeout):
+        asked.append(params['q'])
+        return Reply(results.get(params['q'], []))
+
+    monkeypatch.setattr(lyrics.requests, 'get', search)
+    video = {'video_id': 'F1q7LBNqgMA', 'title': '阿拉斯加海灣 - 藍心羽【動態歌詞】', 'channel': 'Dreamer Music', 'duration': 250,
+             'suggestion': {'title': '阿拉斯加海灣', 'artist': '藍心羽'}, 'description': DESCRIPTION_WITH_BLURB}
+    found = lyrics.fetch_synced_lrc(video, cache_dir=tmp_path)
+    assert asked[:3] == ['阿拉斯加海灣 藍心羽', '阿拉斯加海灣', '阿拉斯加海湾 蓝心羽']
+    assert found.startswith('[00:03.00]')  # the 250 s cut, not the 237 s one, another singer's or the karaoke track
+    assert (tmp_path/'F1q7LBNqgMA-v3.json').is_file()
+
+
+def test_traditional_description_accepts_a_simplified_lrc_of_the_same_song():
+    plain = ['上天啊', '難道你看不出我很愛她', '怎麼明明相愛的兩個人', '你要拆散他們啊', '在無數夜深人靜的夜晚']
+    same = '[00:21.00] 上天啊 难道你看不出我很爱他\n[00:29.00] 怎么明明相爱的两个人 你要拆散他们啊\n[00:37.00] 在无数夜深人静的夜晚\n'
+    other = '[00:21.00] 故事的小黄花\n[00:29.00] 从出生那年就飘着\n[00:37.00] 童年的荡秋千\n[00:41.00] 随记忆一直晃到现在\n'
+    assert lyrics._title_matches('阿拉斯加海湾(深情版)', '阿拉斯加海灣') and not lyrics._title_matches('晴天', '阿拉斯加海灣')
+    assert lyrics._lyrics_overlap_ok(same, plain) and not lyrics._lyrics_overlap_ok(other, plain)

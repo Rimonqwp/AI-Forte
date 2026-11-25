@@ -14,7 +14,7 @@ import requests
 from . import arrange
 
 # Bump when alignment changes so lyrics saved in finished jobs' tab.json are realigned.
-ALIGN_VERSION = 3
+ALIGN_VERSION = 4
 
 TOKEN_RE = re.compile(r'[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]|[\u3100-\u312f]+|[A-Za-z0-9]+(?:\'[A-Za-z]+)?')
 CJK_TITLE_RE = re.compile(r'[0-9]*[\u4e00-\u9fff]+[0-9\u4e00-\u9fff]*')
@@ -60,13 +60,21 @@ def _clean_query_artist(raw):
     return re.sub(r'\s+', ' ', s).strip()
 
 
+def _near_cjk(a, b):
+    """Same CJK name up to Traditional/Simplified spelling: equal length, at most a quarter of characters differ."""
+    return len(a) == len(b) and sum(x != y for x, y in zip(a, b)) <= max(1, len(a) // 4)
+
+
 def _title_matches(candidate_name, target_title):
     if not candidate_name or not target_title:
         return False
     c_cjk = ''.join(CJK_TITLE_RE.findall(candidate_name))
     t_cjk = ''.join(CJK_TITLE_RE.findall(target_title))
     if c_cjk and t_cjk:
-        return t_cjk == c_cjk or (len(t_cjk) >= 3 and (t_cjk in c_cjk or c_cjk in t_cjk))
+        if t_cjk == c_cjk or (len(t_cjk) >= 3 and (t_cjk in c_cjk or c_cjk in t_cjk)):
+            return True
+        # 阿拉斯加海灣 / 阿拉斯加海湾: the title written in the other script, possibly with a suffix such as (深情版).
+        return len(t_cjk) >= 3 and any(_near_cjk(t_cjk, c_cjk[i:i + len(t_cjk)]) for i in range(len(c_cjk) - len(t_cjk) + 1))
     return target_title.lower() in candidate_name.lower() or candidate_name.lower() in target_title.lower()
 
 
@@ -98,12 +106,20 @@ def _lyrics_overlap_ok(lrc_text, plain_lines):
     """If video description already has plain lyrics, verify the LRC is the same song."""
     if not plain_lines or len(plain_lines) < 4:
         return True
-    plain_chars = set(''.join(CJK_RE.findall(' '.join(plain_lines))))
-    lrc_chars = set(''.join(CJK_RE.findall(lrc_text or '')))
+    plain_text = [''.join(CJK_RE.findall(line)) for line in plain_lines]
+    lrc_text_lines = [''.join(CJK_RE.findall(txt)) for _, txt in parse_lrc_lines(lrc_text or '')]
+    plain_chars = set(''.join(plain_text))
+    lrc_chars = set(''.join(lrc_text_lines))
     if len(plain_chars) < 10 or len(lrc_chars) < 10:
         return True
     overlap = len(plain_chars & lrc_chars) / max(1, min(len(plain_chars), len(lrc_chars)))
-    return overlap >= 0.45
+    if overlap >= 0.45:
+        return True
+    # A description in the other script shares few characters; its lines still match one for one.
+    lrc_set = [line for line in lrc_text_lines if len(line) >= 3]
+    lines = [line for line in plain_text if len(line) >= 3]
+    same = sum(1 for line in lines if any(_near_cjk(line, other) for other in lrc_set))
+    return bool(lines) and same / len(lines) >= 0.5
 
 
 def fetch_synced_lrc(video_info, cache_dir=None, *, allow_network=True, timeout=6):
@@ -127,7 +143,7 @@ def fetch_synced_lrc(video_info, cache_dir=None, *, allow_network=True, timeout=
         cdir = Path(cache_dir)
         cdir.mkdir(parents=True, exist_ok=True)
         key = vid if vid and len(vid) >= 6 else hashlib.sha1(f'{title}|{artist}'.encode('utf-8')).hexdigest()[:16]
-        cache_path = cdir / f'{key}-v2.json'
+        cache_path = cdir / f'{key}-v3.json'
         if cache_path.is_file():
             try:
                 cached = json.loads(cache_path.read_text(encoding='utf-8'))
@@ -147,8 +163,13 @@ def fetch_synced_lrc(video_info, cache_dir=None, *, allow_network=True, timeout=
     if title:
         queries.append(title)
 
-    best_lrc = None
-    for q in queries:
+    found = {}
+    done = set()
+    while queries and len(done) < 4:
+        q = queries.pop(0)
+        if q in done:
+            continue
+        done.add(q)
         try:
             resp = requests.get('https://lrclib.net/api/search', params={'q': q}, timeout=timeout)
             if not resp.ok:
@@ -158,26 +179,28 @@ def fetch_synced_lrc(video_info, cache_dir=None, *, allow_network=True, timeout=
             continue
         if not isinstance(items, list):
             continue
-        synced = [
-            it for it in items
-            if isinstance(it, dict)
-            and it.get('syncedLyrics')
-            and _title_matches(it.get('trackName') or '', title)
-            and _artist_matches(it.get('artistName') or '', artist, raw_artist)
-            and _lyrics_overlap_ok(it.get('syncedLyrics') or '', plain_lines)
-        ]
-        if not synced:
-            continue
+        for it in items:
+            if not (isinstance(it, dict) and it.get('syncedLyrics') and _title_matches(it.get('trackName') or '', title)
+                    and _artist_matches(it.get('artistName') or '', artist, raw_artist)):
+                continue
+            found.setdefault(it.get('id') or id(it), it)
+            # The same song is often filed under its other script (阿拉斯加海湾 · 蓝心羽): search that spelling too.
+            spelled = f"{it.get('trackName') or ''} {it.get('artistName') or ''}".strip()
+            if spelled not in done and spelled not in queries:
+                queries.append(spelled)
 
-        def rank_key(it):
-            lrc_s = it.get('syncedLyrics') or ''
-            has_zhuyin = 1 if ZHUYIN_RE.search(lrc_s) else 0
-            dur_diff = abs(float(it.get('duration') or 0) - float(duration)) if duration else 0.0
-            return (has_zhuyin, round(dur_diff, 1))
+    synced = [it for it in found.values() if _lyrics_overlap_ok(it.get('syncedLyrics') or '', plain_lines)
+              and not re.search(r'伴奏|instrumental|karaoke|off vocal', it.get('trackName') or '', re.I)]
 
-        synced.sort(key=rank_key)
-        best_lrc = synced[0]['syncedLyrics']
-        break
+    def rank_key(it):
+        lrc_s = it.get('syncedLyrics') or ''
+        has_zhuyin = 1 if ZHUYIN_RE.search(lrc_s) else 0
+        # The cut whose length matches the video is the one whose timestamps fit it.
+        dur_diff = abs(float(it.get('duration') or 0) - float(duration)) if duration else 0.0
+        return (has_zhuyin, round(dur_diff, 1))
+
+    synced.sort(key=rank_key)
+    best_lrc = synced[0]['syncedLyrics'] if synced else None
 
     if cache_path is not None:
         try:
@@ -186,6 +209,25 @@ def fetch_synced_lrc(video_info, cache_dir=None, *, allow_network=True, timeout=
         except Exception:
             pass
     return best_lrc
+
+
+PROMO_RE = re.compile(r'頻道|频道|訂閱|订阅|關註|關注|关注|版權|版权|侵權|侵权|subscribe|comment|follow|instagram|facebook|'
+                      r'https?://|www\.|音樂公司|音乐公司|試聽|试听', re.I)
+LYRIC_MARKER_RE = re.compile(r'(?:歌詞|歌词|lyrics?)\s*(?:在下面|在下方|如下|below)|^[❖◆◇★☆♪♫🎵🎶\s]*(?:歌詞|歌词|lyrics?)[❖◆◇★☆♪♫🎵🎶\s:：]*$', re.I)
+
+
+def _lyric_block_score(block):
+    """How much a description block reads like lyrics: short sung lines count, channel blurbs count against."""
+    score = 0
+    for ln in block.splitlines():
+        ln = ln.strip()
+        if not ln:
+            continue
+        if PROMO_RE.search(ln):
+            score -= 3
+        elif 1 <= len(tokenize_phrase(ln)) <= 28 and not CREDIT_LINE_RE.match(ln):
+            score += 1
+    return score
 
 
 def extract_plain_lyrics(description):
@@ -198,9 +240,10 @@ def extract_plain_lyrics(description):
     if m_lyrics:
         text = text[m_lyrics.end():]
     else:
-        m_div = re.search(r'[—\-_─]{4,}\s*\n', text)
-        if m_div:
-            text = text[m_div.end():]
+        # Divider lines separate the lyrics from channel blurbs, which may come before or after them.
+        blocks = [b for b in re.split(r'(?m)^\s*[—\-_─=═~*·•]{4,}\s*$', text) if b.strip()]
+        if len(blocks) > 1:
+            text = max(blocks, key=_lyric_block_score)
 
     m_foot = re.search(r'(?:▎\s*Music\s*Credit|▼\s*Follow|Provided to YouTube|Auto-generated by YouTube)', text, re.I)
     if m_foot and m_foot.start() > 15:
@@ -227,6 +270,8 @@ def extract_plain_lyrics(description):
         if not ln:
             continue
         if ln.startswith(('http://', 'https://', '🔔', '▎', '▼', '—', '---', '《', '【')):
+            continue
+        if PROMO_RE.search(ln) or LYRIC_MARKER_RE.search(ln):
             continue
         if CREDIT_LINE_RE.match(ln):
             continue
