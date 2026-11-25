@@ -63,11 +63,30 @@
 .wb-retry { align-self: flex-start; }
 
 .wb-steps { list-style: none; display: flex; flex-direction: column; }
-.wb-step { display: grid; grid-template-columns: 24px minmax(0, 1fr); gap: 10px; padding: 9px 0; border-bottom: 1px solid #f1dfd2; }
-.wb-step:last-child { border-bottom: 0; }
-.wb-step strong { display: block; font-size: 14px; }
-.wb-step small { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); line-height: 1.6; }
-.wb-step.state-pending strong { color: #b39b8f; }
+.wb-steps { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.wb-step { display: flex; flex-direction: column; gap: 6px; padding: 11px 13px; border: 1px solid #f0dccd; border-radius: 13px; background: #fffaf4; transition: border-color .2s, background-color .2s; }
+.wb-step:last-child:nth-child(odd) { grid-column: 1 / -1; }
+.wb-step.state-done { border-color: #e5ddd7; background: #f6f2ef; }
+.wb-step.state-running { border-color: #e89b82; background: #fff2ea; box-shadow: 0 2px 10px #e89b8222; }
+.wb-step.state-running .wb-spin { color: #d96b4e; }
+.wb-step.state-failed { border-color: #e6aba3; background: #fff4f2; }
+.wb-step.state-warning { border-color: #ecd099; background: #fff9ed; }
+.wb-step.state-pending, .wb-step.state-skipped { border-style: dashed; border-color: #e6dcd4; background: #faf7f4; }
+.wb-step-head { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.wb-step-num { font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; color: #b69483; letter-spacing: .02em; flex-shrink: 0; }
+.wb-step.state-done .wb-step-num { color: #a39992; }
+.wb-step.state-done .wb-step-done { color: #9c928b; }
+.wb-step-head svg { flex-shrink: 0; }
+.wb-step strong { font-size: 13px; line-height: 1.35; color: #4e271d; min-width: 0; flex: 1; }
+.wb-step.state-done strong { color: #786e68; }
+.wb-step-badge { flex-shrink: 0; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: #f3e6dc; color: #7e5b4c; }
+.wb-step-badge.state-done { background: #eae3de; color: #7d736c; }
+.wb-step-badge.state-running { background: #fde2d7; color: #b94a31; }
+.wb-step-badge.state-failed { background: #fbe1de; color: #b2392d; }
+.wb-step-badge.state-warning { background: #fcefd2; color: #9a6510; }
+.wb-step small { display: block; font-size: 12px; color: var(--muted); line-height: 1.55; padding-left: 24px; }
+.wb-step.state-done small { color: #968c85; }
+.wb-step.state-pending strong, .wb-step.state-skipped strong { color: #9c8276; }
 .wb-step-done { color: #6f9a4a; }
 .wb-step-failed { color: #c4473a; }
 .wb-step-warning { color: #d79a2b; }
@@ -139,7 +158,7 @@
   .wb-shell h2 { flex-wrap: wrap; }
   .wb-shell h2 small { flex-basis: 100%; }
   .wb-hero p { font-size: 12px; }
-  .wb-video, .wb-publish-layout, .wb-field-row, .wb-publish-fields { grid-template-columns: 1fr; }
+  .wb-video, .wb-publish-layout, .wb-field-row, .wb-publish-fields, .wb-steps { grid-template-columns: 1fr; }
   .wb-instruments { grid-template-columns: 1fr; }
   .wb-published .coral-button { margin-left: 0; }
   .wb-start { align-self: stretch; }
@@ -153,7 +172,19 @@
 [data-theme=dark] .wb-input input, [data-theme=dark] .wb-input textarea, [data-theme=dark] .wb-kinds span { background: #2b2629; border-color: #5a4840; color: #ecd6c4; }
 [data-theme=dark] .wb-instrument.selected, [data-theme=dark] .wb-recent button:hover, [data-theme=dark] .wb-recent button.active { background: #3d2e2b; }
 [data-theme=dark] .wb-label, [data-theme=dark] .wb-input > span, [data-theme=dark] .wb-facts dd { color: #f0d2bd; }
-[data-theme=dark] .wb-step { border-color: #4a3c36; }
+[data-theme=dark] .wb-step { background: #2b2629; border-color: #4a3c36; }
+[data-theme=dark] .wb-step.state-done { background: #252224; border-color: #3a3432; }
+[data-theme=dark] .wb-step.state-running { background: #382825; border-color: #b56550; box-shadow: none; }
+[data-theme=dark] .wb-step.state-running .wb-spin { color: #f09a85; }
+[data-theme=dark] .wb-step.state-failed { background: #382424; border-color: #7d3e38; }
+[data-theme=dark] .wb-step.state-warning { background: #352d1f; border-color: #6b552e; }
+[data-theme=dark] .wb-step.state-pending, [data-theme=dark] .wb-step.state-skipped { background: #262225; }
+[data-theme=dark] .wb-step strong { color: #f0d2bd; }
+[data-theme=dark] .wb-step.state-done strong, [data-theme=dark] .wb-step.state-done small { color: #938983; }
+[data-theme=dark] .wb-step.state-done .wb-step-done { color: #7e7570; }
+[data-theme=dark] .wb-step.state-pending strong, [data-theme=dark] .wb-step.state-skipped strong { color: #9f8a7d; }
+[data-theme=dark] .wb-step-badge { background: #3a302d; color: #cdb4a4; }
+[data-theme=dark] .wb-step-badge.state-done { background: #322d2b; color: #9c928c; }
 [data-theme=dark] .wb-ai { background: #2e2638; border-color: #4f4060; }
 [data-theme=dark] .wb-ai h3, [data-theme=dark] .wb-ai li strong, [data-theme=dark] .wb-kinds b { color: #d7bdf0; }
 [data-theme=dark] .wb-ai.is-fallback { background: #33291d; border-color: #5f4a2c; }

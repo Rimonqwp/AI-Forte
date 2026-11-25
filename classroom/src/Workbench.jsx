@@ -95,6 +95,8 @@ function OptionsCard({health, instrument, setInstrument, device, setDevice, arra
   </section>;
 }
 
+const STEP_STATE_LABEL = {done: '已完成', running: '进行中', failed: '失败', warning: '需留意', skipped: '已跳过', pending: '待处理'};
+
 function Progress({job, onCancel}) {
   const active = ['queued', 'running'].includes(job.state);
   const started = job.started_at || job.created_at;
@@ -104,13 +106,26 @@ function Progress({job, onCancel}) {
     <div className="wb-section-heading"><h2 id="wb-progress-heading"><CircleNotch size={24} className={active ? 'wb-spin' : ''}/>处理进度 <small>{STATE_LABEL[job.state]}{active && ` · 已用 ${minutes(now - started)}`}</small></h2>
       {active && <button type="button" className="outline-button" onClick={onCancel}><X size={14}/>取消任务</button>}</div>
     <ol className="wb-steps">
-      {job.steps.map(step => <li key={step.id} className={`wb-step state-${step.state}`}>
-        <StepIcon state={step.state}/>
-        <div><strong>{step.id === 'embellish' && job.options?.arranger !== 'rules' ? `加花模型挑选 · ${MODEL_NAMES[job.options?.arranger] || job.options?.arranger}`
-          : step.id === 'transcribe' && DEVICE_NAMES[job.options?.device] && job.options.device !== 'mac' ? `${step.label} · ${DEVICE_NAMES[job.options.device]}` : step.label}</strong>
+      {job.steps.map((step, index) => {
+        const title = step.id === 'embellish' && job.options?.arranger !== 'rules'
+          ? `加花模型挑选 · ${MODEL_NAMES[job.options?.arranger] || job.options?.arranger}`
+          : step.id === 'transcribe' && DEVICE_NAMES[job.options?.device] && job.options.device !== 'mac'
+            ? `${step.label} · ${DEVICE_NAMES[job.options.device]}`
+            : step.label;
+        const badge = step.state === 'running' && step.progress > 0
+          ? `${Math.round(step.progress * 100)}%`
+          : (STEP_STATE_LABEL[step.state] || '');
+        return <li key={step.id} className={`wb-step state-${step.state}`}>
+          <div className="wb-step-head">
+            <span className="wb-step-num">{String(index + 1).padStart(2, '0')}</span>
+            <StepIcon state={step.state} size={17}/>
+            <strong>{title}</strong>
+            {badge && <span className={`wb-step-badge state-${step.state}`}>{badge}</span>}
+          </div>
           {step.detail && <small>{step.detail}</small>}
-          {step.state === 'running' && <span className="wb-bar"><i style={{width: `${Math.round(step.progress * 100)}%`}}/></span>}</div>
-      </li>)}
+          {step.state === 'running' && <span className="wb-bar"><i style={{width: `${Math.round(step.progress * 100)}%`}}/></span>}
+        </li>;
+      })}
     </ol>
     {job.error && <p className="wb-error" role="alert"><Warning size={16}/>{job.error}</p>}
   </section>;
