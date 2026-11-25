@@ -1,13 +1,14 @@
 import { MotionPresence } from './Motion.jsx';
 import React, { useEffect, useRef, useState } from 'react';
-import { onIdTokenChanged, updateProfile, setPersistence, browserLocalPersistence, browserSessionPersistence } from 'firebase/auth';
-import { auth, ensureVisitor, readGuestState, signInProvider, signOutAccount, resumeAccountData, saveAccountProfile, accountBindingService, signInPassword, registerPassword, resetLoginPassword } from './firebase.js';
+import { onIdTokenChanged, updateProfile } from 'firebase/auth';
+import { auth, ensureVisitor, readGuestState, signInProvider, signOutAccount, resumeAccountData, saveAccountProfile, accountBindingService, signInPassword, registerPassword, resetLoginPassword, setLoginPersistence } from './firebase.js';
 import { flushCloudStates } from './cloud-stores.js';
 import { AuthDialog } from './AuthDialog.jsx';
 import { AccountSettings } from './AccountSettings.jsx';
 import './auth.css';
 
 import { readProfileAvatar, saveProfileEdits } from './profile-editor.js';
+import { loadCatalog } from './useCatalog.js';
 import { AccountContext } from './account-context.js';
 export { useAccount } from './account-context.js';
 
@@ -46,6 +47,14 @@ export function AuthProvider({ children }) {
     if (!value) ensureVisitor().catch(() => setReady(true));
   }), []);
 
+  const lastCatalogIdentity = useRef(null);
+  useEffect(() => {
+    const key = user ? `${user.uid}:${Boolean(user.isAnonymous)}` : '';
+    if (!key) return;
+    if (lastCatalogIdentity.current && lastCatalogIdentity.current !== key) void loadCatalog();
+    lastCatalogIdentity.current = key;
+  }, [user?.uid, user?.isAnonymous]);
+
   useEffect(() => {
     if (user && !user.isAnonymous) resumeAccountData(user).catch(value => { setError(value); setOpened(true); });
   }, [user?.uid, user?.isAnonymous]);
@@ -54,11 +63,13 @@ export function AuthProvider({ children }) {
     setBusy(true); setError(null);
     try {
       if (mode === 'register' && auth.currentUser && !auth.currentUser.isAnonymous) throw Object.assign(new Error(), { code: 'auth/already-signed-in' });
-      const result = await signInProvider(provider, async uid => {
+      // Queue the storage choice first and open the popup in the original click.
+      const persistence = setLoginPersistence(remember);
+      const signIn = signInProvider(provider, async uid => {
         if (!await flushCloudStates(uid)) throw Object.assign(new Error(), { code: 'auth/guest-sync-pending' });
         return readGuestState(uid);
       });
-      await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence);
+      const [result] = await Promise.all([signIn, persistence]);
       setUser(result.user); closeLogin();
       if (result.changedUid) window.location.reload();
     } catch (value) { setUser(auth.currentUser); setError(value); }
@@ -67,11 +78,11 @@ export function AuthProvider({ children }) {
   const loginPassword = async (email, password, remember = true) => {
     setBusy(true); setError(null);
     try {
+      await setLoginPersistence(remember);
       const result = await signInPassword(email, password, async uid => {
         if (!await flushCloudStates(uid)) throw Object.assign(new Error(), {code:'auth/guest-sync-pending'});
         return readGuestState(uid);
       });
-      await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence);
       setUser(result.user); closeLogin();
       if (result.changedUid) window.location.reload();
     } catch (value) { setUser(auth.currentUser); setError(value); }
@@ -82,7 +93,7 @@ export function AuthProvider({ children }) {
     try {
       const result = await registerPassword(email, password, async uid => {
         if (!await flushCloudStates(uid)) throw Object.assign(new Error(), { code: 'auth/guest-sync-pending' });
-        await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence);
+        await setLoginPersistence(remember);
       });
       setUser(result.user); closeLogin();
     } catch (value) { setUser(auth.currentUser); setError(value); }

@@ -53,6 +53,15 @@ def test_publish_creates_searchable_song_with_cover_and_credits(client):
     assert 'published_by' not in song['source']
     version = next(item for item in catalog['versions'] if item['id'] == result['arrangement_id'])
     assert version['author'] == '小雨' and version['sheet'] == 'workbench-tab' and version['demo'] is False
+    assert version['owned'] is False
+
+    alice_catalog = client.get(BASE+'/catalog', headers=ALICE).json()
+    alice_version = next(item for item in alice_catalog['versions'] if item['id'] == result['arrangement_id'])
+    assert alice_version['owned'] is True
+
+    bob_catalog = client.get(BASE+'/catalog', headers=BOB).json()
+    bob_version = next(item for item in bob_catalog['versions'] if item['id'] == result['arrangement_id'])
+    assert bob_version['owned'] is False
 
     for term in ('123木頭人', '吳映潔', '福茂', '小雨', '某作曲人', '六线谱'):
         found = client.get(BASE+'/songs', params={'q': term}).json()['items']
