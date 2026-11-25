@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from . import jobs, media, remote
-from .embellish import MODEL, MODELS
+from .embellish import MODEL, MODELS, EmbellishError
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -153,7 +153,36 @@ def read_result(job_id: str):
     job = get_job(job_id)
     if job['state'] != 'done':
         raise HTTPException(409, '任务还没有完成。')
-    return jobs.result(app.state.store, job_id)
+    out = jobs.result(app.state.store, job_id)
+    out['embellishments'] = jobs.embellishment_options(app.state.store.folder(job_id), relay_keys())
+    return out
+
+
+@app.get('/api/workbench/jobs/{job_id}/embellishments/{variant}')
+def read_embellishment(job_id: str, variant: str):
+    if get_job(job_id)['state'] != 'done':
+        raise HTTPException(409, '任务还没有完成。')
+    out = jobs.embellishment_version(app.state.store.folder(job_id), variant)
+    if out is None:
+        raise HTTPException(404, '这个加花版本还没有生成。')
+    return out
+
+
+@app.post('/api/workbench/jobs/{job_id}/embellishments/{model}')
+def make_embellishment(job_id: str, model: str):
+    """Ask another arranging model to choose embellishments for this finished tab (one relay call, then cached)."""
+    job = get_job(job_id)
+    if job['state'] != 'done':
+        raise HTTPException(409, '任务还没有完成。')
+    if model not in MODELS:
+        raise HTTPException(404, '没有这个加花模型。')
+    try:
+        return jobs.embellish_with_model(app.state.store, job, model, relay_keys())
+    except jobs.EmbellishmentUnavailable as exc:
+        raise HTTPException(409, str(exc)) from None
+    except EmbellishError as exc:
+        raise HTTPException(502, str(exc)) from None
+
 
 
 @app.get('/api/workbench/jobs/{job_id}/accompaniment')

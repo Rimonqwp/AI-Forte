@@ -144,6 +144,7 @@ function Summary({result}) {
     kinds[candidate.kind].kept += candidate.kept ? 1 : 0;
   }
   const model = embellish.status === 'model';
+  const bare = embellish.status === 'none';
   return <section className="wb-summary glass-panel" aria-labelledby="wb-summary-heading">
     <div className="wb-section-heading"><h2 id="wb-summary-heading"><CheckCircle size={24}/>转换结果</h2>
       <span className={`wb-check ${check.problems.length ? 'bad' : 'good'}`}>{check.problems.length ? <Warning size={16}/> : <CheckCircle size={16} weight="fill"/>}
@@ -172,11 +173,12 @@ function Summary({result}) {
     {analysis.piano_cleanup && <p className="wb-note">钢琴保守纠错：修正 {analysis.piano_cleanup.corrected_notes ?? 0} 个音，移除 {analysis.piano_cleanup.removed_notes ?? 0} 个疑似多余音，保留 {analysis.piano_cleanup.uncertain_notes ?? 0} 个不确定音。</p>}
     {tab.melody_info?.octave_shift ? <p className="wb-note">人声旋律整体{tab.melody_info.octave_shift > 0 ? '升高' : '降低'}一个八度，好让旋律落在低音之上。</p> : null}
     <div className={`wb-ai ${model ? '' : 'is-fallback'}`}>
-      <h3><Robot size={20}/>{model ? `${MODEL_NAMES[embellish.model] || embellish.model} 的加花思路` : '加花说明'}</h3>
+      <h3><Robot size={20}/>{model ? `${MODEL_NAMES[embellish.model] || embellish.model} 的加花思路` : bare ? '不加花的版本' : '加花说明'}</h3>
       {model ? <>
         <p>{embellish.summary}</p>
         {embellish.sections?.length > 0 && <ul>{embellish.sections.map(section => <li key={section.bars.join('-')}><strong>第 {section.bars[0]}–{section.bars[1]} 小节</strong>{section.note}</li>)}</ul>}
-      </> : <p>{job.options?.arranger === 'rules' ? '这次选择了仅规则加花，没有调用加花模型；' : (embellish.error || '没有调用加花模型；')}所有通过检查的规则加花都保留在谱里。</p>}
+      </> : bare ? <p>只保留旋律、低音和内声部的基础指法，去掉了泛音、击勾弦、滑弦、揉弦和装饰音，方便对照加花前后的差别。</p>
+        : <p>{job.options?.arranger === 'rules' || embellish.model === null ? '这个版本没有调用加花模型；' : (embellish.error || '没有调用加花模型；')}所有通过检查的规则加花都保留在谱里。</p>}
       {embellish.restored?.length > 0 && <p className="wb-note">为了通过可弹性检查，自动恢复了 {embellish.restored.length} 个模型没有选的加花。</p>}
       <div className="wb-kinds">{Object.entries(kinds).map(([kind, count]) => <span key={kind}><b>{TECH_LABEL[kind]}</b>{count.kept}/{count.total}</span>)}</div>
     </div>
@@ -317,6 +319,8 @@ export default function Workbench({hash}) {
   const [result, setResult] = useState(null);
   const [published, setPublished] = useState(null);
   const [recent, setRecent] = useState([]);
+  const [variant, setVariant] = useState({job: null, id: 'final', data: null, busy: null, error: ''});
+  const resultJob = useRef(null);
   const [saved] = useCloudState('favorites', []);
   const [checkins, setCheckins] = useCloudState('checkins', []);
   const resultRef = useRef(null);
@@ -392,10 +396,34 @@ export default function Workbench({hash}) {
 
   useEffect(() => { if (result) requestAnimationFrame(() => resultRef.current?.scrollIntoView({behavior: 'smooth', block: 'start'})); }, [result?.job?.id]);
 
+  // The embellishment version on show: the job's own result unless another one was picked for this job.
+  const picked = result && variant.job === result.job.id ? variant : null;
+  const shown = useMemo(() => result && (picked?.data || {tab: result.tab, check: result.check, embellish: result.embellish}),
+    [result, picked?.data]);
+  useEffect(() => { resultJob.current = result?.job.id ?? null; }, [result]);
+  const chooseEmbellishment = async id => {
+    const jobAt = result.job.id;
+    const option = result.embellishments?.find(item => item.id === id);
+    if (id === 'final') { setVariant({job: jobAt, id, data: null, busy: null, error: ''}); return; }
+    setVariant(current => ({...(current.job === jobAt ? current : {id: 'final', data: null}), job: jobAt, busy: option, error: ''}));
+    try {
+      // A model version that is not ready yet is generated once on the server, then read like the others.
+      const data = await workbenchRequest(`/jobs/${jobAt}/embellishments/${encodeURIComponent(id)}`, option?.ready ? {} : {method: 'POST'});
+      if (resultJob.current !== jobAt) return;
+      if (!option?.ready) {
+        setResult(current => current?.job.id !== jobAt ? current
+          : {...current, embellishments: current.embellishments.map(item => item.id === id ? {...item, ready: true} : item)});
+      }
+      setVariant({job: jobAt, id, data, busy: null, error: ''});
+    } catch (error) {
+      if (resultJob.current === jobAt) setVariant(current => ({...current, busy: null, error: error.message}));
+    }
+  };
+
   const marks = useMemo(() => {
     if (!result) return null;
     const map = new Map();
-    for (const candidate of result.embellish.candidates) {
+    for (const candidate of shown.embellish.candidates) {
       if (!candidate.kept) continue;
       for (const index of candidate.events) {
         const event = result.rules_tab.events[index];
@@ -403,7 +431,7 @@ export default function Workbench({hash}) {
       }
     }
     return map;
-  }, [result]);
+  }, [result, shown]);
 
   const openJob = id => { setVideo(null); setResult(null); setPublished(null); setJob(null); setJobId(id); setHashQuietly('job=' + id); };
   const cancel = () => workbenchRequest(`/jobs/${jobId}/cancel`, {method: 'POST'}).catch(error => setVideoState({busy: false, error: error.message}));
@@ -448,10 +476,12 @@ export default function Workbench({hash}) {
         {!result && <VersionSwitcher job={job} jobs={recent} onOpen={openJob}/>}
         {result && <div ref={resultRef} className="wb-result">
           <VersionSwitcher job={job} jobs={result.versions || recent} onOpen={openJob}/>
-          <Summary result={result}/>
+          <Summary result={{...result, ...shown}}/>
           <section className="wb-tab glass-panel" aria-labelledby="wb-tab-heading">
             <h2 id="wb-tab-heading"><Guitar size={24}/>六线谱预览 <small>点击小节跳播，按住拖动可选段试听</small></h2>
-            <TabSheet key={result.job.id} jobId={result.job.id} tab={result.tab} marks={marks} audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} title={result.video.suggestion?.title}/>
+            <TabSheet key={result.job.id} jobId={result.job.id} tab={shown.tab} marks={marks}
+              embellishment={result.embellishments?.length > 1 ? {options: result.embellishments, value: picked?.id || 'final',
+                busy: picked?.busy, error: picked?.error, onChange: chooseEmbellishment} : null} audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} title={result.video.suggestion?.title}/>
           </section>
           <Downloads jobId={result.job.id} files={result.files}/>
           {published ? <section className="wb-published glass-panel" role="status"><CheckCircle size={30} weight="fill"/><div><h2>已发布到曲库</h2><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份六线谱。</p></div>
