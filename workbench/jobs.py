@@ -125,7 +125,7 @@ class Store:
 
     def list(self, limit=20, owner_uid=None):
         jobs = [read_json(p/'job.json') for p in self.root.iterdir() if (p/'job.json').exists()]
-        jobs = [j for j in jobs if j and (owner_uid is None or j.get('owner_uid') == owner_uid)]
+        jobs = [j for j in jobs if j and (owner_uid is None or j.get('owner_uid') in (owner_uid, None))]
         jobs.sort(key=lambda j: -j['created_at'])
         return jobs[:limit]
 
