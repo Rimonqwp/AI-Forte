@@ -363,9 +363,19 @@ def test_each_model_reads_its_own_relay_key_from_env(monkeypatch, tmp_path):
     env = tmp_path/'.env'
     monkeypatch.setattr(main, 'ENV', env)
     monkeypatch.setenv('WORKBENCH_GEMINI_KEY', 'gemini-secret')
-    assert main.relay_keys() == {'claude-opus-5-5': None, 'gemini-4-argon': 'gemini-secret'}
+    assert main.relay_keys() == {
+        'claude-opus-5-5': None,
+        'gemini-4-argon': 'gemini-secret',
+        'gemini-4-carbon': 'gemini-secret',
+        'gemini-4-hydrogen': 'gemini-secret',
+    }
     monkeypatch.setenv('WORKBENCH_RELAY_KEY', 'shared-secret')
-    assert main.relay_keys() == {'claude-opus-5-5': 'shared-secret', 'gemini-4-argon': 'gemini-secret'}
+    assert main.relay_keys() == {
+        'claude-opus-5-5': 'shared-secret',
+        'gemini-4-argon': 'gemini-secret',
+        'gemini-4-carbon': 'gemini-secret',
+        'gemini-4-hydrogen': 'gemini-secret',
+    }
     monkeypatch.setenv('WORKBENCH_OPUS_KEY', 'opus-secret')
     assert main.relay_keys()['claude-opus-5-5'] == 'opus-secret'
 
@@ -379,7 +389,13 @@ def test_each_model_reads_its_own_relay_key_from_env(monkeypatch, tmp_path):
     with TestClient(main.app) as client:
         body = client.get('/api/workbench/health')
         flags = {a['id']: (a['key'], a['key_env']) for a in body.json()['arrangers']}
-        assert flags == {'claude-opus-5-5': (False, 'WORKBENCH_OPUS_KEY'), 'gemini-4-argon': (True, 'WORKBENCH_GEMINI_KEY'), 'rules': (False, None)}
+        assert flags == {
+            'claude-opus-5-5': (False, 'WORKBENCH_OPUS_KEY'),
+            'gemini-4-argon': (True, 'WORKBENCH_GEMINI_KEY'),
+            'gemini-4-carbon': (True, 'WORKBENCH_GEMINI_KEY'),
+            'gemini-4-hydrogen': (True, 'WORKBENCH_GEMINI_KEY'),
+            'rules': (False, None),
+        }
         assert 'secret' not in body.text
         env.write_text('# saved while the workbench runs\nWORKBENCH_OPUS_KEY="opus-from-file"\n', encoding='utf-8')
         assert client.get('/api/workbench/health').json()['arrangers'][0]['key']  # No restart needed.

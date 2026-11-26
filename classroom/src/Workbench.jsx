@@ -377,7 +377,9 @@ function ModelComparison({group, current, onSelect, busy, error, embellishment})
           options={embellishment.options.map(option => {
             const name = option.label.replace(/ 加花$/, '');
             return {value: option.id, disabled: !option.ready && !option.key,
-              label: option.ready ? name : `${name}（${option.key ? '选择后生成' : '缺少密钥'}）`};
+              status: option.ready ? 'ready' : option.key ? 'pending' : 'unavailable',
+              title: option.ready ? '已生成' : option.key ? '未生成' : '缺少密钥',
+              label: option.ready || option.key ? name : `${name}（缺少密钥）`};
           })}/>
         {embellishment.busy && <span className="tab-embellish-note" role="status">
           <CircleNotch size={14} className="wb-spin"/>{embellishment.busy.ready ? '正在载入…' : `正在请 ${embellishment.busy.label.replace(/ 加花$/, '')} 挑选加花，约需一分钟…`}</span>}
