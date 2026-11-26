@@ -229,6 +229,57 @@ def read_accompaniment(job_id: str, style: Literal['auto', 'strum', 'arpeggio'] 
     return tab
 
 
+class EditedNote(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    step: int = Field(ge=0, le=200_000)
+    string: int = Field(ge=1, le=6)
+    fret: int = Field(ge=0, le=24)
+    steps: int = Field(ge=1, le=64)
+    pitch: int | None = Field(default=None, ge=0, le=127)
+    role: Literal['melody', 'bass', 'fill', 'ornament']
+    source: str | None = Field(default=None, max_length=40)
+    tech: Literal['hammer', 'pull', 'slide', 'harmonic'] | None = None
+    vibrato: bool = False
+    strum: Literal['down', 'up'] | None = None
+    strum_order: int | None = Field(default=None, ge=0, le=5)
+    strum_steps: float | None = Field(default=None, gt=0, le=4)
+    manual: bool = True
+
+
+class TabEdits(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    remove: list[str] = Field(default_factory=list, max_length=20_000)
+    add: list[EditedNote] = Field(default_factory=list, max_length=20_000)
+
+
+def edit_folder(job_id, variant):
+    if get_job(job_id)['state'] != 'done':
+        raise HTTPException(409, '任务还没有完成。')
+    if not jobs.edit_variant_ok(variant):
+        raise HTTPException(404, '没有这个加花版本。')
+    return app.state.store.folder(job_id)
+
+
+@app.get('/api/workbench/jobs/{job_id}/edits/{variant}')
+def read_edits(job_id: str, variant: str):
+    return jobs.read_edits(edit_folder(job_id, variant), variant)
+
+
+@app.put('/api/workbench/jobs/{job_id}/edits/{variant}')
+def save_edits(job_id: str, variant: str, body: TabEdits):
+    folder = edit_folder(job_id, variant)
+    slots = [slot for slot in body.remove if slot.count(':') == 1 and all(part.isdigit() for part in slot.split(':'))]
+    if len(slots) != len(body.remove):
+        raise HTTPException(422, '删除的音符位置格式不对。')
+    taken = set()
+    for note in body.add:
+        if (note.step, note.string) in taken:
+            raise HTTPException(422, f'第 {note.step // 16 + 1} 小节同一根弦的同一位置有两个音。')
+        taken.add((note.step, note.string))
+    edits = {'remove': sorted(set(slots)), 'add': [note.model_dump() for note in sorted(body.add, key=lambda n: (n.step, n.string))]}
+    return jobs.save_edits(folder, variant, edits)
+
+
 @app.post('/api/workbench/jobs/{job_id}/cancel')
 def cancel(job_id: str):
     job = get_job(job_id)
