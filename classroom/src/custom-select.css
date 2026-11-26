@@ -1,13 +1,17 @@
 .custom-select{display:inline-flex;min-width:0;max-width:100%;vertical-align:middle}
 .custom-select .custom-select-trigger{display:inline-flex;align-items:center;justify-content:space-between;gap:12px;width:100%;min-width:0;min-height:32px;padding:6px 12px;border:1px solid #e3c7b4;border-radius:16px;background:#fffaf3;color:#704936;font:inherit;font-size:13px;line-height:1.5;text-align:left;cursor:pointer;box-shadow:none}
-.custom-select-trigger>span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.custom-select-trigger>span{display:inline-flex;align-items:center;gap:7px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.custom-select-status{display:inline-block;width:7px;height:7px;border-radius:50%;flex-shrink:0}
+.custom-select-status.is-ready{background:#5a8f54;box-shadow:0 0 0 2px #5a8f5426}
+.custom-select-status.is-pending{border:1.5px solid #b8967f;background:transparent}
+.custom-select-status.is-unavailable{border:1.5px dashed #c4aea0;background:transparent;opacity:.7}
 .custom-select .custom-select-trigger>svg{position:static;color:#bd7359;flex-shrink:0;pointer-events:none}
 .custom-select .custom-select-trigger:hover,.custom-select .custom-select-trigger[aria-expanded=true]{border-color:#c48e70;background:#fff4e8}
 .custom-select .custom-select-trigger:focus-visible{outline:2px solid #b57d63;outline-offset:3px}
 .custom-select-trigger:disabled{opacity:.5;cursor:default}
 .custom-select-menu{position:fixed;inset:auto;margin:0;padding:5px;display:grid;gap:3px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;border:1px solid #e3c7b4;border-radius:13px;background:#fffcf7;color:#704936;box-shadow:0 10px 30px #70452c29;font:500 13px/1.5 'PingFang SC','Microsoft YaHei',sans-serif;z-index:1000;box-sizing:border-box}
 .custom-select-menu .custom-select-option{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:36px;width:100%;padding:8px 10px;border:0;border-radius:8px;background:transparent;color:inherit;font:inherit;text-align:left;white-space:normal;cursor:pointer}
-.custom-select-option>span{min-width:0;overflow-wrap:anywhere}
+.custom-select-option>span{display:inline-flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere}
 .custom-select-menu .custom-select-option[aria-selected=true]{background:#f8e8d9;color:#96543c;font-weight:600}
 .custom-select-menu .custom-select-option.is-active,.custom-select-menu .custom-select-option:hover{background:#ffeddf;color:#854831}
 .custom-select-option:disabled{opacity:.45;cursor:default}

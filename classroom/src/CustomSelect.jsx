@@ -109,9 +109,9 @@ export function CustomSelect({ id, label, options, value, defaultValue, onChange
         if (!open) expand();
         if (match !== undefined) setActive(match);
       }
-    }}><span>{selected?.label ?? placeholder}</span><CaretDown size={14} aria-hidden="true"/></button>
+    }}><span>{selected?.status && <i className={`custom-select-status is-${selected.status}`} aria-hidden="true"/>}{selected?.label ?? placeholder}</span><CaretDown size={14} aria-hidden="true"/></button>
     {presence.present && <span data-motion="menu" data-motion-state={closing ? 'exit' : presence.phase} inert={closing} aria-hidden={closing || undefined} ref={panel} id={`${controlId}-options`} popover="manual" role="listbox" aria-label={label} className={`custom-select-menu ${className}`} onPointerDown={event => event.preventDefault()} onClick={event => { event.preventDefault(); event.stopPropagation(); }}>
-      {items.map((item, index) => <button key={item.value} id={`${controlId}-option-${index}`} type="button" role="option" tabIndex={-1} data-index={index} aria-selected={item.value === selectedValue} disabled={item.disabled} className={`custom-select-option ${active === index ? 'is-active' : ''}`} onPointerMove={() => !item.disabled && setActive(index)} onClick={() => choose(index)}><span>{item.label}</span>{item.value === selectedValue && <Check size={16} aria-hidden="true"/>}</button>)}
+      {items.map((item, index) => <button key={item.value} id={`${controlId}-option-${index}`} type="button" role="option" tabIndex={-1} data-index={index} aria-selected={item.value === selectedValue} disabled={item.disabled} title={item.title} className={`custom-select-option ${active === index ? 'is-active' : ''}`} onPointerMove={() => !item.disabled && setActive(index)} onClick={() => choose(index)}><span>{item.status && <i className={`custom-select-status is-${item.status}`} aria-hidden="true"/>}{item.label}</span>{item.value === selectedValue && <Check size={16} aria-hidden="true"/>}</button>)}
     </span>}
   </span>;
 }

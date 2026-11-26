@@ -37,8 +37,10 @@ def finished_job(folder, *, keep_state=True):
 def test_every_job_switches_between_its_own_model_all_rules_and_no_embellishment(tmp_path):
     state = finished_job(tmp_path)
     options = jobs.embellishment_options(tmp_path, {OWN: 'k', OTHER: None})
-    assert [(o['id'], o['ready']) for o in options] == [('final', True), (OTHER, False), ('rules', True), ('plain', True)]
+    others = [(m, False) for m in embellish.MODELS if m != OWN]
+    assert [(o['id'], o['ready']) for o in options] == [('final', True), *others, ('rules', True), ('plain', True)]
     assert options[0]['label'] == 'Claude Opus 5.5 加花' and options[1]['key'] is False
+    assert {'gemini-4-carbon', 'gemini-4-hydrogen'} <= set(embellish.MODELS)
 
     plain = jobs.embellishment_version(tmp_path, 'plain')
     assert plain['embellish']['status'] == 'none' and not any(c['kept'] for c in plain['embellish']['candidates'])

@@ -19,6 +19,10 @@ MODELS = {
                         'endpoint': os.environ.get('WORKBENCH_OPUS_ENDPOINT', 'https://happyapi.org/v1/chat/completions')},
     'gemini-4-argon': {'label': 'Gemini 4 Argon', 'key_env': 'WORKBENCH_GEMINI_KEY',
                        'endpoint': os.environ.get('WORKBENCH_GEMINI_ENDPOINT', 'https://cn.happyapi.org/v1/chat/completions')},
+    'gemini-4-carbon': {'label': 'Gemini 4 Carbon', 'key_env': 'WORKBENCH_GEMINI_KEY',
+                        'endpoint': os.environ.get('WORKBENCH_GEMINI_ENDPOINT', 'https://cn.happyapi.org/v1/chat/completions')},
+    'gemini-4-hydrogen': {'label': 'Gemini 4 Hydrogen', 'key_env': 'WORKBENCH_GEMINI_KEY',
+                          'endpoint': os.environ.get('WORKBENCH_GEMINI_ENDPOINT', 'https://cn.happyapi.org/v1/chat/completions')},
 }
 ENDPOINT = MODELS[MODEL]['endpoint']
 SYSTEM = (Path(__file__).parent/'prompts'/'embellish.txt').read_text(encoding='utf-8').strip()
