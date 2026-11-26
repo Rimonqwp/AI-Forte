@@ -110,3 +110,5 @@ def test_create_dettato_via_api_queues_all_melody_sources(tmp_path, monkeypatch)
         assert saved['owner_name'] == '测试用户'
     assert len(client.get('/api/workbench/jobs?limit=50&owner_uid=user-42').json()['items']) == 4
     assert client.get('/api/workbench/jobs?limit=50&owner_uid=other-user').json()['items'] == []
+    legacy_local = jobs.new_job(store, {'video_id': 'legacy-vid'}, {'arranger': 'rules'})
+    assert [j['id'] for j in client.get('/api/workbench/jobs?limit=50&owner_uid=other-user').json()['items']] == [legacy_local['id']]
