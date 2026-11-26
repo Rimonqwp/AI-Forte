@@ -44,7 +44,8 @@ export function CustomSelect({ id, label, options, value, defaultValue, onChange
       const bottomEdge = topEdge + (viewport?.height || window.innerHeight) - 24;
       const below = bottomEdge - rect.bottom - 6, above = rect.top - topEdge - 6;
       const upward = below < Math.min(popup.scrollHeight, 280) && above > below;
-      const width = Math.min(Math.max(rect.width, 176), rightEdge - leftEdge);
+      popup.style.width = '';
+      const width = Math.min(Math.max(rect.width, popup.scrollWidth, 176), rightEdge - leftEdge);
       popup.style.width = `${width}px`;
       popup.style.maxHeight = `${Math.max(40, Math.min(280, upward ? above : below))}px`;
       popup.style.left = `${Math.max(leftEdge, Math.min(rect.left, rightEdge - width))}px`;
