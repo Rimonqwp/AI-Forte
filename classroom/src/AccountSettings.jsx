@@ -18,6 +18,7 @@ import { usePlaylists, useMediaFavorites } from './favorites-store.js';
 import { favoriteEntries, favoriteFolders } from './favorite-folders.js';
 import { useCatalog } from './useCatalog.js';
 import { buildMyScores } from './my-scores.js';
+import { useWorkbenchJobs } from './useWorkbenchJobs.js';
 
 const sections = [
   { id: 'profile', title: '账号资料', icon: UserCircle, group: '用户设定' },
@@ -44,7 +45,8 @@ export function AccountSettings({ user, onClose, returnFocus, onSaveProfile, bin
   const [arrangements] = useCloudState('practice-favorites', [], 'classroom.practice.saved');
   const [recent] = useScoreHistory(user.uid, 'recent');
   const [practiced] = useScoreHistory(user.uid, 'practiced');
-  const myScores = buildMyScores({ songs: songCatalog, versions, arrangements, practiced });
+  const workbenchJobs = useWorkbenchJobs(user?.isAnonymous ? null : user?.uid);
+  const myScores = buildMyScores({ songs: songCatalog, versions, arrangements, practiced, workbenchJobs });
   const counts = { favorites: entries.length, scores: myScores.all.length, recent: recent.length };
   const [section, setSection] = useState(() => sections.some(item => item.id === initialSection) ? initialSection : 'profile');
   close.current = onClose;
@@ -157,7 +159,7 @@ export function AccountSettings({ user, onClose, returnFocus, onSaveProfile, bin
             <div className="settings-page-heading"><h2>{tr(current.title)}</h2>
             <p className="settings-description">{tr(section === 'favorites' ? '喜欢的歌曲，随时回来继续练习。' : section === 'scores' ? '收藏编配、重拾练习，让你的乐谱井井有条。' : section === 'recent' ? '找回刚刚听见、看过的旋律。' : section === 'profile' ? '让音乐伙伴认识你。' : section === 'security' ? '查看当前会话与此浏览器保存的成功登录记录。' : '选择你习惯的语言，让每一次练习更自在。')}</p>{section === 'profile' && <img className="settings-profile-art" src={import.meta.env.BASE_URL + 'assets/account-settings/score-sprout.png'} alt="" aria-hidden="true"/>}</div>
             {section === 'favorites' && <FavoritesLibrary collections={{ score: favorites, video: videos, course: courses, work: works }} setCollections={{ score: setFavorites, video: setVideos, course: setCourses, work: setWorks }} entries={entries} folders={folders} playlists={playlists} setPlaylists={setPlaylists} active={favoriteFolder} setActive={selectFavoriteFolder} editor={playlistEditor} setEditor={setPlaylistEditor} onClose={onClose}/>}
-            {['scores', 'recent'].includes(section) && <SettingsLibrary key={section} section={section} user={user} onClose={onClose}/>}
+            {['scores', 'recent'].includes(section) && <SettingsLibrary key={section} section={section} user={user} workbenchJobs={workbenchJobs} onClose={onClose}/>}
             {section === 'profile' && <div className="profile-editor" aria-busy={saving || readingPhoto}>
               <div className="profile-avatar-row">
                 <button type="button" className="profile-avatar-trigger" aria-label={tr('更换头像')} title={`${tr('更换头像')} · ${tr('支持 JPG、PNG，最大 5 MB')} · ${tr('头像仅保存在当前浏览器，按账号分别保存。')}`} disabled={saving || bindingBusy || readingPhoto} onClick={() => fileInput.current?.click()}>
