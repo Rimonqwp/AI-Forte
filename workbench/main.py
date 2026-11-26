@@ -5,6 +5,7 @@ Listens on this machine only. Each embellishment model has its own relay key in 
 WORKBENCH_GEMINI_KEY; WORKBENCH_RELAY_KEY is the fallback for both), or the page sends one for one job.
 Keys are never written to disk by this service or returned by it.
 """
+import importlib.util
 import os
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -73,18 +74,20 @@ def health():
             'arrangers': [{'id': k, 'label': v, 'default': k == MODEL, 'key': bool(keys.get(k)), 'key_env': MODELS.get(k, {}).get('key_env')}
                           for k, v in jobs.ARRANGERS.items()],
             'instruments': [{'id': k, 'label': v} for k, v in jobs.INSTRUMENTS.items()],
-            'transcriber': 'muscriptor-large', 'devices': devices()}
+            'transcriber': 'muscriptor-large', 'transcribers': jobs.TRANSCRIBERS, 'devices': devices()}
 
 
 def devices():
-    items = [{'id': 'mac', 'label': jobs.DEVICES['mac'], 'available': jobs.WEIGHTS.exists(), 'default': True,
-              'detail': 'Apple MPS · 在这台 Mac 上运行' if jobs.WEIGHTS.exists() else '找不到 MuScriptor 权重'}]
+    local_models = (['muscriptor-large'] if jobs.WEIGHTS.exists() else []) + (['dettato'] if importlib.util.find_spec('dettato') else [])
+    items = [{'id': 'mac', 'label': jobs.DEVICES['mac'], 'available': bool(local_models), 'default': True,
+              'transcribers': local_models, 'detail': 'MuScriptor 使用 Apple MPS，Dettato 使用 CPU'}]
     for target in remote.TARGETS:
         found = remote.find(target, wait=False)
         if target in ('cloud', 'gcp') and not remote.config(target):
             continue  # Offered only once WORKBENCH_CLOUD_SSH / WORKBENCH_GCP_JOB is set.
         items.append({'id': target, 'label': jobs.DEVICES[target], 'available': found['available'], 'default': False,
-                      'detail': found['detail'], 'device': (found.get('device') or {}).get('name')})
+                      'detail': found['detail'], 'device': (found.get('device') or {}).get('name'),
+                      'transcribers': found.get('transcribers', ['muscriptor-large'])})
     return items
 
 
@@ -105,7 +108,11 @@ class JobRequest(BaseModel):
     arranger: str = MODEL
     device: str = 'mac'
     model_review: bool = True
+    transcriber: Literal['muscriptor-large', 'dettato', 'both'] = 'muscriptor-large'
+    dettato_input: Literal['vocal', 'mix', 'mix-refined', 'vocal-refined'] = 'vocal'
     relay_key: str | None = Field(default=None, max_length=300)
+    owner_uid: str | None = Field(default=None, max_length=128)
+    owner_name: str | None = Field(default=None, max_length=120)
 
 
 @app.post('/api/workbench/jobs', status_code=201)
@@ -116,8 +123,13 @@ def create(body: JobRequest):
         raise HTTPException(422, '不支持的加花模型。')
     if body.device not in jobs.DEVICES:
         raise HTTPException(422, '不支持的转录设备。')
-    if body.device in remote.TARGETS and not (found := remote.find(body.device, max_age=0))['available']:
-        raise HTTPException(422, f"{remote.LABELS[body.device]}不可用：{found['detail']}")
+    selected = list(jobs.TRANSCRIBERS) if body.transcriber == 'both' else [body.transcriber]
+    if body.device in remote.TARGETS:
+        found = remote.find(body.device, max_age=0)
+        if not found['available']:
+            raise HTTPException(422, f"{remote.LABELS[body.device]}不可用：{found['detail']}")
+        if any(m not in found.get('transcribers', ['muscriptor-large']) for m in selected):
+            raise HTTPException(422, '所选设备未安装所需的转录模型。')
     try:
         info = media.fetch_info(body.url)
     except media.MediaError as exc:
@@ -125,15 +137,22 @@ def create(body: JobRequest):
     if not info['allowed']:
         raise HTTPException(422, info['reason'] or '这个视频不能转换。')
     job = jobs.new_job(app.state.store, info, {'instrument': body.instrument, 'arranger': body.arranger,
-                                               'transcriber': 'muscriptor-large', 'device': body.device,
-                                               'model_review': body.model_review})
+                                               'transcriber': selected[0], 'device': body.device,
+                                               'model_review': body.model_review, 'dettato_input': body.dettato_input},
+                       owner_uid=body.owner_uid or None, owner_name=body.owner_name or None)
     app.state.runner.submit(job['id'], body.relay_key)
+    if len(selected) == 2:
+        jobs.queue_model(app.state.runner, job, selected[1], body.relay_key)
+    if 'dettato' in selected:
+        for mode in jobs.DETTATO_INPUTS:
+            if mode != body.dettato_input:
+                jobs.queue_model(app.state.runner, job, 'dettato', body.relay_key, input_mode=mode)
     return job
 
 
 @app.get('/api/workbench/jobs')
-def list_jobs(limit: int = Query(12, ge=1, le=50)):
-    return {'items': app.state.store.list(limit)}
+def list_jobs(limit: int = Query(12, ge=1, le=200), owner_uid: str | None = Query(default=None, max_length=128)):
+    return {'items': app.state.store.list(limit, owner_uid=owner_uid)}
 
 
 def get_job(job_id):
@@ -145,7 +164,23 @@ def get_job(job_id):
 
 @app.get('/api/workbench/jobs/{job_id}')
 def read(job_id: str):
-    return get_job(job_id)
+    job = get_job(job_id)
+    return dict(job, comparison=jobs.comparison(app.state.store, job))
+
+
+@app.get('/api/workbench/jobs/{job_id}/models')
+def model_states(job_id: str):
+    return jobs.comparison(app.state.store, get_job(job_id))
+
+
+@app.post('/api/workbench/jobs/{job_id}/models/{model}')
+def start_model(job_id: str, model: Literal['muscriptor-large', 'dettato']):
+    return jobs.queue_model(app.state.runner, get_job(job_id), model)
+
+
+@app.post('/api/workbench/jobs/{job_id}/dettato/{mode}')
+def dettato_edition(job_id: str, mode: Literal['vocal', 'mix', 'mix-refined', 'vocal-refined']):
+    return jobs.queue_model(app.state.runner, get_job(job_id), 'dettato', input_mode=mode)
 
 
 @app.get('/api/workbench/jobs/{job_id}/result')
@@ -184,7 +219,6 @@ def make_embellishment(job_id: str, model: str):
         raise HTTPException(502, str(exc)) from None
 
 
-
 @app.get('/api/workbench/jobs/{job_id}/accompaniment')
 def read_accompaniment(job_id: str, style: Literal['auto', 'strum', 'arpeggio'] = 'auto'):
     if get_job(job_id)['state'] != 'done':
@@ -218,10 +252,11 @@ def mark_published(job_id: str, body: Published):
 
 @app.get('/api/workbench/jobs/{job_id}/files/{name}')
 def file(job_id: str, name: str):
-    get_job(job_id)
+    job = get_job(job_id)
     if name not in jobs.FILES:
         raise HTTPException(404, '文件不存在。')
     path = app.state.store.folder(job_id)/jobs.FILES[name]
     if not path.exists():
         raise HTTPException(404, '文件还没有生成。')
-    return FileResponse(path, filename=f'{job_id}-{path.name}' if name not in ('audio', 'thumbnail') else None)
+    filename = None if name in ('audio', 'thumbnail') else f'{jobs.transcriber(job)}-{job_id}-{path.name}'
+    return FileResponse(path, filename=filename)
