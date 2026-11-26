@@ -101,3 +101,63 @@
 [data-theme=dark] .tab-strings .tab-lyric-label { color: #bfa08d; }
 
 .tab-bar[data-in-range] { box-shadow: inset 0 2px var(--tab-selection-edge), inset 0 -2px var(--tab-selection-edge); }
+
+/* Hand corrections: edit toggle, correction panel, selected notes and the empty-slot cursor. */
+.tab-edit-toggle { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 13px; border: 1px solid #ecd2c1; border-radius: 17px; background: #fffaf3; color: #8c5a48; font-size: 12px; font-weight: 600; }
+.tab-edit-toggle:hover { border-color: #e2a88f; color: #6e2f20; }
+.tab-edit-toggle.active { background: #ffe1d3; border-color: #eba98f; color: #6e2f20; font-weight: 700; }
+.tab-edit-toggle small { min-width: 18px; padding: 0 5px; border-radius: 9px; background: #ef7c67; color: #fff; font-size: 11px; line-height: 16px; text-align: center; }
+.tab-source button:disabled { opacity: 0.45; cursor: not-allowed; }
+.tab-editor { margin-bottom: 12px; padding: 10px 14px 12px; border: 1px solid #f0c9b5; border-radius: 14px; background: #fff6ee; color: #6e3d2e; font-size: 13px; }
+.tab-editor-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.tab-editor-head strong { font-size: 14px; color: #641f16; }
+.tab-edit-save { display: inline-flex; align-items: center; gap: 5px; color: #5f8a3c; font-size: 12px; }
+.tab-edit-save.is-error { color: #c0392b; }
+.tab-edit-save button { margin-left: 4px; text-decoration: underline; color: inherit; }
+.tab-edit-count { color: var(--muted); font-size: 12px; }
+.tab-editor-actions { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.tab-editor-actions .tab-tool { width: 30px; height: 30px; }
+.tab-editor-actions .tab-tool:disabled, .tab-editor button:disabled { opacity: 0.45; cursor: not-allowed; }
+.tab-editor-reset, .tab-editor-done { height: 30px; padding: 0 14px; font-size: 12px; }
+.tab-editor-hint { margin: 8px 0 0; color: #8a6656; font-size: 12px; line-height: 1.7; }
+.tab-editor-hint kbd { padding: 0 4px; border: 1px solid #e5c8b6; border-radius: 4px; background: #fffdf8; font: 600 11px/16px ui-monospace, Menlo, monospace; }
+.tab-editor-fields { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 14px; margin-top: 10px; }
+.tab-editor-field { display: flex; flex-direction: column; gap: 4px; }
+.tab-editor-field > span { color: #a07563; font-size: 11px; font-weight: 600; }
+.tab-editor-select { min-width: 104px; }
+.tab-editor-fret { width: 64px; height: 34px; padding: 0 10px; border: 1px solid #ecd2c1; border-radius: 10px; background: #fffdf8; color: #4f1f15; font: 700 15px/1 ui-monospace, Menlo, monospace; text-align: center; }
+.tab-editor-fret:focus { outline: 2px solid #ef7c6766; border-color: #ef7c67; }
+.tab-editor-stepper { display: inline-flex; align-items: center; height: 34px; border: 1px solid #ecd2c1; border-radius: 10px; background: #fffdf8; }
+.tab-editor-stepper button { width: 28px; height: 100%; color: #a1563f; }
+.tab-editor-stepper output { min-width: 150px; padding: 0 4px; text-align: center; font-size: 12px; font-weight: 600; color: #6e3d2e; }
+.tab-editor-check { display: inline-flex; align-items: center; gap: 5px; height: 34px; color: #7d5a4c; font-size: 12px; }
+.tab-editor-check input { accent-color: #ef7c67; }
+.tab-editor-pitch { display: inline-flex; align-items: center; height: 34px; color: #a2536a; font-size: 12px; font-weight: 700; }
+.tab-editor-buttons { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.tab-editor-buttons .outline-button, .tab-editor-buttons .coral-button { display: inline-flex; align-items: center; gap: 5px; height: 32px; padding: 0 13px; font-size: 12px; }
+.tab-editor-delete { color: #b3402c; }
+.tab-editor-close { color: var(--muted); font-size: 12px; text-decoration: underline; }
+.tab-rows.is-editing .tab-bar { cursor: crosshair; }
+.tab-rows.is-editing .tab-note { cursor: pointer; }
+.tab-rows.is-editing .tab-note:hover { box-shadow: 0 0 0 1.5px #e7b8a1; }
+.tab-note.is-edited { background: #e9f3fb; box-shadow: 0 0 0 1.5px #5b8fc0; }
+.tab-note.is-selected, .tab-rows.is-editing .tab-note.is-selected:hover { z-index: 2; background: #ef7c67; color: #fff; box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px #ef7c67; }
+.tab-legend-item.is-edited i { background: #e9f3fb; border: 1.5px solid #5b8fc0; }
+.tab-slot-cursor { position: absolute; z-index: 2; width: 16px; height: 14px; transform: translate(-50%, -50%); border: 1.5px dashed #ef7c67; border-radius: 4px; background: #fff3e9cc; pointer-events: none; }
+
+@media (max-width: 600px) {
+  .tab-editor { padding: 10px; }
+  .tab-editor-actions, .tab-editor-buttons { margin-left: 0; }
+  .tab-editor-stepper output { min-width: 120px; }
+}
+
+[data-theme=dark] .tab-edit-toggle { background: #2b2629; border-color: #5a4840; color: #d8b9a4; }
+[data-theme=dark] .tab-edit-toggle.active { background: #5a3a30; color: #ffe6d6; }
+[data-theme=dark] .tab-editor { background: #2f2729; border-color: #5a4840; color: #e6cdb8; }
+[data-theme=dark] .tab-editor-head strong { color: #ffe6d6; }
+[data-theme=dark] .tab-editor-hint, [data-theme=dark] .tab-editor-field > span, [data-theme=dark] .tab-editor-check { color: #c9ab97; }
+[data-theme=dark] .tab-editor-fret, [data-theme=dark] .tab-editor-stepper, [data-theme=dark] .tab-editor-hint kbd { background: #2b2629; border-color: #5a4840; color: #f6dcc6; }
+[data-theme=dark] .tab-editor-stepper output { color: #e6cdb8; }
+[data-theme=dark] .tab-note.is-edited { background: #243545; box-shadow: 0 0 0 1.5px #7fb0de; }
+[data-theme=dark] .tab-legend-item.is-edited i { background: #243545; border-color: #7fb0de; }
+[data-theme=dark] .tab-slot-cursor { background: #3a3033cc; }

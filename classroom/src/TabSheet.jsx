@@ -1,11 +1,13 @@
 import React, { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { Pause, Play, Stop, Waveform, Guitar, SpeakerHigh, MusicNotes, CircleNotch } from '@phosphor-icons/react';
+import { Pause, Play, Stop, Waveform, Guitar, SpeakerHigh, MusicNotes, CircleNotch, PencilSimple } from '@phosphor-icons/react';
 import { CustomSelect } from './CustomSelect.jsx';
 import { strumGroups, STRUM_LABEL } from './tab-strum.js';
 import {createGuitarPlayer} from './tab-guitar.js';
 import {loadGuitarBank} from './tab-guitar-bank.js';
 import {useTabRangeGesture} from './useTabRangeGesture.js';
 import {workbenchRequest} from './workbench-api.js';
+import {TabEditor, editorKey} from './TabEditor.jsx';
+import {deleteNote, editCount, normalizeNote, placeNote, slotKey} from './tab-edits.js';
 import './tab-sheet.css';
 
 // Real six-string tablature from a workbench score (format guitar-tab-v1): 16 sixteenth steps per bar,
@@ -63,7 +65,7 @@ export function tabClock(tab) {
   return {time, step};
 }
 
-export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishment}) {
+export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishment, editor}) {
   const host = useRef(null);
   const perRow = useBarsPerRow(host);
   const [playing, setPlaying] = useState(false);
@@ -76,6 +78,10 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
   const [editionError, setEditionError] = useState('');
   const [retry, setRetry] = useState(0);
   const [cursor, setCursor] = useState(null);
+  // Correcting notes by hand: a selected note ({key}) or an empty string position to fill ({slot}).
+  const [editing, setEditing] = useState(false);
+  const [selection, setSelection] = useState(null);
+  const fretKeys = useRef({text: '', time: 0});
   const singalong = source === 'accompaniment';
   const edition = singalong && editions[style];
   const pending = singalong && !edition;
@@ -109,7 +115,8 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
     return [...tab.events].sort((a, b) => a.step - b.step).map(event => {
       const text = noteText(event, previous[event.string] ?? 0);
       previous[event.string] = event.fret;
-      return {...event, text, mark: event.source !== 'accompaniment' && marks?.get(`${event.step}:${event.string}`)};
+      return {...event, text, key: slotKey(event),
+        mark: event.source !== 'accompaniment' && !event.manual && marks?.get(`${event.step}:${event.string}`)};
     });
   }, [tab, marks]);
   const rows = useMemo(() => {
@@ -170,6 +177,38 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
   useEffect(() => () => { stop(); context.current?.close(); }, []);
   useEffect(() => { stop(); setCursor(null); setPlayError(''); }, [rate, source, tab, audioUrl]);
 
+  const ensureMaster = ctx => {
+    master.current ||= (() => {
+      const node = ctx.createGain(), limiter = ctx.createDynamicsCompressor();
+      node.gain.value = 0.8;
+      limiter.threshold.value = -10; limiter.knee.value = 12; limiter.ratio.value = 6;
+      limiter.attack.value = 0.003; limiter.release.value = 0.15;
+      node.connect(limiter); limiter.connect(ctx.destination);
+      return node;
+    })();
+    return master.current;
+  };
+  // Plays one note on its own so a correction can be checked by ear.
+  const audition = async note => {
+    if (!Number.isFinite(note?.fret)) return;
+    stop();
+    setPlayError('');
+    try {
+      context.current ||= new (window.AudioContext || window.webkitAudioContext)();
+      const ctx = context.current;
+      const [, bank] = await Promise.all([ctx.resume(), loadGuitarBank()]);
+      if (playback.current) return;
+      const output = ensureMaster(ctx);
+      output.gain.cancelScheduledValues(ctx.currentTime);
+      output.gain.setValueAtTime(0.8, ctx.currentTime);
+      const one = {...note, step: 0, steps: Math.max(4, note.steps || 4), strum: undefined};
+      const clock = {time: s => s * tab.step_seconds, step: t => t / tab.step_seconds};
+      createGuitarPlayer(ctx, output, bank, {...tab, events: [one]}, clock).schedule(0, one.steps, ctx.currentTime + 0.03, 0, 1);
+    } catch {
+      setPlayError('吉他音色加载失败，请稍后再试听这个音。');
+    }
+  };
+
   const playFrom = async (fromStep, last) => {
     stop();
     const run = {endStep: ((last ?? tab.bars - 1) + 1) * 16};
@@ -188,14 +227,7 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
       // Resume in the click gesture; calculate the clock only after samples are ready.
       const [, bank] = await Promise.all([ctx.resume(), source === 'original' ? null : loadGuitarBank()]);
       if (playback.current !== run) return;
-      master.current ||= (() => {
-        const node = ctx.createGain(), limiter = ctx.createDynamicsCompressor();
-        node.gain.value = 0.8;
-        limiter.threshold.value = -10; limiter.knee.value = 12; limiter.ratio.value = 6;
-        limiter.attack.value = 0.003; limiter.release.value = 0.15;
-        node.connect(limiter); limiter.connect(ctx.destination);
-        return node;
-      })();
+      ensureMaster(ctx);
       const startAt = ctx.currentTime + 0.12;
       const fromTime = timing.time(fromStep);
       const endAt = startAt + (timing.time(run.endStep) - fromTime) / rate;
@@ -310,8 +342,113 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
     host.current?.querySelector(`[data-bar="${cursorBar}"]`)?.scrollIntoView({block: 'nearest', behavior: 'smooth'});
   }, [cursorBar, playing, dragging]);
 
+  const canEdit = !!editor && !singalong;
+  const editable = editing && canEdit;
+  const notesBySlot = useMemo(() => new Map(tab.events.map(event => [slotKey(event), event])), [tab]);
+  const selectedNote = selection?.key ? notesBySlot.get(selection.key) : null;
+  useEffect(() => {
+    if (selection?.key && !selectedNote) setSelection(null);
+  }, [selection, selectedNote]);
+  const startEditing = () => {
+    stop(); cancelGesture(); setRange(null); setSelection(null);
+    if (singalong) setSource('tab');
+    setEditing(true);
+  };
+  const finishEditing = () => { setEditing(false); setSelection(null); };
+  // `focus` (a pointer pick) puts the caret in the fret field; keyboard moves keep typing on the sheet.
+  const selectAt = (step, string, draft, focus = false) => {
+    const key = `${step}:${string}`;
+    setSelection(notesBySlot.has(key) ? {key} : {slot: {...draft, step, string}, focus});
+    setCue(Math.floor(step / 16));
+  };
+  const placeSelected = values => {
+    if (!editor?.ready) return;
+    const original = selectedNote;
+    const note = normalizeNote(values, tab, original);
+    editor.change(edits => placeNote(edits, tab, original ? selection.key : null, note));
+    setSelection({key: slotKey(note)});
+    if (!original || original.fret !== note.fret || original.string !== note.string) audition(note);
+  };
+  const deleteSelected = () => {
+    if (!editor?.ready || !selectedNote) return;
+    const key = selection.key;
+    editor.change(edits => deleteNote(edits, tab, key));
+    setSelection({slot: {step: selectedNote.step, string: selectedNote.string, steps: selectedNote.steps, role: selectedNote.role}});
+  };
+  const moveSelection = (steps, strings = 0) => {
+    const from = selectedNote || selection?.slot;
+    if (!from) return;
+    const step = Math.max(0, Math.min(tab.bars * 16 - 1, from.step + steps));
+    const string = Math.max(1, Math.min(6, from.string + strings));
+    if (selectedNote && strings === 0) {
+      if (step !== from.step) placeSelected({...selectedNote, step});
+      return;
+    }
+    selectAt(step, string, selection?.slot);
+  };
+  // In edit mode a click picks the nearest string at the sixteenth under the pointer.
+  const pickInBar = (event, bar) => {
+    const noteKey = event.target.closest?.('[data-note]')?.dataset.note;
+    if (noteKey) { setSelection({key: noteKey}); setCue(bar); return; }
+    const lines = [...event.currentTarget.querySelectorAll('.tab-lines i')];
+    const rect = event.currentTarget.getBoundingClientRect();
+    const gap = lines.length > 1 ? lines[1].getBoundingClientRect().top - lines[0].getBoundingClientRect().top : 15;
+    let string = 0, distance = Infinity;
+    lines.forEach((line, i) => {
+      const away = Math.abs(line.getBoundingClientRect().top - event.clientY);
+      if (away < distance) { distance = away; string = i + 1; }
+    });
+    if (!string || distance > gap * 0.75) { setSelection(null); return; }
+    const offset = Math.max(0, Math.min(15, Math.floor((event.clientX - rect.left) / rect.width * 16)));
+    selectAt(bar * 16 + offset, string, undefined, true);
+  };
+  const editShortcut = useEffectEvent(event => {
+    if (!editable || event.defaultPrevented || event.isComposing || event.altKey) return;
+    const target = event.target instanceof Element ? event.target : document.activeElement;
+    const sheet = host.current;
+    if (!sheet || !target || sheet.closest('[inert]')) return;
+    const key = event.key.toLowerCase();
+    const history = (event.metaKey || event.ctrlKey) && (key === 'z' || key === 'y');
+    if (!(history && target.matches('.tab-editor-fret'))) {
+      if (target.isContentEditable || target.closest('input, textarea, select, [role=textbox], [role=listbox], [aria-expanded=true]')) return;
+      if (!sheet.contains(target) && ![document.body, document.documentElement].includes(target)) return;
+    }
+    const rect = sheet.getBoundingClientRect();
+    if (rect.bottom <= 0 || rect.top >= window.innerHeight) return;
+    let handled = true;
+    if (history) {
+      if (key === 'y' || event.shiftKey) editor.redo(); else editor.undo();
+    } else if (event.metaKey || event.ctrlKey || event.shiftKey) {
+      handled = false;
+    } else if (event.key === 'Escape') {
+      handled = !!selection;
+      setSelection(null);
+    } else if (/^[0-9]$/.test(event.key) && selection) {
+      const now = performance.now(), typed = fretKeys.current;
+      const joined = typed.text.length === 1 && now - typed.time < 900 && Number(typed.text + event.key) <= 24 ? typed.text + event.key : event.key;
+      fretKeys.current = {text: joined.length === 1 ? joined : '', time: now};
+      placeSelected({...(selectedNote || {steps: 2, role: selection.slot.string >= 5 ? 'bass' : 'melody', ...selection.slot}), fret: Number(joined)});
+    } else if ((event.key === 'Delete' || event.key === 'Backspace') && selectedNote) {
+      deleteSelected();
+    } else if (selection && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
+      const steps = {ArrowLeft: -1, ArrowRight: 1}[event.key] || 0, strings = {ArrowUp: -1, ArrowDown: 1}[event.key] || 0;
+      if (strings || !selectedNote) moveSelection(steps, strings);
+      else selectAt(Math.max(0, Math.min(tab.bars * 16 - 1, selectedNote.step + steps)), selectedNote.string);
+    } else {
+      handled = false;
+    }
+    if (!handled) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+  });
+  useEffect(() => {
+    if (!selection) return;
+    const step = selectedNote?.step ?? selection.slot?.step;
+    host.current?.querySelector(`[data-bar="${Math.floor(step / 16)}"]`)?.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+  }, [selection, selectedNote]);
+
   const outsideClick = useEffectEvent(event => {
-    if (!range && !draft) return;
+    if (editable || (!range && !draft)) return;
     const target = event.target, sheet = host.current;
     if (!sheet || !(target instanceof Element)) return;
     if (sheet.contains(target) && target.closest('button, [role=listbox]')) return;
@@ -358,9 +495,11 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
   });
   useEffect(() => {
     document.addEventListener('click', outsideClick, true);
+    document.addEventListener('keydown', editShortcut, true);
     document.addEventListener('keydown', shortcut, true);
     return () => {
       document.removeEventListener('click', outsideClick, true);
+      document.removeEventListener('keydown', editShortcut, true);
       document.removeEventListener('keydown', shortcut, true);
     };
   }, []);
@@ -373,8 +512,12 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
         options={[0.5, 0.75, 1].map(value => ({value: String(value), label: `速度 ${Math.round(value * 100)}%`}))}/>
       {sources.length > 1 && <div className="tab-source" role="radiogroup" aria-label="试听内容">
         {sources.map(([value, label, Icon]) =>
-          <button type="button" key={value} role="radio" aria-checked={source === value} className={source === value ? 'active' : ''} onClick={() => setSource(value)}><Icon size={14}/>{label}</button>)}
+          <button type="button" key={value} role="radio" aria-checked={source === value} className={source === value ? 'active' : ''} onClick={() => setSource(value)}
+            disabled={editable && value === 'accompaniment'} title={editable && value === 'accompaniment' ? '弹唱伴奏由系统另行生成，编辑谱面时不可切换' : undefined}><Icon size={14}/>{label}</button>)}
       </div>}
+      {editor && <button type="button" className={`tab-edit-toggle${editable ? ' active' : ''}`} aria-pressed={editable}
+        onClick={editable ? finishEditing : startEditing} title="修改错音、补上漏音"><PencilSimple size={14}/>{editable ? '编辑中' : '编辑谱面'}
+        {editCount(editor.edits) > 0 && <small>{editCount(editor.edits)}</small>}</button>}
       {singalong && <CustomSelect label="伴奏奏法" className="tab-style" value={style} onChange={setStyle} options={STYLES}/>}
       {embellishment && !singalong && <CustomSelect label="加花版本" className="tab-style tab-embellish" value={embellishment.value}
         onChange={embellishment.onChange} disabled={!!embellishment.busy}
@@ -400,7 +543,7 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
       {tab.shape_chords && <span>{tab.capo > 0 && '和弦名为变调夹后的指法。'}{estimated.size > 0 && '带 ? 的和弦为估计。'}</span>}
       <span className="tab-legend-text">h 击弦 · p 勾弦 · / \ 滑弦 · &lt;12&gt; 泛音 · ~ 揉弦</span>
     </div>
-    <div className="tab-rows" {...sheetProps} role="group" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Escape" aria-label={`${title || ''}六线谱`}>
+    <div className={`tab-rows${editable ? ' is-editing' : ''}`} {...(editable ? {ref: sheetProps.ref} : sheetProps)} role="group" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Escape" aria-label={`${title || ''}六线谱`}>
       {rows.map(row => <div className="tab-row" key={row[0]} style={{'--bars': row.length}}>
         <div className="tab-strings" aria-hidden="true">
           {LABELS.map(label => <span key={label}>{label}</span>)}
@@ -409,10 +552,15 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
         {row.map(bar => {
           const inRange = last !== null && bar >= first && bar <= last;
           const barLyrics = lyricsByBar.get(bar) || [];
-          return <button type="button" key={bar} data-bar={bar}
+          const Bar = editable ? 'div' : 'button';
+          const slot = editable && selection?.slot && Math.floor(selection.slot.step / 16) === bar ? selection.slot : null;
+          return <Bar key={bar} data-bar={bar}
           className={`tab-bar${playing && bar === cursorBar ? ' is-playing' : ''}${bar === cueBar ? ' is-start' : ''}`}
-          aria-pressed={inRange} aria-current={bar === cueBar ? 'step' : undefined} data-in-range={inRange || undefined}
-          onClick={event => event.shiftKey ? selectRange(Math.min(startBar, bar), Math.max(startBar, bar)) : moveToBar(bar)}
+          {...(editable ? {role: 'group', onClick: event => pickInBar(event, bar)} : {
+            type: 'button', 'aria-pressed': inRange, 'data-in-range': inRange || undefined,
+            onClick: event => event.shiftKey ? selectRange(Math.min(startBar, bar), Math.max(startBar, bar)) : moveToBar(bar),
+          })}
+          aria-current={bar === cueBar ? 'step' : undefined}
           aria-label={`第 ${bar + 1} 小节，和弦 ${chordNames[bar * 2] || ''} ${chordNames[bar * 2 + 1] || ''} ${(sectionsByBar.get(bar) || []).map(sectionLabel).join('、')}`.trim()}>
           <span className="tab-bar-number">{bar + 1}</span>
           <span className="tab-chords">{[bar*2, bar*2+1].map((half, i) => {
@@ -428,10 +576,12 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
             title={`${STRUM_LABEL[strum.direction]} · 依次扫过 ${strum.count} 根弦`}
             style={{left: `${((strum.step % 16) + 0.5) / 16 * 100}%`}}>{strum.direction === 'down' ? '↓' : '↑'}</span>)}
           {bar === cursorBar && <span className="tab-cursor" style={{left: `${((cursor % 16) + 0.5) / 16 * 100}%`}}/>}
-          {(byBar.get(bar) || []).map(cell => <span key={`${cell.step}-${cell.string}`}
-            className={`tab-note role-${cell.role}${cell.tech ? ' tech-' + cell.tech : ''}${cell.mark ? ' is-marked' : ''}`}
+          {slot && <span className="tab-slot-cursor" aria-hidden="true"
+            style={{left: `${(slot.step % 16 + 0.5) / 16 * 100}%`, top: `calc(var(--tab-top) + ${slot.string - 1} * var(--tab-gap))`}}/>}
+          {(byBar.get(bar) || []).map(cell => <span key={`${cell.step}-${cell.string}`} data-note={editable ? cell.key : undefined}
+            className={`tab-note role-${cell.role}${cell.tech ? ' tech-' + cell.tech : ''}${cell.mark ? ' is-marked' : ''}${cell.manual ? ' is-edited' : ''}${editable && selection?.key === cell.key ? ' is-selected' : ''}`}
             style={{left: `${((cell.step % 16) + 0.5) / 16 * 100}%`, top: `calc(var(--tab-top) + ${(cell.string - 1)} * var(--tab-gap))`}}
-            title={`${ROLE_LABEL[cell.role]} · ${cell.string} 弦 ${cell.fret} 品${cell.tech ? ' · ' + TECH_LABEL[cell.tech] : ''}${cell.vibrato ? ' · 揉弦' : ''}${cell.mark ? ' · 加花：' + TECH_LABEL[cell.mark] : ''}${STRUM_LABEL[cell.strum] ? ' · ' + STRUM_LABEL[cell.strum] : ''}`}>{cell.text}</span>)}
+            title={`${cell.manual ? '人工修改 · ' : ''}${ROLE_LABEL[cell.role]} · ${cell.string} 弦 ${cell.fret} 品${cell.tech ? ' · ' + TECH_LABEL[cell.tech] : ''}${cell.vibrato ? ' · 揉弦' : ''}${cell.mark ? ' · 加花：' + TECH_LABEL[cell.mark] : ''}${STRUM_LABEL[cell.strum] ? ' · ' + STRUM_LABEL[cell.strum] : ''}`}>{cell.text}</span>)}
           {barLyrics.length > 0 && <span className="tab-lyrics" aria-hidden="true">
             {barLyrics.map(item => {
               const offset = item.step - bar * 16;
@@ -443,7 +593,7 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
                 title={item.text}>{item.text}</span>;
             })}
           </span>}
-        </button>;
+        </Bar>;
         })}
       </div>)}
     </div>

@@ -1152,6 +1152,27 @@ def embellishment_version(folder, variant):
     return {'variant': variant, 'tab': tab, 'check': check, 'embellish': chosen}
 
 
+def edit_variant_ok(variant):
+    return variant == 'final' or variant in EMBELLISHMENT_BASES or variant in embellish.MODELS
+
+
+def read_edits(folder, variant):
+    """Hand corrections made on the review page for one embellishment version: notes removed by their
+    'step:string' slot in the generated tab, and notes added (or re-entered) in their place."""
+    data = read_json(folder/'arrangement'/'edits'/f'{variant}.json') or {}
+    return {'remove': list(data.get('remove') or []), 'add': list(data.get('add') or []), 'updated_at': data.get('updated_at')}
+
+
+def save_edits(folder, variant, edits):
+    path = folder/'arrangement'/'edits'/f'{variant}.json'
+    if not edits['remove'] and not edits['add']:
+        path.unlink(missing_ok=True)
+        return {'remove': [], 'add': [], 'updated_at': None}
+    value = dict(edits, updated_at=time.time())
+    write_json(path, value)
+    return value
+
+
 _embellishing = collections.defaultdict(threading.Lock)
 
 

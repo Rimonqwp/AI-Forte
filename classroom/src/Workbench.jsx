@@ -5,6 +5,7 @@ import { PageHeader } from './PageLayout.jsx';
 import { ClassroomFooter } from './ClassroomFooter.jsx';
 import { CustomSelect } from './CustomSelect.jsx';
 import { TabSheet, TECH_LABEL } from './TabSheet.jsx';
+import { applyEdits, useTabEdits } from './tab-edits.js';
 import { useAccount } from './account-context.js';
 import { UserAvatar } from './UserAvatar.jsx';
 import { writeContent } from './content-api.js';
@@ -567,6 +568,9 @@ export default function Workbench({hash}) {
   const shown = useMemo(() => result && (picked?.data || {tab: result.tab, check: result.check, embellish: result.embellish}),
     [result, picked?.data]);
   useEffect(() => { resultJob.current = result?.job.id ?? null; }, [result]);
+  // Hand corrections belong to the version on show; listening, the summary and publishing use the corrected tab.
+  const tabEdits = useTabEdits(result?.job.id, picked?.data ? picked.id : 'final');
+  const editedTab = useMemo(() => shown && applyEdits(shown.tab, tabEdits.edits), [shown, tabEdits.edits]);
   const chooseEmbellishment = async id => {
     const jobAt = result.job.id;
     const option = result.embellishments?.find(item => item.id === id);
@@ -677,7 +681,7 @@ export default function Workbench({hash}) {
             {result ? (
               published ? <section key={`published-${result.job.id}`} className="wb-published glass-panel wb-stage-enter" role="status"><CheckCircle size={30} weight="fill"/><div><h2>已发布到曲库</h2><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份六线谱。</p></div>
                 <a className="coral-button" href={'#song?id=' + encodeURIComponent(published.song_id)}>查看歌曲页面</a></section>
-                : <PublishForm key={result.job.id} result={result} onPublished={value => { setPublished(value); refreshRecent(); }}/>
+                : <PublishForm key={result.job.id} result={{...result, tab: editedTab}} onPublished={value => { setPublished(value); refreshRecent(); }}/>
             ) : (job && <Progress job={job} onCancel={cancel}/>)}
             {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { activeId.current = null; listening.current = {}; readyScores.current.clear(); setGroup(null); setJob(null); setJobId(null); setHashQuietly('url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
             {!video && !jobId && !videoState.busy && <section className="wb-empty glass-panel"><Guitar size={40} weight="duotone"/><h2>从一首喜欢的歌开始</h2><p>粘贴最长 10 分钟的 YouTube 视频，或从最近的转换中打开一首歌。</p></section>}
@@ -698,12 +702,12 @@ export default function Workbench({hash}) {
               {result.analysis.harmony_refined?.used_audio_chroma ? `；伴奏音频融合和弦${result.analysis.harmony_refined.non_diatonic_chords?.length ? `（含借用/转调：${result.analysis.harmony_refined.non_diatonic_chords.slice(0, 6).join(' / ')}）` : ''}` : ''}。
             </p>}
             {result.analysis.model_review?.reference_edit_count > 0 && <p className="wb-comparison-note">{transcriberName(result.job)} {versionInfo(result.job)?.name} 包含 {result.analysis.model_review.reference_edit_count} 处人工参考修正。</p>}
-            <TabSheet key={result.job.id} jobId={result.job.id} tab={shown.tab} marks={marks}
+            <TabSheet key={result.job.id} jobId={result.job.id} tab={editedTab} marks={marks} editor={tabEdits}
               audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} title={result.video.suggestion?.title}
               initialListening={listening.current} onListeningChange={rememberListening}/>
           </section>
           <VersionSwitcher job={job} jobs={result.versions || recent} onOpen={openJob}/>
-          <Summary result={{...result, ...shown}}/>
+          <Summary result={{...result, ...shown, tab: editedTab}}/>
           <Downloads job={result.job} files={result.files}/>
         </div>}
       </div>
