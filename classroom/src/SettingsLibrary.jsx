@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { ArrowRight, BookOpen, Clock, ClockCounterClockwise, Heart, MagicWand, MagnifyingGlass } from '@phosphor-icons/react';
+import { ArrowRight, BookOpen, Clock, ClockCounterClockwise, Heart, MagnifyingGlass } from '@phosphor-icons/react';
 import { useCloudState } from './useCloudState.js';
 import { useScoreHistory } from './score-history.js';
 import { useCatalog } from './useCatalog.js';
@@ -37,9 +37,6 @@ export function SettingsLibrary({ section, user, workbenchJobs = [], onClose }) 
     }
     requestAnimationFrame(() => window.dispatchEvent(new CustomEvent('classroom:open-song', { detail: { id: song.id, versionId: version?.id } })));
   };
-  const workbenchSummary = wb => wb.activeCount > 0
-    ? `${tr('转谱中')}（${wb.doneCount}/${wb.totalCount}）`
-    : wb.doneCount > 0 ? `${tr('已生成')} ${wb.doneCount} ${tr('个版本')}` : tr('转换未完成');
   const browse = () => { onClose(); if (!window.location.hash.startsWith('#scores')) window.location.hash = 'scores?q='; };
   const formatRecentVisit = timestamp => {
     const date = new Date(timestamp), today = new Date(), yesterday = new Date(today);
@@ -75,7 +72,6 @@ export function SettingsLibrary({ section, user, workbenchJobs = [], onClose }) 
             <strong>{song.title}</strong>
             <small>{version ? `${song.artist} · ${tr(version.instrument)} · ${version.author}` : song.artist}</small>
             {version && <small className="settings-score-subtitle">{version.subtitle}</small>}
-            {workbench && <span className="settings-score-chip"><MagicWand size={13} weight="fill"/>{tr('转谱工作台')} · {workbenchSummary(workbench)}</span>}
           </span>
         </button>
         <div className="settings-score-foot">
