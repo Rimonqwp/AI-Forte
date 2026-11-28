@@ -19,6 +19,7 @@ import { familyVersions, versionInfo } from './workbench-versions.js';
 import { uploadCover } from './upload-cover.js';
 import './workbench.css';
 import './workbench-home.css';
+import './transcribe-page.css';
 
 const assets = import.meta.env.BASE_URL + 'assets/';
 const INSTRUMENTS = [
@@ -616,7 +617,15 @@ export default function Workbench({hash}) {
   const [videoState, setVideoState] = useState({busy: false, error: ''});
   const [uploading, setUploading] = useState(null);
   const [dragging, setDragging] = useState(false);
+  // Same source switcher as AI 识谱: the link field starts open with a round upload button at its left;
+  // the chosen side stretches and the other shrinks to a round switch. Uploading or dragging a file shows the drop zone.
+  const [sourceMode, setSourceMode] = useState('link');
+  const sourceView = uploading || dragging ? 'file' : sourceMode;
   const fileInput = useRef(null);
+  const linkInput = useRef(null);
+  const switchedSource = useRef(false);
+  useEffect(() => { if (switchedSource.current && sourceMode === 'link') linkInput.current?.focus(); }, [sourceMode]);
+  const switchSource = mode => { switchedSource.current = true; setSourceMode(mode); };
   const [health, setHealth] = useState(null);
   const [offline, setOffline] = useState('');
   const [instrument, setInstrument] = useState('guitar');
@@ -919,17 +928,41 @@ export default function Workbench({hash}) {
             <h2><Sparkle size={30} weight="duotone"/>读取一首歌，开始转成吉他谱</h2>
             <div className="hot-search wb-flow-chips"><b><ListChecks size={18} weight="duotone"/>转谱流程：</b>
               <ol aria-label="工作流程">{FLOW.map(({title}, i) => <li key={title}><i>{i + 1}</i>{title}</li>)}</ol></div>
-            <form className={`search-form wb-url-form${dragging ? ' is-dragging' : ''}`} onSubmit={event => { event.preventDefault(); lookUp(); }}
+            <div className="tp-source wb-source" data-view={sourceView}
               onDragOver={event => { if ([...(event.dataTransfer?.types || [])].includes('Files')) { event.preventDefault(); setDragging(true); } }}
               onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={dropFile}>
-              <Link size={20}/><input value={url} onChange={event => setUrl(event.target.value)} placeholder={dragging ? '松开即可上传这个音频文件' : '粘贴 YouTube 链接，或拖入 MP3 / FLAC 歌曲文件'} aria-label="YouTube 视频链接" inputMode="url"/>
-              <input ref={fileInput} type="file" accept={AUDIO_ACCEPT} hidden onChange={event => { upload(event.target.files?.[0]); event.target.value = ''; }}/>
-              <button type="button" className="wb-upload-button" disabled={videoState.busy} onClick={() => fileInput.current?.click()} title="上传 MP3、FLAC、M4A、WAV 或酷狗 KGM / KGMA / VPR 文件">
-                {uploading ? <CircleNotch size={17} className="wb-spin"/> : <UploadSimple size={17}/>}<span>{uploading ? `${Math.round(uploading.progress * 100)}%` : '上传音频'}</span></button>
-              <button type="submit" className="coral-button" disabled={videoState.busy}>{videoState.busy && !uploading ? <CircleNotch size={18} className="wb-spin"/> : null}读取</button>
-            </form>
-            {uploading ? <p className="search-help wb-upload-status" role="status">{uploading.progress < 1 ? `正在上传 ${uploading.name}` : `正在解码 ${uploading.name}…`}</p>
-              : <p className="search-help">YouTube 单个视频或 MP3 / FLAC / M4A / 酷狗 KGM 文件 · 最长 10 分钟 · 可直接拖入</p>}
+              <div className="tp-slot tp-slot-file">
+                <button type="button" className={`tp-drop${dragging ? ' is-dragging' : ''}${uploading ? ' is-busy' : ''}${sourceView === 'link' ? ' is-compact' : ''}`}
+                  disabled={!!uploading || (videoState.busy && sourceView === 'file')} aria-describedby="wb-source-hint"
+                  aria-label={sourceView === 'link' ? '改用上传音频' : undefined} title={sourceView === 'link' ? '改用上传音频' : undefined}
+                  onClick={() => { if (sourceView === 'link') switchSource('file'); else fileInput.current?.click(); }}>
+                  {uploading ? <>
+                    <span className="tp-drop-icon" aria-hidden="true"><CircleNotch size={20} className="tp-spin"/></span>
+                    <span className="tp-drop-text" role="status"><b>{uploading.progress < 1 ? `正在上传 ${Math.round(uploading.progress * 100)}%` : '正在解码音频…'}</b><small>{uploading.name}</small></span>
+                    <span className="tp-progress" role="progressbar" aria-label="上传进度" aria-valuenow={Math.round(uploading.progress * 100)} aria-valuemin={0} aria-valuemax={100}><i style={{width: `${Math.round(uploading.progress * 100)}%`}}/></span>
+                  </> : <>
+                    <span className="tp-drop-icon" aria-hidden="true"><UploadSimple size={20} weight="bold"/></span>
+                    {sourceView === 'file' && <>
+                      <span className="tp-drop-text"><b>{dragging ? '松开鼠标，上传这首歌' : '把歌曲文件拖到这里'}</b><small>或点击从电脑里选择</small></span>
+                      <span className="coral-button tp-drop-button">选择文件</span>
+                    </>}
+                  </>}
+                </button>
+              </div>
+              <div className="tp-slot tp-slot-link">
+                {sourceView === 'link' ? <form className="search-form tp-link" onSubmit={event => { event.preventDefault(); lookUp(); }}>
+                  <YoutubeLogo size={21} weight="duotone"/>
+                  <input ref={linkInput} value={url} onChange={event => setUrl(event.target.value)}
+                    placeholder="粘贴 YouTube 视频链接 https://www.youtube.com/watch?v=…" aria-label="YouTube 视频链接" inputMode="url"/>
+                  <button type="submit" className="coral-button" disabled={videoState.busy}>{videoState.busy ? <CircleNotch size={18} className="wb-spin"/> : null}读取</button>
+                </form> : <button type="button" className="tp-link-toggle is-compact" disabled={!!uploading}
+                  onClick={() => switchSource('link')} aria-label="改用视频链接" title="改用视频链接">
+                  <span className="tp-drop-icon" aria-hidden="true"><YoutubeLogo size={20} weight="duotone"/></span>
+                </button>}
+              </div>
+            </div>
+            <input ref={fileInput} type="file" accept={AUDIO_ACCEPT} hidden onChange={event => { upload(event.target.files?.[0]); event.target.value = ''; }}/>
+            <p className="search-help" id="wb-source-hint">YouTube 单个视频或 MP3 / FLAC / M4A / 酷狗 KGM 文件 · 最长 10 分钟 · 可直接拖入</p>
           </section>
         </div>
       </section>
