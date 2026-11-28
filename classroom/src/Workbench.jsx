@@ -298,18 +298,17 @@ function Summary({result}) {
         <span className="wb-visually-hidden">{item.full}</span></li>)}
     </ul>}
 
-    <div className={`wb-sum-ai${model ? '' : ' is-fallback'}`}>
-      <p><Robot size={17} weight="duotone"/><strong>{aiTitle}</strong><span>{aiText}</span></p>
-      {model && embellish.sections?.length > 0 && <ul className="wb-sum-sections">{embellish.sections.map(section =>
-        <li key={section.bars.join('-')}><b>{section.bars[0]}–{section.bars[1]}</b>{section.note}</li>)}</ul>}
-      {Object.keys(kinds).length > 0 && <div className="wb-sum-kinds">{Object.entries(kinds).map(([kind, value]) =>
-        <span key={kind}>{TECH_LABEL[kind]}<b>{value.kept}/{value.total}</b></span>)}</div>}
-    </div>
-
-    {check.hardest?.length > 0 && <p className="wb-sum-hard" title="检查按中级水平的经验规则判断，没有真人试弹。">
-      <Guitar size={15} weight="duotone"/><span>建议先练</span>
-      {check.hardest.slice(0, 5).map(([bar]) => <b key={bar}>第 {bar} 小节</b>)}
-      <small>按中级水平经验规则估计</small></p>}
+    {/* Collapsed by default; the arranger's notes open only when the user asks for them. */}
+    <details key={job.id} className={`wb-sum-ai${model ? '' : ' is-fallback'}`}>
+      <summary><Robot size={17} weight="duotone"/><strong>{aiTitle}</strong><CaretRight size={13} weight="bold" className="wb-sum-ai-caret" aria-hidden="true"/></summary>
+      <div className="wb-sum-ai-body">
+        <p>{aiText}</p>
+        {model && embellish.sections?.length > 0 && <ul className="wb-sum-sections">{embellish.sections.map(section =>
+          <li key={section.bars.join('-')}><b>{section.bars[0]}–{section.bars[1]}</b>{section.note}</li>)}</ul>}
+        {Object.keys(kinds).length > 0 && <div className="wb-sum-kinds">{Object.entries(kinds).map(([kind, value]) =>
+          <span key={kind}>{TECH_LABEL[kind]}<b>{value.kept}/{value.total}</b></span>)}</div>}
+      </div>
+    </details>
   </section>;
 }
 
