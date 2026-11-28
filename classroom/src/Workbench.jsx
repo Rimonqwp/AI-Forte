@@ -721,7 +721,7 @@ export default function Workbench({hash}) {
             onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={dropFile}>
             <Link size={20}/><input value={url} onChange={event => setUrl(event.target.value)} placeholder={dragging ? '松开即可上传这个音频文件' : '粘贴 YouTube 链接，或拖入 MP3 / FLAC 歌曲文件'} aria-label="YouTube 视频链接" inputMode="url"/>
             <input ref={fileInput} type="file" accept={AUDIO_ACCEPT} hidden onChange={event => { upload(event.target.files?.[0]); event.target.value = ''; }}/>
-            <button type="button" className="wb-upload-button" disabled={videoState.busy} onClick={() => fileInput.current?.click()} title="上传 MP3、FLAC、M4A、WAV 等歌曲文件">
+            <button type="button" className="wb-upload-button" disabled={videoState.busy} onClick={() => fileInput.current?.click()} title="上传 MP3、FLAC、M4A、WAV 或酷狗 KGM / KGMA / VPR 文件">
               {uploading ? <CircleNotch size={17} className="wb-spin"/> : <UploadSimple size={17}/>}<span>{uploading ? `${Math.round(uploading.progress * 100)}%` : '上传音频'}</span></button>
             <button type="submit" className="coral-button" disabled={videoState.busy}>{videoState.busy && !uploading ? <CircleNotch size={18} className="wb-spin"/> : <MagnifyingGlass size={18}/>}读取</button>
           </form>
@@ -743,7 +743,7 @@ export default function Workbench({hash}) {
                 : <PublishForm key={result.job.id} result={{...result, tab: editedTab}} onPublished={value => { setPublished(value); refreshRecent(); }}/>
             ) : (job && <Progress job={job} onCancel={cancel}/>)}
             {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { activeId.current = null; listening.current = {}; readyScores.current.clear(); setGroup(null); setJob(null); setJobId(null); setHashQuietly(isUpload(video) ? 'upload=' + video.upload_id : 'url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
-            {!video && !jobId && !videoState.busy && <section className="wb-empty glass-panel"><Guitar size={40} weight="duotone"/><h2>从一首喜欢的歌开始</h2><p>粘贴最长 10 分钟的 YouTube 视频，或上传从音乐软件下载的 MP3 / FLAC / M4A 歌曲文件，也可以从最近的转换中打开一首歌。</p></section>}
+            {!video && !jobId && !videoState.busy && <section className="wb-empty glass-panel"><Guitar size={40} weight="duotone"/><h2>从一首喜欢的歌开始</h2><p>粘贴最长 10 分钟的 YouTube 视频，或上传 MP3 / FLAC / M4A 及酷狗 KGM / KGMA / VPR 歌曲文件（支持 v2 / v3；KGG / v5 需先用原设备密钥转换），也可以从最近的转换中打开一首歌。</p></section>}
           </div>
           <aside className="wb-side"><RecentJobs jobs={[...recent].sort((a, b) => Number(isActiveJob(b)) - Number(isActiveJob(a))).slice(0, 8)} current={jobId} onOpen={openJob}/></aside>
         </div>

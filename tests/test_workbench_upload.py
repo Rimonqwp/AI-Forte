@@ -82,7 +82,7 @@ def test_upload_names_from_filename_when_untagged(tmp_path, monkeypatch):
 
 def test_encrypted_and_unknown_files_are_refused(client):
     refused = client.post('/api/workbench/uploads', params={'filename': '晴天.kgma'}, content=b'x'*100)
-    assert refused.status_code == 415 and '酷狗' in refused.json()['detail']
+    assert refused.status_code == 422 and '酷狗' in refused.json()['detail']
     disguised = client.post('/api/workbench/uploads', params={'filename': 'song.mp3'},
                             content=b'CTENFDAM'+b'\0'*4000)
     assert disguised.status_code == 422 and '网易云' in disguised.json()['detail']
@@ -91,3 +91,70 @@ def test_encrypted_and_unknown_files_are_refused(client):
     assert client.post('/api/workbench/jobs', json={}).status_code == 422
     assert client.get('/api/workbench/uploads/../../etc').status_code == 404
     assert client.get('/api/workbench/uploads/upzzzz').status_code == 404
+
+
+def kugou_container(audio, version=3, vpr=False, slot=1, offset=1024):
+    """Generate a local test container, independently applying the encryption direction."""
+    import hashlib
+    import struct
+    from workbench import kugou
+    header = bytearray(offset)
+    header[:16] = kugou.VPR_MAGIC if vpr else kugou.KGM_MAGIC
+    struct.pack_into('<III', header, 16, offset, version, slot)
+    header[28:44] = bytes(range(16))
+    header[44:60] = bytes(range(16, 32))
+    def md5_key(data):
+        digest = hashlib.md5(data).digest()
+        return b''.join(digest[i:i+2] for i in range(14, -1, -2))
+    key = md5_key(header[44:60]) + b'\x6b' if version == 3 else header[28:44] + b'\0'
+    slot_key = md5_key(bytes.fromhex('6c2c2f27'))
+    encrypted = bytearray()
+    for i, byte in enumerate(audio):
+        if version == 3:
+            byte ^= slot_key[i % 16] ^ ((i ^ (i >> 8) ^ (i >> 16) ^ (i >> 24)) & 255)
+            byte ^= (byte & 15) << 4
+            byte ^= key[i % 17]
+        else:
+            if vpr: byte ^= kugou.vprKey[i % 17]
+            byte ^= (byte & 15) << 4
+            pos, mask = i >> 4, 0
+            while pos >= 17:
+                mask ^= kugou.table1[pos % 272]
+                pos >>= 4
+                mask ^= kugou.table2[pos % 272]
+                pos >>= 4
+            byte ^= key[i % 17] ^ kugou.tableV2[i % 272] ^ mask
+        encrypted.append(byte)
+    return bytes(header + encrypted)
+
+
+@pytest.mark.parametrize('extension,version', [('kgm', 2), ('vpr', 2), ('kgma', 3), ('kge', 3)])
+def test_kugou_upload_preserves_audio_metadata_and_cover(client, tmp_path, extension, version):
+    song = make_song(tmp_path/'song.mp3')
+    encrypted = kugou_container(song.read_bytes(), version, extension == 'vpr')
+    response = client.post('/api/workbench/uploads', params={'filename': f'晴天.{extension}'}, content=encrypted)
+    assert response.status_code == 201, response.text
+    info = response.json()
+    assert info['format'] == 'MP3' and info['container_format'] == extension.upper()
+    assert info['suggestion']['title'] == '晴天' and info['has_cover']
+    folder = media.UPLOADS/info['upload_id']
+    assert (folder/'original.mp3').read_bytes() == song.read_bytes()
+    assert not list(media.UPLOADS.glob('incoming-*'))
+    assert client.post('/api/workbench/jobs', json={'upload_id': info['upload_id']}).status_code == 201
+
+
+def test_kugou_versions_corruption_and_disguised_extension(client, tmp_path):
+    song = make_song(tmp_path/'song.flac', cover=False)
+    encrypted = kugou_container(song.read_bytes())
+    disguised = client.post('/api/workbench/uploads', params={'filename': 'renamed.mp3'}, content=encrypted)
+    assert disguised.status_code == 201 and disguised.json()['format'] == 'FLAC'
+    for name, data, hint in [
+        ('new.kgm', kugou_container(b'fLaC1234', version=5), '密钥'),
+        ('new.kgg', b'whatever', '密钥'),
+        ('bad.kgm', kugou_container(b'not audio'), '无法识别'),
+        ('slot.kgm', kugou_container(b'fLaC1234', slot=2), '槽位'),
+        ('short.vpr', b'x', '文件头'),
+    ]:
+        response = client.post('/api/workbench/uploads', params={'filename': name}, content=data)
+        assert response.status_code in (415, 422) and hint in response.json()['detail']
+    assert not list(media.UPLOADS.glob('incoming-*'))

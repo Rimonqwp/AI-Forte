@@ -12,6 +12,8 @@ import imageio_ffmpeg
 import requests
 import yt_dlp
 
+from . import kugou
+
 HOSTS = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be', 'www.youtu.be'}
 VIDEO_ID = re.compile(r'^[A-Za-z0-9_-]{11}$')
 MAX_SECONDS = 600
@@ -188,8 +190,8 @@ def save_thumbnail(url, path):
 
 UPLOAD_SUFFIXES = {'.mp3', '.flac', '.m4a', '.aac', '.wav', '.ogg', '.oga', '.opus', '.wma', '.ape', '.aif', '.aiff',
                    '.alac', '.mp4', '.m4b', '.webm', '.mka', '.wv', '.dsf', '.amr'}
-# Music apps' DRM containers. They are deliberately not decrypted here; the user exports a plain format instead.
-PROTECTED = {'.kgm': '酷狗', '.kgma': '酷狗', '.kgg': '酷狗', '.vpr': '酷狗', '.ncm': '网易云音乐', '.uc': '网易云音乐',
+# Formats that still need a client key or a separate converter.
+PROTECTED = {'.kgg': '酷狗', '.ncm': '网易云音乐', '.uc': '网易云音乐',
              '.qmc0': 'QQ 音乐', '.qmc2': 'QQ 音乐', '.qmc3': 'QQ 音乐', '.qmcflac': 'QQ 音乐', '.qmcogg': 'QQ 音乐',
              '.mflac': 'QQ 音乐', '.mflac0': 'QQ 音乐', '.mgg': 'QQ 音乐', '.mgg1': 'QQ 音乐', '.tkm': 'QQ 音乐',
              '.kwm': '酷我音乐', '.xm': '喜马拉雅', '.x2m': '喜马拉雅', '.x3m': '喜马拉雅'}
@@ -210,6 +212,10 @@ def protected_reason(app):
 def check_upload_name(filename):
     """The file's lower-case suffix, or MediaError for encrypted or unknown formats."""
     suffix = Path(filename or '').suffix.lower()
+    if suffix == '.kgg':
+        raise MediaError(kugou.KEY_REQUIRED)
+    if suffix in kugou.SUFFIXES:
+        return suffix
     if suffix in PROTECTED:
         raise MediaError(protected_reason(PROTECTED[suffix]))
     if suffix not in UPLOAD_SUFFIXES:
@@ -278,9 +284,27 @@ def upload_info(upload_id):
 
 
 def save_upload(partial, filename, digest, size):
+    """Unwrap supported KuGou containers before the existing audio validation pipeline."""
+    suffix = check_upload_name(filename)
+    with partial.open('rb') as handle:
+        head = handle.read(16)
+    if suffix not in kugou.SUFFIXES and head not in (kugou.KGM_MAGIC, kugou.VPR_MAGIC):
+        return _save_upload(partial, filename, digest, size)
+    decoded = partial.with_name(partial.name + '.decoded')
+    try:
+        audio_suffix = kugou.decode(partial, decoded)
+        return _save_upload(decoded, filename, digest, size, audio_suffix=audio_suffix)
+    except kugou.KugouError as exc:
+        raise MediaError(str(exc)) from None
+    finally:
+        decoded.unlink(missing_ok=True)
+        partial.unlink(missing_ok=True)
+
+
+def _save_upload(partial, filename, digest, size, audio_suffix=None):
     """Keep an uploaded file (already written to `partial`) under its content hash, decode it to
     song.wav and pull the embedded cover; the same file uploaded again reuses the earlier work."""
-    suffix = check_upload_name(filename)
+    suffix = audio_suffix or check_upload_name(filename)
     upload_id = 'up'+digest[:18]
     folder = UPLOADS/upload_id
     with _upload_guard:
@@ -325,7 +349,7 @@ def save_upload(partial, filename, digest, size):
         lyrics_text = next((tags[k] for k in ('lyrics', 'unsyncedlyrics', 'lyrics-eng', 'uslt') if tags.get(k)), '')
         info = {
             'source': 'upload', 'upload_id': upload_id, 'video_id': upload_id, 'url': '', 'file_name': Path(filename).name[:200],
-            'format': suffix.lstrip('.').upper(), 'size': size, 'title': tags.get('title') or suggestion['title'],
+            'format': suffix.lstrip('.').upper(), 'container_format': Path(filename).suffix.lstrip('.').upper(), 'size': size, 'title': tags.get('title') or suggestion['title'],
             'channel': tags.get('artist') or tags.get('album_artist') or suggestion['artist'], 'channel_url': '', 'album': tags.get('album', ''),
             'duration': round(duration, 2), 'upload_date': None, 'view_count': None, 'is_live': False,
             'thumbnail': f'uploads/{upload_id}/cover' if cover.is_file() else '', 'has_cover': cover.is_file(),
