@@ -253,44 +253,63 @@ function Summary({result}) {
   }
   const model = embellish.status === 'model';
   const bare = embellish.status === 'none';
-  return <section className="wb-summary glass-panel" aria-labelledby="wb-summary-heading">
-    <div className="wb-section-heading"><h2 id="wb-summary-heading"><CheckCircle size={24}/>{transcriberName(job)} 转换结果</h2>
+  const count = value => Number.isInteger(value) && value >= 0;
+  // Each processing step becomes one short tag; the full sentence stays in its tooltip.
+  const review = analysis.model_review;
+  const logs = [
+    review?.status === 'applied' && count(review.removed_notes) && {label: '模型复核', value: `移除 ${review.removed_notes} 个短错音`, full: `模型自动复核：移除 ${review.removed_notes} 个疑似接缝短错音，保留不确定音符。`},
+    review?.status === 'unavailable' && {label: '模型复核', value: '未完成', warn: true, full: '模型自动复核未完成，已保留原转录。'},
+    review?.status === 'not_needed' && {label: '模型复核', value: '无需复核', full: '模型自动复核：没有需要复核的接缝短音。'},
+    count(review?.reference_edit_count) && {label: '人工修正', value: `${review.reference_edit_count} 处`, full: `人工参考修正：本版按确认的参考调整了 ${review.reference_edit_count} 处。`},
+    analysis.timing?.status === 'applied' && count(analysis.timing.changed_notes) && {label: '节奏校正', value: `${analysis.timing.changed_notes} 个音`, full: `节奏校正：本版调整了 ${analysis.timing.changed_notes} 个音符的起止时间。`},
+    analysis.timing?.status === 'unavailable' && {label: '节奏校正', value: '未执行', warn: true, full: '音频节奏校正未执行，保留校正前的起止时间。'},
+    vocalAlignment?.status === 'applied' && count(vocalAlignment.changed_boundaries) && {label: '人声校时', value: `${vocalAlignment.changed_boundaries} 处换音`, full: `人声校时：调整了 ${vocalAlignment.changed_boundaries} 个换音边界。`},
+    vocalAlignment?.status === 'unavailable' && {label: '人声校时', value: '未完成', warn: true, full: '人声校时未完成，已保留原换音时间。'},
+    analysis.piano_cleanup && {label: '保守纠错', value: `修正 ${analysis.piano_cleanup.corrected_notes ?? 0} · 移除 ${analysis.piano_cleanup.removed_notes ?? 0} · 保留 ${analysis.piano_cleanup.uncertain_notes ?? 0}`,
+      full: `钢琴保守纠错：修正 ${analysis.piano_cleanup.corrected_notes ?? 0} 个音，移除 ${analysis.piano_cleanup.removed_notes ?? 0} 个疑似多余音，保留 ${analysis.piano_cleanup.uncertain_notes ?? 0} 个不确定音。`},
+    tab.melody_info?.octave_shift && {label: '旋律八度', value: tab.melody_info.octave_shift > 0 ? '整体升高' : '整体降低', full: `人声旋律整体${tab.melody_info.octave_shift > 0 ? '升高' : '降低'}一个八度，好让旋律落在低音之上。`},
+    embellish.restored?.length > 0 && {label: '恢复加花', value: `${embellish.restored.length} 个`, full: `为了通过可弹性检查，自动恢复了 ${embellish.restored.length} 个模型没有选的加花。`},
+  ].filter(Boolean);
+  const notesDetail = `旋律 ${roles.melody || 0} · 低音 ${roles.bass || 0} · 内声部 ${roles.fill || 0} · 装饰 ${roles.ornament || 0}`;
+  const handDetail = `同时拨弦最多 ${check.max_plucks} 个${check.max_harmonic_fret ? ` · 泛音 ${check.max_harmonic_fret} 品` : ''}`;
+  const stats = [
+    ['速度', `${Math.round(analysis.bpm)}`, 'BPM'], ['调性', `${analysis.key.name}`, analysis.key.mode === 'major' ? '大调' : '小调'],
+    ['变调夹', `${tab.capo}`, '品'], ['小节', `${tab.bars}`, ''], ['音符', `${tab.events.length}`, '', notesDetail], ['最高把位', `${check.max_fret}`, '品', handDetail],
+  ];
+  const aiTitle = model ? `${MODEL_NAMES[embellish.model] || embellish.model} 加花思路` : bare ? '不加花版本' : '加花说明';
+  const aiText = model ? embellish.summary : bare ? '只保留旋律、低音和内声部的基础指法，去掉了泛音、击勾弦、滑弦、揉弦和装饰音，方便对照加花前后的差别。'
+    : `${job.options?.arranger === 'rules' || embellish.model === null ? '这个版本没有调用加花模型；' : (embellish.error || '没有调用加花模型；')}所有通过检查的规则加花都保留在谱里。`;
+  return <section className="wb-summary wb-sum glass-panel" aria-labelledby="wb-summary-heading">
+    <div className="wb-section-heading wb-sum-head"><h2 id="wb-summary-heading"><CheckCircle size={24}/>{transcriberName(job)} 转换结果</h2>
       <span className={`wb-check ${check.problems.length ? 'bad' : 'good'}`}>{check.problems.length ? <Warning size={16}/> : <CheckCircle size={16} weight="fill"/>}
         可弹性检查：{check.problems.length ? `${check.problems.length} 个问题` : '0 个问题'}</span></div>
-    <dl className="wb-facts">
-      <div><dt>速度</dt><dd>{Math.round(analysis.bpm)} BPM</dd></div>
-      <div><dt>调性</dt><dd>{analysis.key.name} {analysis.key.mode === 'major' ? '大调' : '小调'}</dd></div>
-      <div><dt>变调夹</dt><dd>第 {tab.capo} 品</dd></div>
-      <div><dt>小节</dt><dd>{tab.bars}</dd></div>
-      <div><dt>音符</dt><dd>{tab.events.length}<small>旋律 {roles.melody || 0} · 低音 {roles.bass || 0} · 内声部 {roles.fill || 0} · 装饰 {roles.ornament || 0}</small></dd></div>
-      <div><dt>手位</dt><dd>最高 {check.max_fret} 品<small>同时拨弦最多 {check.max_plucks} 个{check.max_harmonic_fret ? ` · 泛音 ${check.max_harmonic_fret} 品` : ''}</small></dd></div>
-      <div><dt>难度估计</dt><dd className="wb-stars" aria-label={`${tab.level} 星`}>{Array.from({length: 5}, (_, i) => <Star key={i} size={15} weight={i < tab.level ? 'fill' : 'regular'}/>)}</dd></div>
+
+    <dl className="wb-sum-stats">
+      {stats.map(([label, value, unit, detail]) => <div key={label} title={detail}>
+        <dt>{label}{detail && <Info size={11} aria-hidden="true"/>}</dt>
+        <dd><b>{value}</b>{unit && <small>{unit}</small>}{detail && <span className="wb-visually-hidden">（{detail}）</span>}</dd>
+      </div>)}
+      <div><dt>难度估计</dt><dd className="wb-sum-stars" aria-label={`${tab.level} 星`}>{Array.from({length: 5}, (_, i) => <Star key={i} size={14} weight={i < tab.level ? 'fill' : 'regular'}/>)}</dd></div>
     </dl>
-    {analysis.model_review?.status === 'applied' && Number.isInteger(analysis.model_review.removed_notes) && analysis.model_review.removed_notes >= 0 &&
-      <p className="wb-note">模型自动复核：移除 {analysis.model_review.removed_notes} 个疑似接缝短错音，保留不确定音符。</p>}
-    {analysis.model_review?.status === 'unavailable' && <p className="wb-note">模型自动复核未完成，已保留原转录。</p>}
-    {analysis.model_review?.status === 'not_needed' && <p className="wb-note">模型自动复核：没有需要复核的接缝短音。</p>}
-    {Number.isInteger(analysis.model_review?.reference_edit_count) && analysis.model_review.reference_edit_count >= 0 &&
-      <p className="wb-note">人工参考修正：本版按确认的参考调整了 {analysis.model_review.reference_edit_count} 处。</p>}
-    {analysis.timing?.status === 'applied' && Number.isInteger(analysis.timing.changed_notes) && analysis.timing.changed_notes >= 0 &&
-      <p className="wb-note">节奏校正：本版调整了 {analysis.timing.changed_notes} 个音符的起止时间。</p>}
-    {analysis.timing?.status === 'unavailable' && <p className="wb-note">音频节奏校正未执行，保留校正前的起止时间。</p>}
-    {vocalAlignment?.status === 'applied' && Number.isInteger(vocalAlignment.changed_boundaries) && vocalAlignment.changed_boundaries >= 0 &&
-      <p className="wb-note">人声校时：调整了 {vocalAlignment.changed_boundaries} 个换音边界。</p>}
-    {vocalAlignment?.status === 'unavailable' && <p className="wb-note">人声校时未完成，已保留原换音时间。</p>}
-    {analysis.piano_cleanup && <p className="wb-note">钢琴保守纠错：修正 {analysis.piano_cleanup.corrected_notes ?? 0} 个音，移除 {analysis.piano_cleanup.removed_notes ?? 0} 个疑似多余音，保留 {analysis.piano_cleanup.uncertain_notes ?? 0} 个不确定音。</p>}
-    {tab.melody_info?.octave_shift ? <p className="wb-note">人声旋律整体{tab.melody_info.octave_shift > 0 ? '升高' : '降低'}一个八度，好让旋律落在低音之上。</p> : null}
-    <div className={`wb-ai ${model ? '' : 'is-fallback'}`}>
-      <h3><Robot size={20}/>{model ? `${MODEL_NAMES[embellish.model] || embellish.model} 的加花思路` : bare ? '不加花的版本' : '加花说明'}</h3>
-      {model ? <>
-        <p>{embellish.summary}</p>
-        {embellish.sections?.length > 0 && <ul>{embellish.sections.map(section => <li key={section.bars.join('-')}><strong>第 {section.bars[0]}–{section.bars[1]} 小节</strong>{section.note}</li>)}</ul>}
-      </> : bare ? <p>只保留旋律、低音和内声部的基础指法，去掉了泛音、击勾弦、滑弦、揉弦和装饰音，方便对照加花前后的差别。</p>
-        : <p>{job.options?.arranger === 'rules' || embellish.model === null ? '这个版本没有调用加花模型；' : (embellish.error || '没有调用加花模型；')}所有通过检查的规则加花都保留在谱里。</p>}
-      {embellish.restored?.length > 0 && <p className="wb-note">为了通过可弹性检查，自动恢复了 {embellish.restored.length} 个模型没有选的加花。</p>}
-      <div className="wb-kinds">{Object.entries(kinds).map(([kind, count]) => <span key={kind}><b>{TECH_LABEL[kind]}</b>{count.kept}/{count.total}</span>)}</div>
+
+    {logs.length > 0 && <ul className="wb-sum-logs" aria-label="处理记录">
+      {logs.map(item => <li key={item.label + item.value} className={item.warn ? 'is-warn' : ''} title={item.full}>
+        {item.warn ? <Warning size={13} weight="fill"/> : <CheckCircle size={13} weight="fill"/>}<small>{item.label}</small>{item.value}
+        <span className="wb-visually-hidden">{item.full}</span></li>)}
+    </ul>}
+
+    <div className={`wb-sum-ai${model ? '' : ' is-fallback'}`}>
+      <p><Robot size={17} weight="duotone"/><strong>{aiTitle}</strong><span>{aiText}</span></p>
+      {model && embellish.sections?.length > 0 && <ul className="wb-sum-sections">{embellish.sections.map(section =>
+        <li key={section.bars.join('-')}><b>{section.bars[0]}–{section.bars[1]}</b>{section.note}</li>)}</ul>}
+      {Object.keys(kinds).length > 0 && <div className="wb-sum-kinds">{Object.entries(kinds).map(([kind, value]) =>
+        <span key={kind}>{TECH_LABEL[kind]}<b>{value.kept}/{value.total}</b></span>)}</div>}
     </div>
-    {check.hardest?.length > 0 && <p className="wb-note">最值得先练的小节：{check.hardest.slice(0, 5).map(([bar]) => `第 ${bar} 小节`).join('、')}。检查按中级水平的经验规则判断，没有真人试弹。</p>}
+
+    {check.hardest?.length > 0 && <p className="wb-sum-hard" title="检查按中级水平的经验规则判断，没有真人试弹。">
+      <Guitar size={15} weight="duotone"/><span>建议先练</span>
+      {check.hardest.slice(0, 5).map(([bar]) => <b key={bar}>第 {bar} 小节</b>)}
+      <small>按中级水平经验规则估计</small></p>}
   </section>;
 }
 
