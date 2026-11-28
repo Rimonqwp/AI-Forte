@@ -19,7 +19,7 @@ export function ClassroomFooter({onOpen, onScores, onCommunity}) {
           </div>
           <div className="footer-encouragement"><span className="footer-note" aria-hidden="true"><MusicNotes size={24} weight="duotone"/></span><p>{tr("每天一小段，")}<br/><strong>{tr("离喜欢的音乐近一点。")}</strong></p><button onClick={()=>onScores()}>{tr("今天也来练一首 ")}<CaretRight size={15}/></button></div>
         </div>
-        <div className="footer-bottom"><small>© {new Date().getFullYear()}{tr(" 谱芽岛 ")}<span>·</span>{tr(" 用音乐记录每一点进步")}</small><span className="footer-demo">{tr("谱面示例 · 社区内容随账号保存")}</span><button className="back-to-top" onClick={()=>window.scrollTo({top:0,behavior:'smooth'})}>{tr("返回顶部 ")}<ArrowUp size={15}/></button></div>
+        <div className="footer-bottom"><small>© {new Date().getFullYear()}{tr(" 谱芽岛 ")}<span>·</span>{tr(" 用音乐记录每一点进步")}</small><div className="footer-legal" role="navigation" aria-label={tr("条款与政策")}><a href="#terms">{tr("服务条款")}</a><span>·</span><a href="#privacy">{tr("隐私说明")}</a><span>·</span><a href="#copyright">{tr("版权与规范")}</a></div><span className="footer-demo">{tr("谱面示例 · 社区内容随账号保存")}</span><button className="back-to-top" onClick={()=>window.scrollTo({top:0,behavior:'smooth'})}>{tr("返回顶部 ")}<ArrowUp size={15}/></button></div>
       </div>
     </footer>
   );
