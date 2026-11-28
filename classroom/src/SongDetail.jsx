@@ -24,6 +24,7 @@ const TabPractice = lazy(()=>import('./TabPractice.jsx'));
 const Workbench = lazy(()=>import('./Workbench.jsx'));
 const TranscribePage = lazy(()=>import('./TranscribePage.jsx'));
 const LegalPage = lazy(()=>import('./LegalPage.jsx'));
+const AdminConsole = lazy(()=>import('./AdminConsole.jsx'));
 
 const assets = import.meta.env.BASE_URL + 'assets/';
 const detailAssets = assets + 'song-detail/';
@@ -82,14 +83,16 @@ export function ClassroomApp() {
   const params=new URLSearchParams(hash.split('?')[1]);
   const isWorkbench=hash.startsWith('#workbench');
   const isTranscribe=hash.startsWith('#transcribe');
+  const isAdmin=hash==='#admin'||hash.startsWith('#admin?');
   const isLegal=['#terms','#privacy','#copyright','#community-rules'].some(prefix=>hash===prefix||hash.startsWith(prefix+'?'));
-  const routeKey = isWorkbench ? 'workbench' : isTranscribe ? 'transcribe' : isLegal ? 'legal' : isDetail ? `song-${params.get('id')}` : hash.startsWith('#scores') ? 'scores' : 'home';
+  const routeKey = isWorkbench ? 'workbench' : isTranscribe ? 'transcribe' : isAdmin ? 'admin' : isLegal ? 'legal' : isDetail ? `song-${params.get('id')}` : hash.startsWith('#scores') ? 'scores' : 'home';
   const overlayPresence = useMotionPresence(!!overlayId);
   let content;
   const fallback = children => <><RouteFallbackHeader/>{children}</>;
   // The local workbench stays available when the catalogue cannot load.
   if (isWorkbench) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开转谱工作台…</div>)}><Workbench key={hash} hash={hash}/></Suspense>;
   else if (isTranscribe) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开 AI 识谱…</div>)}><TranscribePage/></Suspense>;
+  else if (isAdmin) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开管理员控制台…</div>)}><AdminConsole/></Suspense>;
   else if (isLegal) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开用户条款…</div>)}><LegalPage hash={hash}/></Suspense>;
   else if (catalog.loading) content=fallback(<div className="account-bootstrap" role="status">正在加载曲库…</div>);
   else if (catalog.error) content=fallback(<div className="account-bootstrap" role="alert">{catalog.error}<button onClick={catalog.retry}>重试</button></div>);
