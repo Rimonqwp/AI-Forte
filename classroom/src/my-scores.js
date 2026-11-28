@@ -66,7 +66,7 @@ export function buildMyScores({ songs = [], versions = [], arrangements = [], pr
     const { key, preferred, published, doneCount, activeCount, totalCount, latestAt } = group;
     const videoId = preferred.video?.video_id || '';
     const pubKey = published?.song_id && published?.arrangement_id ? `${published.song_id}:${published.arrangement_id}` : null;
-    if ((pubKey && ownedEntryIds.has(pubKey)) || (published?.song_id && ownedSongIds.has(published.song_id)) || (videoId && ownedSongIds.has(`yt-${videoId}`))) {
+    if ((pubKey && ownedEntryIds.has(pubKey)) || (published?.song_id && ownedSongIds.has(published.song_id)) || (videoId && ownedSongIds.has(`${preferred.video?.source === 'upload' ? 'up' : 'yt'}-${videoId}`))) {
       continue;
     }
     const matchedCatalog = published?.song_id ? lookup(published.song_id, published.arrangement_id) : null;
@@ -80,7 +80,8 @@ export function buildMyScores({ songs = [], versions = [], arrangements = [], pr
         id: `workbench-${key}`,
         title: preferred.video?.suggestion?.title || preferred.video?.title || '未命名乐谱',
         artist: preferred.video?.suggestion?.artist || preferred.video?.channel || '',
-        cover: preferred.video?.thumbnail || '',
+        // An uploaded song's cover lives in the job folder; the library falls back to it there.
+        cover: preferred.video?.source === 'upload' ? '' : preferred.video?.thumbnail || '',
       },
       version: null,
       isCreated: true,

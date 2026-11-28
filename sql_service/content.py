@@ -1,4 +1,6 @@
 """Database-backed public catalog and authenticated community endpoints."""
+import base64
+import binascii
 import json
 import re
 import unicodedata
@@ -6,10 +8,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
@@ -128,17 +130,28 @@ class SongMeta(CleanBody):
         return value
 
 
+UPLOAD_ID = r'up[0-9a-f]{18}'
+COVER_BYTES = 400*1024
+
+
 class SourceMeta(CleanBody):
-    video_id: str = Field(pattern=r'^[A-Za-z0-9_-]{11}$')
+    # youtube: a public video; upload: a song file the publisher transcribed on their own workbench.
+    platform: Literal['youtube', 'upload'] = 'youtube'
+    video_id: str = Field(pattern=rf'^(?:[A-Za-z0-9_-]{{11}}|{UPLOAD_ID})$')
     video_title: str = Field(min_length=1, max_length=300)
     channel: str = Field(default='', max_length=200)
     channel_url: str = Field(default='', max_length=500)
     duration: int = Field(ge=1, le=600)
     upload_date: str | None = Field(default=None, pattern=r'^\d{4}-\d{2}-\d{2}$')
-    thumbnail: str = Field(max_length=200)
+    thumbnail: str = Field(default='', max_length=200)
 
     @model_validator(mode='after')
     def youtube_only(self):
+        if self.platform == 'upload':
+            # Nothing is hot-linked: the cover travels with the request and is served by this service.
+            if not re.fullmatch(UPLOAD_ID, self.video_id) or self.thumbnail or self.channel_url:
+                raise ValueError('上传音频的来源信息无效')
+            return self
         # Covers are hot-linked, so only YouTube's own thumbnail host for this very video is allowed.
         if not re.fullmatch(rf'https://i\.ytimg\.com/vi/{re.escape(self.video_id)}/(maxresdefault|hqdefault)\.jpg', self.thumbnail):
             raise ValueError('封面必须是该视频的 YouTube 缩略图')
@@ -204,6 +217,27 @@ class WorkbenchPublish(CleanBody):
     arrangement: ArrangementMeta
     score: ScoreBody
     models: ModelCredits
+    cover: str | None = Field(default=None, max_length=COVER_BYTES*4//3+8)
+    _cover_bytes: bytes = PrivateAttr(b'')
+
+    @model_validator(mode='after')
+    def cover_for_uploads(self):
+        if self.source.platform == 'youtube':
+            if self.cover is not None:
+                raise ValueError('YouTube 歌曲沿用视频缩略图')
+            return self
+        try:
+            image = base64.b64decode(self.cover or '', validate=True)
+        except (binascii.Error, ValueError):
+            image = b''
+        if not image.startswith(b'\xff\xd8\xff') or len(image) > COVER_BYTES:
+            raise ValueError('封面必须是不超过 400 KB 的 JPEG 图片')
+        self._cover_bytes = image
+        return self
+
+
+def cover_path(song_id):
+    return f'/api/account/content/covers/{song_id}.jpg'
 
 
 def public_source(row):
@@ -293,26 +327,34 @@ def create_router(identity):
 
     @router.post('/workbench/publish', status_code=201)
     def publish_workbench(body: WorkbenchPublish, request: Request, user=Depends(member)):
-        """A reviewed workbench tab joins the public catalogue; the same video reuses its song entry."""
-        song_id = 'yt-'+body.source.video_id
+        """A reviewed workbench tab joins the public catalogue; the same video reuses its song entry.
+        An uploaded file reuses the song published from the same file, else a song with the same title and artist."""
+        upload = body.source.platform == 'upload'
+        song_id = ('up-' if upload else 'yt-')+body.source.video_id
         arrangement_id = 'ws-'+uuid4().hex[:12]
         created = now()
         name = author(user)
         meta, source = body.song, body.source
         with request.app.state.engine.begin() as db:
+            if upload and db.scalar(select(s.songs.c.id).where(s.songs.c.id == song_id)) is None:
+                wanted = (normalize(meta.title), normalize(meta.artist))
+                song_id = next((row.id for row in db.execute(select(s.songs.c.id, s.songs.c.title, s.songs.c.artist))
+                                if (normalize(row.title), normalize(row.artist)) == wanted), song_id)
             existing = db.execute(select(s.songs.c.id, s.songs.c.search_text).where(s.songs.c.id == song_id).with_for_update()).first()
             if existing is None:
                 position = (db.scalar(select(func.max(s.songs.c.position))) or 0)+1
                 db.execute(s.songs.insert().values(
                     id=song_id, title=meta.title, artist=meta.artist, instrument='吉他', level=body.arrangement.level,
-                    key=body.arrangement.key, bpm=round(body.score.bpm), cover=source.thumbnail, date=None, badge='新上架',
+                    key=body.arrangement.key, bpm=round(body.score.bpm), cover=cover_path(song_id) if upload else source.thumbnail, date=None, badge='新上架',
                     color='purple', style=meta.style, language=meta.language, tags=meta.tags, types=['吉他谱'],
                     home=False, demo=False, position=position,
                     search_text=normalize(' '.join([meta.title, meta.artist, '吉他', meta.lyricist, meta.composer, source.channel,
                                                     name, *meta.tags, '吉他谱 六线谱 指弹 乐谱']))))
+                if upload:
+                    db.execute(s.song_covers.insert().values(song_id=song_id, content_type='image/jpeg', body=body._cover_bytes, created_at=created))
                 db.execute(s.song_sources.insert().values(
-                    song_id=song_id, platform='youtube', video_id=source.video_id,
-                    source_url='https://www.youtube.com/watch?v='+source.video_id, video_title=source.video_title,
+                    song_id=song_id, platform=source.platform, video_id=source.video_id,
+                    source_url='' if upload else 'https://www.youtube.com/watch?v='+source.video_id, video_title=source.video_title,
                     channel=source.channel, channel_url=source.channel_url, duration_seconds=source.duration,
                     upload_date=source.upload_date, thumbnail=source.thumbnail, lyricist=meta.lyricist,
                     composer=meta.composer, published_by=user['uid'], published_by_name=name, created_at=created))
@@ -332,6 +374,14 @@ def create_router(identity):
                 body=body.score.model_dump(), transcription_model=body.models.transcription,
                 arrangement_model=body.models.arrangement, uid=user['uid'], created_at=created))
         return {'song_id': song_id, 'arrangement_id': arrangement_id, 'created_song': existing is None}
+
+    @router.get('/covers/{song_id}.jpg')
+    def read_cover(song_id: str, request: Request):
+        with request.app.state.engine.connect() as db:
+            row = db.execute(select(s.song_covers).where(s.song_covers.c.song_id == song_id)).mappings().first()
+        if row is None:
+            raise HTTPException(404, '没有这张封面。')
+        return Response(row['body'], media_type=row['content_type'], headers={'Cache-Control': 'public, max-age=86400'})
 
     @router.get('/scores/{song_id}/{arrangement_id}')
     def read_score(song_id: str, arrangement_id: str, request: Request):

@@ -1,6 +1,6 @@
 """Queryable community/catalog tables, independent of account-state migrations."""
 from sqlalchemy import (Boolean, CheckConstraint, Column, ForeignKey, ForeignKeyConstraint, Index,
-                        Integer, JSON, MetaData, String, Table, Text)
+                        Integer, JSON, LargeBinary, MetaData, String, Table, Text)
 
 metadata = MetaData()
 songs = Table('catalog_songs', metadata,
@@ -32,6 +32,11 @@ song_sources = Table('catalog_song_sources', metadata,
     Column('duration_seconds', Integer), Column('upload_date', Text), Column('thumbnail', Text, nullable=False),
     Column('lyricist', Text, nullable=False), Column('composer', Text, nullable=False),
     Column('published_by', String(128), nullable=False), Column('published_by_name', Text, nullable=False),
+    Column('created_at', Text, nullable=False))
+# Cover art for songs published from an uploaded audio file (YouTube songs hot-link their thumbnail instead).
+song_covers = Table('catalog_song_covers', metadata,
+    Column('song_id', String(100), ForeignKey('catalog_songs.id', ondelete='CASCADE'), primary_key=True),
+    Column('content_type', Text, nullable=False), Column('body', LargeBinary, nullable=False),
     Column('created_at', Text, nullable=False))
 # The playable tab behind a workbench arrangement, with the models that made it.
 scores = Table('catalog_scores', metadata,
