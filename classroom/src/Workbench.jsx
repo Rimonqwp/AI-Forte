@@ -529,7 +529,16 @@ export default function Workbench({hash}) {
           return;
         }
         if (['failed', 'cancelled'].includes(current.state)) { refreshRecent(); return; }
-      } catch (error) { if (!stopped) setVideoState({busy: false, error: error.message}); }
+      } catch (error) {
+        if (!stopped) {
+          if (error.status === 404) {
+            window.dispatchEvent(new CustomEvent('classroom:toast', {detail: {message: error.message || '任务不存在。', tone: 'warning'}}));
+            window.location.hash = '';
+            return;
+          }
+          setVideoState({busy: false, error: error.message});
+        }
+      }
       timer = setTimeout(poll, 1500);
     };
     poll();
