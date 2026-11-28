@@ -19,8 +19,8 @@ export async function workbenchRequest(path, options = {}) {
 
 export const workbenchFile = (jobId, name) => `${base}/jobs/${encodeURIComponent(jobId)}/files/${name}`;
 
-// Song files downloaded from music apps. Encrypted app formats (.kgma, .ncm, .qmcflac …) are refused by the service with a hint.
-export const AUDIO_ACCEPT = 'audio/*,.mp3,.flac,.m4a,.aac,.wav,.ogg,.opus,.wma,.ape,.aiff,.alac,.kgma,.kgm,.ncm';
+// KuGou v2/v3 containers are decoded locally; key-dependent versions return an actionable error.
+export const AUDIO_ACCEPT = 'audio/*,.mp3,.flac,.m4a,.aac,.wav,.ogg,.opus,.wma,.ape,.aiff,.alac,.kgma,.kgm,.vpr,.kge,.kgg,.ncm';
 
 export function uploadAudio(file, onProgress = () => {}) {
   return new Promise((resolve, reject) => {
