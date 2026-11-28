@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowSquareOut, CalendarBlank, CheckCircle, Clock, CloudArrowUp, DownloadSimple, Eye, FolderOpen, Guitar, Info, Link, MagnifyingGlass, MusicNotes, PianoKeys, Sparkle, Star, UserCircle, Warning, X, XCircle, CircleNotch, Robot, ListChecks, YoutubeLogo, UploadSimple, FileAudio, VinylRecord } from '@phosphor-icons/react';
+import { ArrowRight, ArrowSquareOut, CalendarBlank, CheckCircle, CheckSquare, Cpu, Headphones, Heart, Clock, CloudArrowUp, DownloadSimple, Eye, FolderOpen, Guitar, Info, Link, MusicNotes, PianoKeys, Sparkle, Star, UserCircle, Warning, X, XCircle, CircleNotch, Robot, ListChecks, YoutubeLogo, UploadSimple, FileAudio, VinylRecord } from '@phosphor-icons/react';
 import { ClassroomHeader } from './ClassroomHeader.jsx';
 import { PageHeader } from './PageLayout.jsx';
 import { ClassroomFooter } from './ClassroomFooter.jsx';
@@ -15,6 +15,7 @@ import { AUDIO_ACCEPT, DEVICE_NAMES, MODEL_NAMES, isUpload, uploadAudio, videoCo
 import { familyVersions, versionInfo } from './workbench-versions.js';
 import { uploadCover } from './upload-cover.js';
 import './workbench.css';
+import './workbench-home.css';
 
 const assets = import.meta.env.BASE_URL + 'assets/';
 const INSTRUMENTS = [
@@ -31,6 +32,14 @@ const DOWNLOADS = [
   ['dettato-vocal-refined-midi', '分离精修 MIDI'],
   ['timing-midi', '节奏校正 MIDI'], ['model-midi', '模型复核 MIDI'],
 ];
+// The four stages shown in the hero and on the empty start panel.
+const FLOW = [
+  {Icon: Link, title: '读取歌曲', text: '粘贴链接或上传音频'},
+  {Icon: Guitar, title: '选择乐器', text: '乐器 · 转录模型 · 加花'},
+  {Icon: Sparkle, title: '转录编配', text: '转录音符并生成六线谱'},
+  {Icon: Headphones, title: '试听发布', text: '对照原曲检查后发布'},
+];
+const PROMISES = ['双模型对照试听', '逐小节跳播精修', '检查后发布曲库'];
 const STATE_LABEL = {queued: '排队中', running: '处理中', done: '已完成', failed: '失败', cancelled: '已取消'};
 
 const params = hash => new URLSearchParams(hash.split('?')[1] || '');
@@ -93,7 +102,7 @@ const DETTATO_INPUTS = {vocal: '分离人声主旋律', mix: '混音直转', 'mi
 const editionName = job => job?.options?.transcriber === 'dettato'
   ? `Dettato · ${DETTATO_INPUTS[job.options.dettato_input || 'mix']}` : transcriberName(job);
 const TRANSCRIPTION_CHOICES = [
-  {value: 'both', label: '双模型对比'}, {value: 'muscriptor-large', label: 'MuScriptor Large'}, {value: 'dettato', label: 'Dettato'},
+  {value: 'both', label: '双模型对比', hint: '两个版本对照试听'}, {value: 'muscriptor-large', label: 'MuScriptor Large', hint: '只转 MuScriptor 版'}, {value: 'dettato', label: 'Dettato', hint: '只转 Dettato 版'},
 ];
 
 function OptionsCard({health, instrument, setInstrument, device, setDevice, transcriber, setTranscriber, dettatoInput, setDettatoInput, arranger, setArranger, relayKey, setRelayKey, onStart, starting, disabled}) {
@@ -105,53 +114,77 @@ function OptionsCard({health, instrument, setInstrument, device, setDevice, tran
     const models = item.transcribers || ['muscriptor-large'];
     return transcriber === 'both' ? models.includes('dettato') && models.includes('muscriptor-large') : models.includes(transcriber);
   };
-  return <section className="wb-options glass-panel" aria-labelledby="wb-options-heading">
-    <h2 id="wb-options-heading"><ListChecks size={24}/>转换设置</h2>
-    <div className="wb-field">
-      <span className="wb-label">要转换的乐器</span>
+  const arrangers = health?.arrangers || [{id: 'claude-opus-5-5', label: 'Claude Opus 5.5（中转站）'}, {id: 'rules', label: '仅规则加花（不调用模型）'}];
+  const arrangerLabel = arrangers.find(item => item.id === arranger)?.label || '';
+  const canStart = !disabled && !starting && chosen.available && supports(chosen);
+  const summary = [INSTRUMENTS.find(item => item.id === instrument)?.label, TRANSCRIPTION_CHOICES.find(item => item.value === transcriber)?.label,
+    chosen.label.replace(/（.*$/, ''), arrangerLabel.replace(/（.*$/, '')].filter(Boolean);
+  return <section className="wb-options glass-panel wb-stage-enter" aria-labelledby="wb-options-heading">
+    <div className="wb-opt-head">
+      <span className="wb-opt-badge" aria-hidden="true"><ListChecks size={24} weight="duotone"/></span>
+      <div><h2 id="wb-options-heading">转换设置</h2><p>选好乐器、转录模型和设备，就可以开始转谱</p></div>
+    </div>
+
+    <div className="wb-opt-group">
+      <h3><b>1</b>要转换的乐器</h3>
       <div className="wb-instruments" role="radiogroup" aria-label="要转换的乐器">
         {INSTRUMENTS.map(({id, label, detail, Icon, disabled: off}) => <button key={id} type="button" role="radio" aria-checked={instrument === id} disabled={off}
-          className={`wb-instrument${instrument === id ? ' selected' : ''}`} onClick={() => setInstrument(id)}><Icon size={26}/><strong>{label}</strong><small>{detail}</small></button>)}
+          className={`wb-instrument${instrument === id ? ' selected' : ''}`} onClick={() => setInstrument(id)}>
+          <span className="wb-instrument-icon"><Icon size={24} weight="duotone"/></span>
+          <span className="wb-instrument-text"><strong>{label}</strong><small>{off ? '即将上线' : detail}</small></span>
+          {instrument === id && <CheckCircle className="wb-instrument-check" size={20} weight="fill" aria-hidden="true"/>}
+        </button>)}
       </div>
     </div>
-    <div className="wb-field">
-      <span className="wb-label">转录模型</span>
-      <div className="wb-model-buttons" role="group" aria-label="转录模型">
-        {TRANSCRIPTION_CHOICES.map(({value, label}) => <button type="button" key={value} aria-pressed={transcriber === value}
-          className={transcriber === value ? 'coral-button' : 'outline-button'} onClick={() => setTranscriber(value)}>{label}</button>)}
+
+    <div className="wb-opt-group">
+      <h3><b>2</b>转录模型</h3>
+      <div className="wb-model-pills" role="radiogroup" aria-label="转录模型">
+        {TRANSCRIPTION_CHOICES.map(({value, label, hint}) => <button type="button" key={value} role="radio" aria-checked={transcriber === value}
+          className={transcriber === value ? 'is-active' : ''} onClick={() => setTranscriber(value)}><strong>{label}</strong><small>{hint}</small></button>)}
       </div>
+      {transcriber !== 'muscriptor-large' && <div className="wb-field wb-opt-sub">
+        <span className="wb-label">Dettato 主旋律来源</span>
+        <CustomSelect label="Dettato 主旋律来源" value={dettatoInput} onChange={setDettatoInput}
+          options={Object.entries(DETTATO_INPUTS).map(([value, label]) => ({value, label}))}/>
+        {dettatoInput === 'vocal' && <small>从分离人声提取主旋律，用原曲混音核对漏音、编配低音和间奏。</small>}
+        {dettatoInput === 'mix-refined' && <small>直接从原曲混音跟踪主唱音高，核对 Dettato 的旋律和时值。</small>}
+        {dettatoInput === 'vocal-refined' && <small>用 Demucs 分离人声做高精度音高与音节精修，融合伴奏音频识别借用与转调和弦，并保留真实人声节奏精度。</small>}
+      </div>}
     </div>
-    {transcriber !== 'muscriptor-large' && <div className="wb-field">
-      <span className="wb-label">Dettato 主旋律来源</span>
-      <CustomSelect label="Dettato 主旋律来源" value={dettatoInput} onChange={setDettatoInput}
-        options={Object.entries(DETTATO_INPUTS).map(([value, label]) => ({value, label}))}/>
-      {dettatoInput === 'vocal' && <small>从分离人声提取主旋律，用原曲混音核对漏音、编配低音和间奏。</small>}
-      {dettatoInput === 'mix-refined' && <small>直接从原曲混音跟踪主唱音高，核对 Dettato 的旋律和时值。</small>}
-      {dettatoInput === 'vocal-refined' && <small>用 Demucs 分离人声做高精度音高与音节精修，融合伴奏音频识别借用与转调和弦，并保留真实人声节奏精度。</small>}
-    </div>}
-    <div className="wb-field-row">
-      <div className="wb-field">
-        <span className="wb-label">转录设备</span>
-        <CustomSelect label="转录设备" value={chosen.id} onChange={setDevice}
-          options={devices.map(item => ({value: item.id, label: !item.available ? `${item.label} · 未连接` : supports(item) ? item.label : `${item.label} · 缺少所选模型`, disabled: !item.available || !supports(item)}))}/>
-        {chosen.detail && <small className={`wb-device-detail${chosen.available ? '' : ' is-off'}`}>{chosen.detail}</small>}
+
+    <div className="wb-opt-group">
+      <h3><b>3</b>设备与加花</h3>
+      <div className="wb-field-row">
+        <div className="wb-field">
+          <span className="wb-label"><Cpu size={15}/>转录设备</span>
+          <CustomSelect label="转录设备" value={chosen.id} onChange={setDevice}
+            options={devices.map(item => ({value: item.id, label: !item.available ? `${item.label} · 未连接` : supports(item) ? item.label : `${item.label} · 缺少所选模型`, disabled: !item.available || !supports(item)}))}/>
+          {chosen.detail && <small className={`wb-device-detail${chosen.available ? '' : ' is-off'}`}>{chosen.detail}</small>}
+        </div>
+        <div className="wb-field">
+          <span className="wb-label" id="wb-arranger-label"><Sparkle size={15}/>加花模型</span>
+          <CustomSelect label="加花模型" value={arranger} onChange={setArranger} options={arrangers.map(item => ({value: item.id, label: item.label}))}/>
+        </div>
       </div>
-      <div className="wb-field">
-        <span className="wb-label" id="wb-arranger-label">加花模型</span>
-        <CustomSelect label="加花模型" value={arranger} onChange={setArranger}
-          options={(health?.arrangers || [{id: 'claude-opus-5-5', label: 'Claude Opus 5.5（中转站）'}, {id: 'rules', label: '仅规则加花（不调用模型）'}]).map(item => ({value: item.id, label: item.label}))}/>
-      </div>
+      {needsKey && <label className="wb-field wb-key">
+        <span className="wb-label">中转站密钥</span>
+        <input type="password" autoComplete="off" value={relayKey} onChange={event => setRelayKey(event.target.value)} placeholder="只用于这一次任务，不会保存"/>
+        <small>本机 .env 里没有 {model?.key_env || 'WORKBENCH_RELAY_KEY'}。留空也可以开始，加花会改用规则结果并在结果里注明。</small>
+      </label>}
     </div>
-    {needsKey && <label className="wb-field wb-key">
-      <span className="wb-label">中转站密钥</span>
-      <input type="password" autoComplete="off" value={relayKey} onChange={event => setRelayKey(event.target.value)} placeholder="只用于这一次任务，不会保存"/>
-      <small>本机 .env 里没有 {model?.key_env || 'WORKBENCH_RELAY_KEY'}。留空也可以开始，加花会改用规则结果并在结果里注明。</small>
-    </label>}
-    {chosen.id === 'gpu' && chosen.available && <p className="wb-note">音频会经局域网传到那台电脑转录，转好的音符和 MIDI 自动传回本机的任务文件夹。</p>}
-    {chosen.id === 'gcp' && chosen.available && <p className="wb-note">Google Cloud 按实际运行时间计费。双模型分别转录，已有相同音频的转录时会复用。</p>}
-    {chosen.id === 'cloud' && chosen.available && <p className="wb-note">音频会经加密的 SSH 隧道上传到云服务器转录，转好的音符和 MIDI 自动传回本机的任务文件夹；云服务器按开机时间计费，用完记得关机。</p>}
-    <p className="wb-note">加花模型只接收音符、和弦和加花候选。{transcriber !== 'dettato' && 'MuScriptor 权重为 CC BY-NC 4.0，仅限非商业用途。'}请只转换你有权使用的音乐。</p>
-    <button type="button" className="coral-button wb-start" onClick={onStart} disabled={disabled || starting || !chosen.available || !supports(chosen)}>{starting ? <CircleNotch size={18} className="wb-spin"/> : <Sparkle size={18} weight="fill"/>}开始转换</button>
+
+    <div className="wb-opt-notes">
+      {chosen.id === 'gpu' && chosen.available && <p><CloudArrowUp size={17} weight="duotone"/>音频会经局域网传到那台电脑转录，转好的音符和 MIDI 自动传回本机的任务文件夹。</p>}
+      {chosen.id === 'gcp' && chosen.available && <p><CloudArrowUp size={17} weight="duotone"/>Google Cloud 按实际运行时间计费。双模型分别转录，已有相同音频的转录时会复用。</p>}
+      {chosen.id === 'cloud' && chosen.available && <p><CloudArrowUp size={17} weight="duotone"/>音频会经加密的 SSH 隧道上传到云服务器转录，转好的音符和 MIDI 自动传回本机的任务文件夹；云服务器按开机时间计费，用完记得关机。</p>}
+      <p><Info size={17} weight="duotone"/>加花模型只接收音符、和弦和加花候选。{transcriber !== 'dettato' && 'MuScriptor 权重为 CC BY-NC 4.0，仅限非商业用途。'}请只转换你有权使用的音乐。</p>
+    </div>
+
+    <div className="wb-opt-actions">
+      <ul className="wb-opt-summary" aria-label="已选设置">{summary.map(text => <li key={text}>{text}</li>)}</ul>
+      <button type="button" className="coral-button wb-start" onClick={onStart} disabled={!canStart}>{starting ? <CircleNotch size={18} className="wb-spin"/> : <Sparkle size={18} weight="fill"/>}开始转换</button>
+    </div>
   </section>;
 }
 
@@ -714,6 +747,8 @@ export default function Workbench({hash}) {
   const search = text => { window.location.hash = 'scores?q=' + encodeURIComponent((text || '').trim()); };
   const openFromHeader = value => { sessionStorage.setItem('classroom.pendingHomeAction', JSON.stringify({action: 'open', value})); home(); };
   const community = category => { sessionStorage.setItem('classroom.pendingHomeAction', JSON.stringify({action: 'community', value: category})); home(); };
+  const activeCount = recent.filter(isActiveJob).length;
+  const doneCount = recent.filter(item => item.state === 'done' && !item.dettato_source_job).length;
   const running = job && ['queued', 'running'].includes(job.state);
 
   return <>
@@ -722,22 +757,42 @@ export default function Workbench({hash}) {
       checkedIn={checkins.includes(localDay())} onCheckIn={() => setCheckins(items => [...new Set([...items, localDay()])].slice(-1000))}/>
     </PageHeader>
     <main className="workbench-page">
-      <section className="wb-hero" aria-labelledby="wb-title">
-        <img className="wb-hero-art" src={assets + 'hero-classroom-v3.png'} alt="" aria-hidden="true" onError={event => { event.currentTarget.style.display = 'none'; }}/>
-        <div className="wb-hero-inner">
-          <h1 id="wb-title"><MusicNotes size={34} weight="duotone"/>转谱工作台</h1>
-          <p>用 MuScriptor Large 和 Dettato 把同一首歌转成指弹六线谱，选一段切换试听，也可以对照原唱。</p>
-          <form className={`search-form wb-url-form${dragging ? ' is-dragging' : ''}`} onSubmit={event => { event.preventDefault(); lookUp(); }}
-            onDragOver={event => { if ([...(event.dataTransfer?.types || [])].includes('Files')) { event.preventDefault(); setDragging(true); } }}
-            onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={dropFile}>
-            <Link size={20}/><input value={url} onChange={event => setUrl(event.target.value)} placeholder={dragging ? '松开即可上传这个音频文件' : '粘贴 YouTube 链接，或拖入 MP3 / FLAC 歌曲文件'} aria-label="YouTube 视频链接" inputMode="url"/>
-            <input ref={fileInput} type="file" accept={AUDIO_ACCEPT} hidden onChange={event => { upload(event.target.files?.[0]); event.target.value = ''; }}/>
-            <button type="button" className="wb-upload-button" disabled={videoState.busy} onClick={() => fileInput.current?.click()} title="上传 MP3、FLAC、M4A、WAV 或酷狗 KGM / KGMA / VPR 文件">
-              {uploading ? <CircleNotch size={17} className="wb-spin"/> : <UploadSimple size={17}/>}<span>{uploading ? `${Math.round(uploading.progress * 100)}%` : '上传音频'}</span></button>
-            <button type="submit" className="coral-button" disabled={videoState.busy}>{videoState.busy && !uploading ? <CircleNotch size={18} className="wb-spin"/> : <MagnifyingGlass size={18}/>}读取</button>
-          </form>
-          {uploading && <p className="wb-upload-status" role="status">{uploading.progress < 1 ? `正在上传 ${uploading.name}` : `正在解码 ${uploading.name}…`}</p>}
-          <ol className="wb-flow" aria-label="工作流程">{['读取视频或音频', '选择乐器和加花模型', '转录与编配', '检查后发布'].map((text, i) => <li key={text}><b>{i + 1}</b>{text}</li>)}</ol>
+      {/* Same artwork, heading, note and search-panel geometry as the home and AI 识谱 heroes. */}
+      <section className="hero library-home-hero wb-home-hero" aria-labelledby="wb-title">
+        <div className="hero-art-frame">
+          <img className="hero-art" src={assets + 'hero-classroom-v3.png'} alt="" aria-hidden="true"/>
+        </div>
+        <div className="hero-content">
+          <div className="hero-heading">
+            <MusicNotes className="hero-note-decoration" size={42} weight="duotone" aria-hidden="true"/>
+            <Heart className="hero-heart-decoration" size={24} aria-hidden="true"/>
+            <h1 id="wb-title"><span className="hero-title-lead">转谱工作台，</span><span className="hero-title-end">边听原曲<em>边改吉他谱</em></span></h1>
+            <div className="hero-promises">{PROMISES.map(text => <span key={text}><CheckCircle size={20} weight="bold"/>{text}</span>)}</div>
+          </div>
+          <aside className="learning-note wb-status-note" aria-label="工作台状态">
+            <h2>工作台小记：<Heart size={20}/></h2>
+            <p className={offline ? 'is-off' : ''}>{offline ? <Warning size={18}/> : <CheckSquare size={18}/>}本机服务：{offline ? '未连接' : health ? '已连接' : '检测中…'}</p>
+            <p><CheckSquare size={18}/>进行中任务：{activeCount} 个</p>
+            <p><CheckSquare size={18}/>已完成转谱：{doneCount} 首</p>
+            <p><CheckSquare size={18}/>歌曲最长 10 分钟</p>
+          </aside>
+
+          <section className="search-panel wb-panel" aria-label="读取视频链接或上传音频">
+            <h2><Sparkle size={30} weight="duotone"/>读取一首歌，开始转成吉他谱</h2>
+            <div className="hot-search wb-flow-chips"><b><ListChecks size={18} weight="duotone"/>转谱流程：</b>
+              <ol aria-label="工作流程">{FLOW.map(({title}, i) => <li key={title}><i>{i + 1}</i>{title}</li>)}</ol></div>
+            <form className={`search-form wb-url-form${dragging ? ' is-dragging' : ''}`} onSubmit={event => { event.preventDefault(); lookUp(); }}
+              onDragOver={event => { if ([...(event.dataTransfer?.types || [])].includes('Files')) { event.preventDefault(); setDragging(true); } }}
+              onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={dropFile}>
+              <Link size={20}/><input value={url} onChange={event => setUrl(event.target.value)} placeholder={dragging ? '松开即可上传这个音频文件' : '粘贴 YouTube 链接，或拖入 MP3 / FLAC 歌曲文件'} aria-label="YouTube 视频链接" inputMode="url"/>
+              <input ref={fileInput} type="file" accept={AUDIO_ACCEPT} hidden onChange={event => { upload(event.target.files?.[0]); event.target.value = ''; }}/>
+              <button type="button" className="wb-upload-button" disabled={videoState.busy} onClick={() => fileInput.current?.click()} title="上传 MP3、FLAC、M4A、WAV 或酷狗 KGM / KGMA / VPR 文件">
+                {uploading ? <CircleNotch size={17} className="wb-spin"/> : <UploadSimple size={17}/>}<span>{uploading ? `${Math.round(uploading.progress * 100)}%` : '上传音频'}</span></button>
+              <button type="submit" className="coral-button" disabled={videoState.busy}>{videoState.busy && !uploading ? <CircleNotch size={18} className="wb-spin"/> : null}读取</button>
+            </form>
+            {uploading ? <p className="search-help wb-upload-status" role="status">{uploading.progress < 1 ? `正在上传 ${uploading.name}` : `正在解码 ${uploading.name}…`}</p>
+              : <p className="search-help">YouTube 单个视频或 MP3 / FLAC / M4A / 酷狗 KGM 文件 · 最长 10 分钟 · 可直接拖入</p>}
+          </section>
         </div>
       </section>
       <div className="wb-shell">
@@ -754,7 +809,19 @@ export default function Workbench({hash}) {
                 : <PublishForm key={result.job.id} result={{...result, tab: editedTab}} onPublished={value => { setPublished(value); refreshRecent(); }}/>
             ) : (job && <Progress job={job} onCancel={cancel}/>)}
             {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { activeId.current = null; listening.current = {}; readyScores.current.clear(); setGroup(null); setJob(null); setJobId(null); setHashQuietly(isUpload(video) ? 'upload=' + video.upload_id : 'url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
-            {!video && !jobId && !videoState.busy && <section className="wb-empty glass-panel"><Guitar size={40} weight="duotone"/><h2>从一首喜欢的歌开始</h2><p>粘贴最长 10 分钟的 YouTube 视频，或上传 MP3 / FLAC / M4A 及酷狗 KGM / KGMA / VPR 歌曲文件（支持 v2 / v3；KGG / v5 需先用原设备密钥转换），也可以从最近的转换中打开一首歌。</p></section>}
+            {!video && !jobId && !videoState.busy && <section className="wb-start-panel glass-panel" aria-labelledby="wb-start-title">
+              <div className="section-heading wb-start-head"><h2 id="wb-start-title"><Guitar size={28} weight="duotone"/>从一首喜欢的歌开始</h2>
+                <a className="more-scores" href="#transcribe">了解 AI 识谱<ArrowRight size={14}/></a></div>
+              <ol className="wb-start-steps">{FLOW.map(({Icon, title, text}, index) => <li key={title}>
+                <span className="wb-start-icon"><Icon size={24} weight="duotone"/></span>
+                <span><b>{index + 1}. {title}</b><small>{text}</small></span>
+              </li>)}</ol>
+              <div className="wb-start-notes">
+                <p><YoutubeLogo size={18} weight="duotone"/>粘贴最长 10 分钟的 YouTube 单个视频链接，或把歌曲文件直接拖到上方输入框。</p>
+                <p><FileAudio size={18} weight="duotone"/>支持 MP3 / FLAC / M4A / WAV，以及酷狗 KGM / KGMA / VPR（v2 / v3；KGG / v5 需先用原设备密钥转换）。</p>
+                {recent.length > 0 && <p><VinylRecord size={18} weight="duotone"/>也可以从右侧「最近的转换」直接打开一首转好的歌，继续试听和修改。</p>}
+              </div>
+            </section>}
           </div>
           <aside className="wb-side"><RecentJobs jobs={[...recent].filter(item => !item.dettato_source_job).sort((a, b) => Number(isActiveJob(b)) - Number(isActiveJob(a))).slice(0, 8)} current={jobId} currentSourceJob={job?.dettato_source_job} onOpen={openJob}/></aside>
         </div>
