@@ -156,7 +156,7 @@ export function AuthDialog({ user, busy, error, onLogin, onPasswordLogin, onPass
         {error && <p className="login-message is-error" role="alert">{tr(authErrorMessage(error))}</p>}
         {resetSent && <p className="login-message" role="status">{tr('如该邮箱支持密码登录，你会收到密码重置邮件。')}</p>}
         <button className="login-submit" disabled={busy || resetSent}>{tr(busy ? '正在发送…' : resetSent ? '邮件已发送' : '发送重置邮件')}</button>
-      </form> : <div className="login-terms"><p>{tr('谱芽岛目前提供音乐学习体验演示，部分乐谱、社区内容和展示数据为示例。')}</p><p>{tr('登录用于关联账号、收藏和学习进度；请妥善保管账号，并仅上传或使用你有权使用的内容。')}</p><p>{tr('“记住我”会在此浏览器保留登录状态；不勾选时，登录状态仅在当前会话内保留。')}</p><p>{tr('此处为演示使用说明，正式服务条款以网站后续公布的版本为准。')}</p><button className="login-submit" onClick={() => setHelp(null)}>{tr(registering ? '返回注册' : '返回登录')}</button></div>}
+      </form> : <div className="login-terms"><p>{tr('谱芽岛目前提供音乐学习体验演示，部分乐谱、社区内容和展示数据为示例。')}</p><p>{tr('登录用于关联账号、收藏和学习进度；请妥善保管账号，并仅上传或使用你有权使用的内容。')}</p><p>{tr('“记住我”会在此浏览器保留登录状态；不勾选时，登录状态仅在当前会话内保留。')}</p><p>{tr('此处为演示使用说明，正式服务条款以网站后续公布的版本为准。')}</p><p><a className="login-text-link" href="#terms" onClick={event => { event.preventDefault(); setHelp(null); onClose(); window.location.hash = 'terms'; }}>{tr('查看完整用户条款与隐私说明')}</a></p><button className="login-submit" onClick={() => setHelp(null)}>{tr(registering ? '返回注册' : '返回登录')}</button></div>}
     </section></div></MotionSwap>}</MotionPresence>
   </section>, document.body);
 }

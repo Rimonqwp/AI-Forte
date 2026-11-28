@@ -14,10 +14,10 @@ body::before {
 }
 #root { position: relative; z-index: 0; }
 .classroom-route { overflow-x: clip; --route-distance: 48px; --hero-text-distance: 36px; }
-[data-motion="route"][data-motion-state="enter"]:not([data-route-cancelled="true"]) :is(.feature-grid, .content-shell, .database-search, .song-detail-page, .workbench-page, .account-bootstrap) {
+[data-motion="route"][data-motion-state="enter"]:not([data-route-cancelled="true"]) :is(.feature-grid, .content-shell, .database-search, .song-detail-page, .workbench-page, .legal-page, .account-bootstrap) {
   animation: motion-route-in 260ms var(--motion-ease) backwards;
 }
-[data-motion="route"][data-motion-state="exit"] :is(.feature-grid, .content-shell, .database-search, .song-detail-page, .workbench-page, .account-bootstrap) {
+[data-motion="route"][data-motion-state="exit"] :is(.feature-grid, .content-shell, .database-search, .song-detail-page, .workbench-page, .legal-page, .account-bootstrap) {
   animation: motion-route-out 140ms ease-in both;
 }
 /* When entering or leaving AI 识谱, keep the hero illustration and card shells still
