@@ -174,6 +174,25 @@
 .wb-edit-foot { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 10px; padding: 14px 22px 18px; background: linear-gradient(transparent, #fffcf7 30%); }
 .wb-edit-foot button { height: 38px; padding: 0 20px; }
 
+/* ---- 转换结果 in the main column under the source card: four tiles per row, difficulty fills the last row ---- */
+.wb-main .wb-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.wb-main .wb-facts > div:last-child { grid-column: span 2; }
+@media (max-width: 700px) {
+  .wb-main .wb-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .wb-main .wb-facts > div:last-child { grid-column: 1 / -1; }
+}
+
+/* ---- Recent conversions: six per page, newest first, with a small pager ---- */
+.wb-shell .wb-recent > h2 small.wb-recent-count { margin-left: auto; padding: 1px 9px; border-radius: 999px; background: #fbeee4; color: #a3806f; font-size: 11px; font-weight: 600; }
+.wb-recent-pager { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #efd3c1; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wb-recent-pager button { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid #efd3c1; border-radius: 50%; background: #fffefb; color: #a5513b; transition: background .15s, border-color .15s; }
+.wb-recent-pager button:hover:not(:disabled) { background: #fff0e6; border-color: #e99d7f; }
+.wb-recent-pager button:disabled { opacity: .4; cursor: not-allowed; }
+.wb-recent-pager button:focus-visible { outline: 2px solid #b57d63; outline-offset: 2px; }
+:root[data-theme=dark] .wb-shell .wb-recent > h2 small.wb-recent-count { background: #342b2b; color: #b8998a; }
+:root[data-theme=dark] .wb-recent-pager { border-top-color: #4a3c36; }
+:root[data-theme=dark] .wb-recent-pager button { background: #2b2629; border-color: #5a4840; color: #f1b9a3; }
+
 @media (max-width: 1250px) {
   .wb-setup-layout { grid-template-columns: 1fr; }
   .wb-ticket { position: static; }
