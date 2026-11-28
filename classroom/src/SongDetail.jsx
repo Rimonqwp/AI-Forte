@@ -22,6 +22,7 @@ import './tab-practice.css';
 const ScorePractice = lazy(()=>import('./ScorePractice.jsx'));
 const TabPractice = lazy(()=>import('./TabPractice.jsx'));
 const Workbench = lazy(()=>import('./Workbench.jsx'));
+const TranscribePage = lazy(()=>import('./TranscribePage.jsx'));
 
 const assets = import.meta.env.BASE_URL + 'assets/';
 const detailAssets = assets + 'song-detail/';
@@ -77,12 +78,14 @@ export function ClassroomApp() {
   const isDetail=hash.startsWith('#song?');
   const params=new URLSearchParams(hash.split('?')[1]);
   const isWorkbench=hash.startsWith('#workbench');
-  const routeKey = isWorkbench ? 'workbench' : isDetail ? `song-${params.get('id')}` : hash.startsWith('#scores') ? 'scores' : 'home';
+  const isTranscribe=hash.startsWith('#transcribe');
+  const routeKey = isWorkbench ? 'workbench' : isTranscribe ? 'transcribe' : isDetail ? `song-${params.get('id')}` : hash.startsWith('#scores') ? 'scores' : 'home';
   const overlayPresence = useMotionPresence(!!overlayId);
   let content;
   const fallback = children => <><RouteFallbackHeader/>{children}</>;
   // The local workbench stays available when the catalogue cannot load.
   if (isWorkbench) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开转谱工作台…</div>)}><Workbench key={hash} hash={hash}/></Suspense>;
+  else if (isTranscribe) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开 AI 识谱…</div>)}><TranscribePage/></Suspense>;
   else if (catalog.loading) content=fallback(<div className="account-bootstrap" role="status">正在加载曲库…</div>);
   else if (catalog.error) content=fallback(<div className="account-bootstrap" role="alert">{catalog.error}<button onClick={catalog.retry}>重试</button></div>);
   else if (!songCatalog.length) content=fallback(<p role="status">曲库暂时没有乐谱。</p>);
