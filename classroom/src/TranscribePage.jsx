@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowRight, CheckCircle, CircleNotch, FileAudio, Guitar, Headphones, Info, Link, LockKey, MusicNotes, Sparkle, UploadSimple, Warning, YoutubeLogo } from '@phosphor-icons/react';
+import { ArrowRight, CaretRight, CheckCircle, CheckSquare, CircleNotch, FileAudio, Guitar, Headphones, Heart, LockKey, MusicNotes, Sparkle, UploadSimple, Warning, YoutubeLogo } from '@phosphor-icons/react';
 import { ClassroomHeader } from './ClassroomHeader.jsx';
 import { PageHeader } from './PageLayout.jsx';
 import { ClassroomFooter } from './ClassroomFooter.jsx';
@@ -17,6 +17,8 @@ const STEPS = [
   {Icon: Sparkle, title: 'AI 转谱', text: '云端 GPU 转录与编配'},
   {Icon: Headphones, title: '试听发布', text: '对照原曲检查后发布'},
 ];
+const PROMISES = ['上传即可识谱', '云端 GPU 转录', '对照原曲修改'];
+const TIPS = ['歌曲最长 10 分钟', '文件 300 MB 以内', '自动读取歌名与封面', '转好后可试听再发布'];
 const hasFiles = event => [...(event.dataTransfer?.types || [])].includes('Files');
 
 export default function TranscribePage() {
@@ -78,60 +80,66 @@ export default function TranscribePage() {
       <ClassroomHeader assets={assets} isSearchPage savedCount={saved.length} onHome={home} onResults={search} onCommunity={community} onOpen={openFromHeader}
         checkedIn={checkins.includes(localDay())} onCheckIn={() => setCheckins(items => [...new Set([...items, localDay()])].slice(-1000))}/>
     </PageHeader>
-    <main className="transcribe-page">
-      <section className="tp-hero" aria-labelledby="tp-title">
-        <img className="tp-hero-art" src={assets + 'hero-classroom-v3.png'} alt="" aria-hidden="true" onError={event => { event.currentTarget.style.display = 'none'; }}/>
-        <div className="tp-hero-inner">
-          <img className="tp-hero-icon" src={assets + 'feature-reading-handdrawn-v2.png'} alt="" aria-hidden="true"/>
-          <h1 id="tp-title">AI 识谱</h1>
-          <p>上传一首喜欢的歌，AI 帮你把它转成可以直接弹的吉他六线谱。</p>
+    <main className={`transcribe-page${dragging ? ' is-dragging' : ''}`}>
+      {/* Same artwork, heading, note and panel geometry as the home and score-library heroes, so arriving here
+          from home only swaps the words and the panel's controls. */}
+      <section className="hero library-home-hero tp-hero" aria-labelledby="tp-title">
+        <div className="hero-art-frame">
+          <img className="hero-art" src={assets + 'hero-classroom-v3.png'} alt="" aria-hidden="true"/>
+        </div>
+        <div className="hero-content">
+          <div className="hero-heading">
+            <MusicNotes className="hero-note-decoration" size={42} weight="duotone" aria-hidden="true"/>
+            <Heart className="hero-heart-decoration" size={24} aria-hidden="true"/>
+            <h1 id="tp-title"><span className="hero-title-lead">AI 识谱，</span><span className="hero-title-end">把喜欢的歌<em>变成吉他谱</em></span></h1>
+            <div className="hero-promises">{PROMISES.map(text => <span key={text}><CheckCircle size={20} weight="bold"/>{text}</span>)}</div>
+          </div>
+          <aside className="learning-note">
+            <h2>转谱前看一看：<Heart size={20}/></h2>
+            {TIPS.map(text => <p key={text}><CheckSquare size={18}/>{text}</p>)}
+          </aside>
+
+          <section className="search-panel tp-panel" aria-label="上传歌曲或粘贴链接">
+            <h2><Sparkle size={30} weight="duotone"/>上传歌曲，AI 帮你转成吉他谱</h2>
+            <div className="hot-search tp-formats"><b><FileAudio size={18} weight="duotone"/>支持格式：</b>{FORMATS.map(name => <span key={name}>{name}</span>)}</div>
+            <button type="button" className={`tp-drop${dragging ? ' is-dragging' : ''}${upload ? ' is-busy' : ''}`} disabled={!!upload}
+              onClick={() => fileInput.current?.click()} aria-describedby="tp-drop-hint">
+              {upload ? <>
+                <span className="tp-drop-icon" aria-hidden="true">{upload.done ? <CheckCircle size={20} weight="fill"/> : <CircleNotch size={20} className="tp-spin"/>}</span>
+                <span className="tp-drop-text"><b>{upload.done ? '上传完成，正在打开转谱工作台…' : upload.progress < 1 ? `正在上传 ${percent}%` : '正在读取音频…'}</b><small>{upload.name}</small></span>
+                <span className="tp-progress" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><i style={{width: `${percent}%`}}/></span>
+              </> : <>
+                <span className="tp-drop-icon" aria-hidden="true"><UploadSimple size={20} weight="bold"/></span>
+                <span className="tp-drop-text"><b>{dragging ? '松开鼠标，上传这首歌' : '把歌曲文件拖到这里'}</b><small>或点击从电脑里选择</small></span>
+                <span className="coral-button tp-drop-button">选择文件</span>
+              </>}
+            </button>
+            <input ref={fileInput} type="file" accept={AUDIO_ACCEPT} hidden onChange={event => { send(event.target.files?.[0]); event.target.value = ''; }}/>
+            <form className="search-form tp-link" onSubmit={openLink}>
+              <YoutubeLogo size={21} weight="duotone"/>
+              <input value={link} onChange={event => { setLink(event.target.value); setError(''); }} placeholder="或粘贴 YouTube 视频链接 https://www.youtube.com/watch?v=…" aria-label="YouTube 视频链接" inputMode="url" disabled={!!upload}/>
+              <button type="submit" className="coral-button" disabled={!!upload}>读取</button>
+            </form>
+            {error && <p className="tp-error" role="alert"><Warning size={16} weight="fill"/>{error}</p>}
+            <p className="search-help" id="tp-drop-hint">最长 10 分钟 · 300 MB 以内 · 文件可以直接拖到页面任意位置</p>
+          </section>
         </div>
       </section>
 
-      <div className="tp-shell">
-        <section className="tp-card glass-panel" aria-label="上传歌曲或粘贴链接">
-          <button type="button" className={`tp-drop${dragging ? ' is-dragging' : ''}${upload ? ' is-busy' : ''}`} disabled={!!upload}
-            onClick={() => fileInput.current?.click()} aria-describedby="tp-drop-hint">
-            <span className="tp-drop-badge" aria-hidden="true">
-              {upload ? (upload.done ? <CheckCircle size={38} weight="fill"/> : <CircleNotch size={38} className="tp-spin"/>) : <UploadSimple size={38} weight="duotone"/>}
-            </span>
-            {upload ? <>
-              <strong>{upload.done ? '上传完成，正在打开转谱工作台…' : upload.progress < 1 ? `正在上传 ${percent}%` : '正在读取音频…'}</strong>
-              <span className="tp-drop-file"><FileAudio size={16}/>{upload.name}</span>
-              <span className="tp-progress" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><i style={{width: `${percent}%`}}/></span>
-            </> : <>
-              <strong>{dragging ? '松开鼠标，上传这首歌' : '把歌曲文件拖到这里'}</strong>
-              <span className="tp-drop-sub">或 <u>点击选择文件</u>，支持常见音频和酷狗旧版下载格式</span>
-              <span className="tp-formats" aria-label="支持的格式">{FORMATS.map(name => <b key={name}>{name}</b>)}</span>
-              <small id="tp-drop-hint">最长 10 分钟 · 300 MB 以内 · 文件里的歌名、歌手和封面会自动读取</small>
-            </>}
-          </button>
-          <input ref={fileInput} type="file" accept={AUDIO_ACCEPT} hidden onChange={event => { send(event.target.files?.[0]); event.target.value = ''; }}/>
-
-          <div className="tp-or" aria-hidden="true"><span>或者粘贴视频链接</span></div>
-
-          <form className="tp-link search-form" onSubmit={openLink}>
-            <Link size={20}/>
-            <input value={link} onChange={event => { setLink(event.target.value); setError(''); }} placeholder="https://www.youtube.com/watch?v=…" aria-label="YouTube 视频链接" inputMode="url" disabled={!!upload}/>
-            <button type="submit" className="coral-button" disabled={!!upload}><YoutubeLogo size={18} weight="fill"/>读取</button>
-          </form>
-
-          {error && <p className="tp-error" role="alert"><Warning size={17} weight="fill"/>{error}</p>}
-
-          <p className="tp-lock"><LockKey size={16}/>
-            <span>酷狗 <code>.kgm / .kgma / .vpr</code> 支持 v2 / v3 离线转换，<code>.kge</code> 支持 v3。新版 <code>.kgg</code> 和 KGM v5 需要原下载设备的歌曲密钥，可先用 KGG Decryptor 转为 MP3 / FLAC。网易云 NCM、QQ 音乐 QMC 仍需先转换。</span></p>
-        </section>
-
-        <ol className="tp-steps" aria-label="识谱流程">{STEPS.map(({Icon, title, text}, index) => <li key={title}>
-          <span className="tp-step-icon"><Icon size={24} weight="duotone"/></span>
-          <span><b>{index + 1}. {title}</b><small>{text}</small></span>
-          {index < STEPS.length - 1 && <ArrowRight className="tp-step-arrow" size={16} aria-hidden="true"/>}
-        </li>)}</ol>
-
-        <section className="tp-notes" aria-label="说明">
-          <p><MusicNotes size={18} weight="duotone"/>目前支持吉他指弹六线谱：保留原曲旋律，加入低音、分解和弦与击勾滑等技巧，钢琴和尤克里里即将上线。</p>
-          <p><Info size={18} weight="duotone"/>转好的谱子会保存在转谱工作台，可以试听、对照原曲、修改错音，检查后发布到曲库。
-            <a href="#workbench">打开转谱工作台<ArrowRight size={13}/></a></p>
+      <div className="content-shell tp-content">
+        <section className="glass-panel tp-guide" aria-labelledby="tp-steps-title">
+          <div className="section-heading"><h2 id="tp-steps-title"><MusicNotes size={30} weight="duotone"/>识谱流程</h2>
+            <a className="more-scores" href="#workbench">打开转谱工作台<CaretRight size={14}/></a></div>
+          <ol className="tp-steps">{STEPS.map(({Icon, title, text}, index) => <li key={title}>
+            <span className="tp-step-icon"><Icon size={24} weight="duotone"/></span>
+            <span><b>{index + 1}. {title}</b><small>{text}</small></span>
+            {index < STEPS.length - 1 && <ArrowRight className="tp-step-arrow" size={16} aria-hidden="true"/>}
+          </li>)}</ol>
+          <div className="tp-notes">
+            <p><Guitar size={18} weight="duotone"/>目前支持吉他指弹六线谱：保留原曲旋律，加入低音、分解和弦与击勾滑等技巧，钢琴和尤克里里即将上线。</p>
+            <p><Headphones size={18} weight="duotone"/>转好的谱子会保存在转谱工作台，可以试听、对照原曲、修改错音，检查后发布到曲库。</p>
+            <p><LockKey size={18} weight="duotone"/><span>酷狗 <code>.kgm / .kgma / .vpr</code> 支持 v2 / v3 离线转换，<code>.kge</code> 支持 v3。新版 <code>.kgg</code> 和 KGM v5 需要原下载设备的歌曲密钥，可先用 KGG Decryptor 转为 MP3 / FLAC。网易云 NCM、QQ 音乐 QMC 仍需先转换。</span></p>
+          </div>
         </section>
       </div>
     </main>
