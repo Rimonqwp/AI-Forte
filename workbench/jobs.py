@@ -2,7 +2,7 @@
 
 Folder layout (.runtime/workbench/<job id>/):
   job.json                      state, steps, options, errors (never the relay key)
-  source/info.json              YouTube metadata; original.* audio; song.wav; thumbnail.jpg
+  source/info.json              YouTube or uploaded-file metadata; original.* audio; song.wav; thumbnail.jpg
   transcription/notes.json      notes in seconds; the selected model's native MIDI; log.txt
   transcription/remote.json     when the RTX 4060 Ti computer transcribed: its device and worker job id
   analysis.json                 tempo, downbeat, key, diatonic chords
@@ -399,6 +399,13 @@ class Pipeline:
         elif (reference/'song.wav').is_file():
             copy_artifact(reference/'song.wav', source/'song.wav')
             self.step('download', 'done', 1, '沿用对比版本的同一份音频')
+        elif job['video'].get('source') == 'upload':
+            uploaded = media.upload_folder(job['video']['upload_id'])
+            if not (uploaded/'song.wav').is_file():
+                raise media.MediaError('上传的音频已不存在，请重新上传。')
+            source.mkdir(parents=True, exist_ok=True)
+            copy_artifact(uploaded/'song.wav', source/'song.wav')
+            self.step('download', 'done', 1, f"使用上传的 {job['video'].get('format') or ''} 文件".replace('  ', ' '))
         elif self.reuse(vid, ['source/song.wav']):
             self.step('download', 'done', 1, '沿用之前下载的音频')
         else:
@@ -406,7 +413,13 @@ class Pipeline:
             self.step('download', 'done', 1, '音频已下载并转换为 WAV')
         if (reference/'thumbnail.jpg').is_file():
             shutil.copyfile(reference/'thumbnail.jpg', source/'thumbnail.jpg')
-        elif not (source/'thumbnail.jpg').is_file():
+        elif (source/'thumbnail.jpg').is_file():
+            pass
+        elif job['video'].get('source') == 'upload':
+            cover = media.upload_folder(job['video']['upload_id'])/'cover.jpg'
+            if cover.is_file():
+                shutil.copyfile(cover, source/'thumbnail.jpg')
+        else:
             media.save_thumbnail(job['video']['thumbnail'], source/'thumbnail.jpg')
 
     def reuse(self, vid, paths, accept=None):
@@ -1221,7 +1234,7 @@ def _ensure_tab_lyrics(tab, folder, job=None, *, persist=False, allow_network=Tr
         if not video_info.get('suggestion') and src_info.get('suggestion'):
             video_info['suggestion'] = src_info['suggestion']
         vid = str(video_info.get('video_id') or '')
-        can_net = bool(allow_network and media.VIDEO_ID.match(vid))
+        can_net = bool(allow_network and (media.VIDEO_ID.match(vid) or video_info.get('source') == 'upload'))
         aligned = lyrics.lyrics_for_tab(
             tab, video_info, cache_dir=LOCAL_CACHE.parent/'lyrics', allow_network=can_net,
         )

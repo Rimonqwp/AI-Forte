@@ -19,6 +19,31 @@ export async function workbenchRequest(path, options = {}) {
 
 export const workbenchFile = (jobId, name) => `${base}/jobs/${encodeURIComponent(jobId)}/files/${name}`;
 
+// KuGou v2/v3 containers are decoded locally; key-dependent versions return an actionable error.
+export const AUDIO_ACCEPT = 'audio/*,.mp3,.flac,.m4a,.aac,.wav,.ogg,.opus,.wma,.ape,.aiff,.alac,.kgma,.kgm,.vpr,.kge,.kgg,.ncm';
+
+export function uploadAudio(file, onProgress = () => {}) {
+  return new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest();
+    request.open('POST', `${base}/uploads?filename=${encodeURIComponent(file.name)}`);
+    request.setRequestHeader('Content-Type', 'application/octet-stream');
+    request.upload.onprogress = event => { if (event.lengthComputable) onProgress(event.loaded / event.total); };
+    request.onload = () => {
+      let data = null;
+      try { data = JSON.parse(request.responseText); } catch { /* Not JSON: the service is down behind the proxy. */ }
+      if (request.status >= 200 && request.status < 300 && data) { resolve(data); return; }
+      const offline = request.status >= 500 && !data;
+      reject(Object.assign(new Error(offline ? '连接不到本机工作台服务，请先运行 scripts/start_workbench.sh。' : data?.detail || '上传失败，请稍后重试。'), {status: request.status, offline}));
+    };
+    request.onerror = () => reject(Object.assign(new Error('连接不到本机工作台服务，请先运行 scripts/start_workbench.sh。'), {offline: true}));
+    request.send(file);
+  });
+}
+
+export const isUpload = video => video?.source === 'upload';
+// Uploaded songs keep their embedded album art on this machine; YouTube covers are hot-linked.
+export const videoCover = video => isUpload(video) ? (video.has_cover ? `${base}/uploads/${encodeURIComponent(video.upload_id)}/cover` : '') : video?.thumbnail || '';
+
 export function youtubeId(text) {
   try {
     const url = new URL(text.trim());

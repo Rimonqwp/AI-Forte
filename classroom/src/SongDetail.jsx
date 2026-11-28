@@ -22,6 +22,7 @@ import './tab-practice.css';
 const ScorePractice = lazy(()=>import('./ScorePractice.jsx'));
 const TabPractice = lazy(()=>import('./TabPractice.jsx'));
 const Workbench = lazy(()=>import('./Workbench.jsx'));
+const TranscribePage = lazy(()=>import('./TranscribePage.jsx'));
 
 const assets = import.meta.env.BASE_URL + 'assets/';
 const detailAssets = assets + 'song-detail/';
@@ -79,12 +80,14 @@ export function ClassroomApp() {
   const isDetail=hash.startsWith('#song?');
   const params=new URLSearchParams(hash.split('?')[1]);
   const isWorkbench=hash.startsWith('#workbench');
-  const routeKey = isWorkbench ? 'workbench' : isDetail ? `song-${params.get('id')}` : hash.startsWith('#scores') ? 'scores' : 'home';
+  const isTranscribe=hash.startsWith('#transcribe');
+  const routeKey = isWorkbench ? 'workbench' : isTranscribe ? 'transcribe' : isDetail ? `song-${params.get('id')}` : hash.startsWith('#scores') ? 'scores' : 'home';
   const overlayPresence = useMotionPresence(!!overlayId);
   let content;
   const fallback = children => <><RouteFallbackHeader/>{children}</>;
   // The local workbench stays available when the catalogue cannot load.
   if (isWorkbench) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开转谱工作台…</div>)}><Workbench key={hash} hash={hash}/></Suspense>;
+  else if (isTranscribe) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开 AI 识谱…</div>)}><TranscribePage/></Suspense>;
   else if (catalog.loading) content=fallback(<div className="account-bootstrap" role="status">正在加载曲库…</div>);
   else if (catalog.error) content=fallback(<div className="account-bootstrap" role="alert">{catalog.error}<button onClick={catalog.retry}>重试</button></div>);
   else if (!songCatalog.length) content=fallback(<p role="status">曲库暂时没有乐谱。</p>);
@@ -161,7 +164,7 @@ function SongDetail({song,modal=false,onClose,initialVersionId,returnLabel='返�
     </section></>}
     <main data-motion={modal?'page':undefined} data-motion-state={practicePresence.present?'exit':'enter'} className="song-detail-page" hidden={practicePresence.present}>{!modal&&<aside className="detail-sidebar"><button className="detail-back" onClick={back}><ArrowLeft size={16}/>返回搜索结果</button>{sectionNav}</aside>}
       <div className="detail-main"><section className="detail-summary" id="detail-song-info" aria-label="歌曲信息"><button className="detail-cover" onClick={play} aria-label={`试听${song.title}练习音色演示`}><img src={isRemoteCover(song.cover)?song.cover:song.cover?detailAssets+song.cover:assets+`score-library/cover-${song.id}.png`} onError={event=>{if(remoteCoverFallback(event))return;if(!event.currentTarget.dataset.fallback){event.currentTarget.dataset.fallback='true';event.currentTarget.src=assets+`score-${song.id}.png`;}}} alt={`${song.title}歌曲封面`}/><span>{playing?<Pause size={20} weight="fill"/>:<Play size={20} weight="fill"/>}</span></button>
-        <div className="detail-song-copy"><h2>《{song.title}》</h2><p className="detail-credits"><span><FileText size={14}/>原唱：{song.artist}</span>{song.source?<>{song.source.lyricist&&<span>作词：{song.source.lyricist}</span>}{song.source.composer&&<span>作曲：{song.source.composer}</span>}<span>来源：<a href={song.source.source_url} target="_blank" rel="noreferrer">{song.source.channel||'YouTube'}</a></span></>:<span>词曲：{song.artist}</span>}{song.date&&<span>发行：{song.date}</span>}</p><div className="detail-song-tags">{(song.tags||['流行','抒情','弹唱']).map(tag=><span key={tag}>{tag}</span>)}</div><p className="detail-song-facts"><span><MusicNotes size={17}/>原调：{song.key.replace(/\s*大调$/, '')} 调</span><span><Target size={16}/>常用调：C / G / D</span><span>难度：<Rating level={3}/><small>（中等）</small></span></p><SupportedInstruments versions={versions}/><div className="detail-song-stats"><span><Fire size={18} weight="fill"/>{formatPracticeTotal(practiceStats.total)}次练习{practiceStats.demo&&<small>（示例）</small>}</span><button onClick={()=>setSongSaved(!songSaved)} aria-pressed={songSaved} aria-label={`收藏${song.title}`}><Heart size={20} weight={songSaved?'fill':'regular'}/>{songSaved?'已收藏':'收藏歌曲'}</button><span><Star size={18} weight="fill"/>暂无评分<small>（谱面示例）</small></span></div></div>
+        <div className="detail-song-copy"><h2>《{song.title}》</h2><p className="detail-credits"><span><FileText size={14}/>原唱：{song.artist}</span>{song.source?<>{song.source.lyricist&&<span>作词：{song.source.lyricist}</span>}{song.source.composer&&<span>作曲：{song.source.composer}</span>}<span>来源：{song.source.platform==='upload'?'上传的音频':<a href={song.source.source_url} target="_blank" rel="noreferrer">{song.source.channel||'YouTube'}</a>}</span></>:<span>词曲：{song.artist}</span>}{song.date&&<span>发行：{song.date}</span>}</p><div className="detail-song-tags">{(song.tags||['流行','抒情','弹唱']).map(tag=><span key={tag}>{tag}</span>)}</div><p className="detail-song-facts"><span><MusicNotes size={17}/>原调：{song.key.replace(/\s*大调$/, '')} 调</span><span><Target size={16}/>常用调：C / G / D</span><span>难度：<Rating level={3}/><small>（中等）</small></span></p><SupportedInstruments versions={versions}/><div className="detail-song-stats"><span><Fire size={18} weight="fill"/>{formatPracticeTotal(practiceStats.total)}次练习{practiceStats.demo&&<small>（示例）</small>}</span><button onClick={()=>setSongSaved(!songSaved)} aria-pressed={songSaved} aria-label={`收藏${song.title}`}><Heart size={20} weight={songSaved?'fill':'regular'}/>{songSaved?'已收藏':'收藏歌曲'}</button><span><Star size={18} weight="fill"/>暂无评分<small>（谱面示例）</small></span></div></div>
         <aside className="detail-advice"><h3><Lightbulb size={24}/>选择建议 <small>· 不同版本适合不同的练习目标</small></h3><div className="detail-advice-cards">{[{Icon:Plant,title:'新手推荐',tone:'green',tips:['和弦简单、易上手','适合零基础入门']},{Icon:Microphone,title:'适合弹唱',tone:'pink',tips:['边弹边唱、氛围感强','适合自弹自唱练习']},{Icon:Target,title:'进阶提升',tone:'purple',tips:['指弹 / 独奏版本','提升演奏技巧与表现力']}].map(({Icon,title,tone,tips})=><div className={tone} key={title}><h4><Icon size={21}/>{title}</h4>{tips.map(tip=><p key={tip}><Check size={17}/>{tip}</p>)}</div>)}</div></aside>
       </section>
       <section id="detail-versions" className="detail-versions" aria-labelledby="detail-version-heading"><div className="detail-version-heading"><h2 id="detail-version-heading"><MusicNotes size={27}/>玩家制作的乐谱版本 <span aria-live="polite">（共 {visible.length} 个）</span></h2><p>由社区创作者精心编配，选择最适合你的版本开始练习吧！</p></div>
