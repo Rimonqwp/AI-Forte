@@ -22,6 +22,23 @@
 .tp-spin { animation: tp-spin 1s linear infinite; }
 @keyframes tp-spin { to { transform: rotate(360deg); } }
 
+/* One row for both inputs. Each slot starts at half width; the chosen one grows while the other shrinks to a
+   round switch button of the row's height. */
+.tp-source { --tp-row: 44px; display: flex; gap: 8px; height: var(--tp-row); flex-shrink: 0; }
+.tp-slot { display: flex; flex: 1 1 0%; min-width: 0; transition: flex-grow .32s cubic-bezier(.3, .7, .2, 1), flex-basis .32s cubic-bezier(.3, .7, .2, 1); }
+.tp-source[data-view=file] .tp-slot-link, .tp-source[data-view=link] .tp-slot-file { flex: 0 0 var(--tp-row); }
+.tp-slot > * { flex: 1; min-width: 0; height: 100%; }
+.tp-drop.is-compact { justify-content: center; padding: 0; border-style: solid; }
+.tp-link-toggle { display: flex; align-items: center; gap: 10px; padding: 0 12px 0 8px; border: 1px solid #e99d7f; border-radius: 30px; background: #fffdfa; color: #704537; text-align: left; cursor: pointer; overflow: hidden; box-shadow: 0 2px 5px #df947a23; transition: border-color .18s, background .18s, box-shadow .18s; }
+.tp-link-toggle:hover:not(:disabled), .tp-link-toggle:focus-visible { border-color: #ec765b; background: #fff6ee; box-shadow: 0 2px 8px #df947a33; outline: none; }
+.tp-link-toggle:disabled { opacity: .6; cursor: not-allowed; }
+.tp-link-toggle.is-compact { justify-content: center; padding: 0; }
+.tp-source .tp-link { height: 100%; padding-right: 3px; overflow: hidden; }
+.tp-source .tp-link .coral-button { height: 36px; margin: 0; }
+.tp-source .tp-link:focus-within { border-color: #df896d; box-shadow: 0 0 0 3px #efb79c35, 0 2px 5px #df947a23; }
+.tp-source :is(.tp-drop-text, .tp-drop-button, .tp-link > *) { animation: tp-reveal .26s ease-out both; }
+@keyframes tp-reveal { from { opacity: 0; } }
+
 .tp-link .coral-button:disabled, .tp-drop:disabled .coral-button { opacity: .65; cursor: not-allowed; }
 .tp-error { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 7px 12px; border: 1px solid #f1b9a5; border-radius: 12px; background: #fff1ea; color: #b34431; font-size: 12px; line-height: 1.55; }
 .tp-error svg { flex-shrink: 0; margin-top: 2px; }
@@ -58,7 +75,10 @@
 }
 @media (max-width: 600px) {
   .tp-formats > span { font-size: 9px; padding: 2px 6px; }
-  .tp-drop { height: 40px; gap: 7px; padding-left: 5px; }
+  .tp-source { --tp-row: 40px; gap: 6px; }
+  .tp-drop, .tp-link-toggle { gap: 7px; padding-left: 5px; }
+  .tp-drop.is-compact, .tp-link-toggle.is-compact { padding: 0; }
+  .tp-source .tp-link .coral-button { height: 32px; }
   .tp-drop-icon { width: 26px; height: 26px; }
   .tp-drop-text b { font-size: 12px; }
   .tp-drop-text small { display: none; }
@@ -73,12 +93,16 @@
   .tp-notes { padding: 10px 12px; }
   .tp-notes p { font-size: 11.5px; }
 }
-@media (prefers-reduced-motion: reduce) { .tp-spin { animation-duration: 3s; } .tp-drop { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .tp-spin { animation-duration: 3s; } .tp-drop, .tp-slot, .tp-link-toggle { transition: none; } .tp-source * { animation-name: none; } }
+:root[data-reduced-motion=true] :is(.tp-slot, .tp-drop, .tp-link-toggle) { transition: none; }
+:root[data-reduced-motion=true] .tp-source :is(.tp-drop-text, .tp-drop-button, .tp-link > *) { animation: none; }
 
 [data-theme=dark] .tp-formats > span { background: #2b2629; border-color: #7d5547; color: #f1b9a3; }
 [data-theme=dark] .tp-drop { background: #322a2b; border-color: #8a5a4b; color: #eedbca; }
 [data-theme=dark] .tp-drop:hover:not(:disabled), [data-theme=dark] .tp-drop.is-dragging, [data-theme=dark] .transcribe-page.is-dragging .tp-drop { background: #3f3130; border-color: #ef7c67; }
-[data-theme=dark] .tp-drop-icon, [data-theme=dark] .tp-step-icon { background: #2b2629; color: #f1a088; box-shadow: inset 0 0 0 1px #7d5547; }
+[data-theme=dark] .tp-link-toggle { background: #343035; border-color: #8a5a4b; color: #eedbca; box-shadow: none; }
+[data-theme=dark] .tp-link-toggle:hover:not(:disabled) { background: #3f3130; border-color: #ef7c67; }
+[data-theme=dark] .tp-drop-icon,[data-theme=dark] .tp-step-icon { background: #2b2629; color: #f1a088; box-shadow: inset 0 0 0 1px #7d5547; }
 [data-theme=dark] .tp-drop-text b, [data-theme=dark] .tp-steps b { color: #f6dccd; }
 [data-theme=dark] .tp-drop-text small, [data-theme=dark] .tp-notes p, [data-theme=dark] .tp-steps small { color: #d9bfae; }
 [data-theme=dark] .tp-progress { background: #4a3835; }
