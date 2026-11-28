@@ -1,0 +1,80 @@
+// Admin console API client backed by the local workbench service (/api/workbench/admin/*).
+import { auth } from './firebase.js';
+
+const base = (import.meta.env.VITE_WORKBENCH_API_BASE || '/api/workbench') + '/admin';
+const workbenchBase = import.meta.env.VITE_WORKBENCH_API_BASE || '/api/workbench';
+
+export const BUILT_IN_ADMIN_EMAILS = new Set(['119313a@gmail.com']);
+
+export function isKnownAdminEmail(user) {
+  if (!user || user.isAnonymous) return false;
+  const email = (user.email || '').trim().toLowerCase();
+  return Boolean(email && BUILT_IN_ADMIN_EMAILS.has(email));
+}
+
+async function authHeaders() {
+  const current = auth.currentUser;
+  if (!current) {
+    throw Object.assign(new Error('请先登录管理员账号。'), { status: 401 });
+  }
+  const token = await current.getIdToken();
+  return {
+    Authorization: `Bearer ${token}`,
+    'Content-Type': 'application/json',
+  };
+}
+
+async function adminRequest(path, options = {}) {
+  const headers = await authHeaders();
+  let response;
+  try {
+    response = await fetch(base + path, {
+      ...options,
+      headers: { ...headers, ...options.headers },
+    });
+  } catch {
+    throw Object.assign(new Error('无法连接到工作台管理接口，请确认本地工作台服务已启动。'), { offline: true });
+  }
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    const detail = Array.isArray(data?.detail) ? data.detail.map(item => item.msg).join('；') : data?.detail;
+    const offline = response.status >= 500 && !data;
+    throw Object.assign(
+      new Error(offline ? '无法连接到工作台管理接口，请确认本地工作台服务已启动。' : detail || `请求失败（HTTP ${response.status}）`),
+      { status: response.status, offline },
+    );
+  }
+  return data;
+}
+
+export async function checkAdminAccess() {
+  return adminRequest('/me');
+}
+
+export async function fetchAdminOverview({ refresh = false } = {}) {
+  const qs = refresh ? '?refresh=true' : '';
+  return adminRequest('/overview' + qs);
+}
+
+export async function fetchAdminJobDetail(jobId) {
+  return adminRequest(`/jobs/${encodeURIComponent(jobId)}/detail`);
+}
+
+export async function setUserAdminRole(uid, isAdmin) {
+  return adminRequest(`/users/${encodeURIComponent(uid)}/role`, {
+    method: 'POST',
+    body: JSON.stringify({ admin: Boolean(isAdmin) }),
+  });
+}
+
+export async function cancelWorkbenchJob(jobId) {
+  const response = await fetch(`${workbenchBase}/jobs/${encodeURIComponent(jobId)}/cancel`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+  });
+  const data = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new Error(data?.detail || '取消任务失败。');
+  }
+  return data;
+}

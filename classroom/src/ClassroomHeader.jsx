@@ -1,7 +1,8 @@
 import { MotionPresence, useMotionPresence, useCompactNavigation } from './Motion.jsx';
 import React, { useEffect, useRef, useState } from 'react';
-import { MusicNotes, Globe, Bell, CaretDown, Heart, Check, List, PianoKeys, Guitar, UserCircle, SignOut, GearSix, Sparkle, ChatCircleText, Gift, Info, X, Checks, Trash } from '@phosphor-icons/react';
+import { MusicNotes, Globe, Bell, CaretDown, Heart, Check, List, PianoKeys, Guitar, UserCircle, SignOut, GearSix, Sparkle, ChatCircleText, Gift, Info, X, Checks, Trash, ShieldCheck } from '@phosphor-icons/react';
 import { useAccount } from './account-context.js';
+import { checkAdminAccess, isKnownAdminEmail } from './admin-api.js';
 import { languages, setLanguage, tr, useLanguage } from './language.js';
 import { BrandIdentity } from './BrandIdentity.jsx';
 import { UserAvatar } from './UserAvatar.jsx';
@@ -24,6 +25,14 @@ export function ClassroomHeader({ idPrefix = 'header', userName = '音乐同学'
   const account = useAccount();
   const openSettings = onSettings || account.openSettings;
   const signedIn = !isAuthPage && !!account.user && !account.user.isAnonymous;
+  const [isAdmin, setIsAdmin] = useState(() => isKnownAdminEmail(account.user));
+  useEffect(() => {
+    let active = true;
+    if (!signedIn) { setIsAdmin(false); return; }
+    if (isKnownAdminEmail(account.user)) { setIsAdmin(true); return; }
+    checkAdminAccess().then(res => { if (active) setIsAdmin(Boolean(res?.is_admin)); }).catch(() => { if (active) setIsAdmin(false); });
+    return () => { active = false; };
+  }, [signedIn, account.user?.uid, account.user?.email]);
   const [menu, setMenu] = useState(null);
   const [mobileNav, setMobileNav] = useState(false);
   const navMotion = useMotionPresence(mobileNav);
@@ -126,7 +135,7 @@ export function ClassroomHeader({ idPrefix = 'header', userName = '音乐同学'
         </div>}
         <div className="dropdown-wrap" ref={profile}>
           <button className={`profile ${signedIn ? '' : 'login-trigger'}`} title={fullName} aria-label={fullName} aria-expanded={signedIn ? menu === 'profile' : undefined} aria-controls={signedIn ? `${idPrefix}-profile-menu` : undefined} onClick={() => signedIn ? toggle('profile') : run(account.openLogin)}>{signedIn ? <UserAvatar user={account.user} assets={assets} alt={tr('我的头像')}/> : <UserCircle size={25}/>}<span>{signedIn ? shortenName(fullName) : fullName}</span>{signedIn && <CaretDown size={13}/>}</button>
-          <MotionPresence show={menu === 'profile' && signedIn}>{menu === 'profile' && signedIn && <div className="dropdown profile-menu" id={`${idPrefix}-profile-menu`}><strong>{tr('你好，')}{fullName}</strong><small className="account-email">{account.user.email}</small><button onClick={() => run(() => openSettings('favorites'))}><Heart size={18}/>{tr('我的收藏')}{Number.isFinite(savedCount) && `（${savedCount}）`}</button><button onClick={() => run(openSettings)}><GearSix size={18}/>{tr('设定')}</button><div className="account-menu-divider" role="separator"/><button className="account-signout" disabled={account.busy} onClick={() => run(account.logout)}><SignOut size={18}/>{tr('退出登录')}</button></div>}</MotionPresence>
+          <MotionPresence show={menu === 'profile' && signedIn}>{menu === 'profile' && signedIn && <div className="dropdown profile-menu" id={`${idPrefix}-profile-menu`}><strong>{tr('你好，')}{fullName}</strong><small className="account-email">{account.user.email}</small><button onClick={() => run(() => openSettings('favorites'))}><Heart size={18}/>{tr('我的收藏')}{Number.isFinite(savedCount) && `（${savedCount}）`}</button><button onClick={() => run(openSettings)}><GearSix size={18}/>{tr('设定')}</button>{isAdmin && <button onClick={() => run(() => { window.location.hash = 'admin'; })}><ShieldCheck size={18}/>{tr('管理员控制台')}</button>}<div className="account-menu-divider" role="separator"/><button className="account-signout" disabled={account.busy} onClick={() => run(account.logout)}><SignOut size={18}/>{tr('退出登录')}</button></div>}</MotionPresence>
         </div>
         <button className="icon-button mobile-toggle" aria-label={tr('展开导航')} aria-expanded={mobileNav} onClick={() => { setMenu(null); setMobileNav(previous => !previous); }}><List size={25}/></button>
       </div>

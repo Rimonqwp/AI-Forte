@@ -13,12 +13,12 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import jobs, media, remote
+from . import admin, jobs, media, remote
 from .embellish import MODEL, MODELS, EmbellishError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -370,3 +370,37 @@ def file(job_id: str, name: str):
         raise HTTPException(404, '文件还没有生成。')
     filename = None if name in ('audio', 'thumbnail') else f'{jobs.transcriber(job)}-{job_id}-{path.name}'
     return FileResponse(path, filename=filename)
+
+
+class AdminRoleRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    admin: bool
+
+
+@app.get('/api/workbench/admin/me')
+def admin_me(request: Request):
+    claims = admin.verify_bearer(request)
+    email = (claims.get('email') or '').strip()
+    return {
+        'is_admin': admin.is_admin_claims(claims),
+        'uid': claims.get('uid') or claims.get('sub') or '',
+        'email': email,
+        'name': claims.get('name') or '',
+        'built_in_admin': email.lower() in admin.BUILT_IN_ADMINS,
+    }
+
+
+@app.get('/api/workbench/admin/overview')
+def admin_overview(refresh: bool = False, _claims: dict = Depends(admin.require_admin)):
+    return admin.build_overview(app.state.store, relay_keys, devices, force=refresh)
+
+
+@app.get('/api/workbench/admin/jobs/{job_id}/detail')
+def admin_job_detail(job_id: str, _claims: dict = Depends(admin.require_admin)):
+    return admin.read_job_detail(app.state.store, job_id)
+
+
+@app.post('/api/workbench/admin/users/{uid}/role')
+def admin_set_role(uid: str, body: AdminRoleRequest, claims: dict = Depends(admin.require_admin)):
+    actor_uid = claims.get('uid') or claims.get('sub') or ''
+    return admin.set_user_admin_role(uid, body.admin, actor_uid)

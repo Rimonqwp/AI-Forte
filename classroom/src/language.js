@@ -410,7 +410,7 @@ const messages = {
   '社区问答':['Community','社區問答'], '语言':['Language','語言'], '学习通知':['Notifications','學習通知'], '通知':['Notifications','通知'],
   '我的头像':['My avatar','我的頭像'], '我的学习':['My learning','我的學習'], '你好，':['Hello, ','你好，'],
   '每天一点点，音乐近一点':['A little music every day','每天一點點，音樂近一點'],
-  '我的收藏':['Saved scores','我的收藏'], '我的学习计划':['My learning plan','我的學習計劃'],
+  '我的收藏':['Saved scores','我的收藏'], '管理员控制台':['Admin Console','管理員控制台'], '我的学习计划':['My learning plan','我的學習計劃'],
   '今日已打卡':['Checked in today','今日已打卡'], '完成今日打卡':['Check in today','完成今日打卡'],
   '展开导航':['Open navigation','展開導覽'], '主导航':['Main navigation','主導覽'],
   '钢琴':['Piano','鋼琴'], '吉他':['Guitar','吉他'], '尤克里里':['Ukulele','烏克麗麗'],
