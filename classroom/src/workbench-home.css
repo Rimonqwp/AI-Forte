@@ -1,0 +1,119 @@
+/* 转谱工作台 reuses the home hero (.hero, .library-home-hero, .hero-heading, .learning-note, .search-panel),
+   so only the workbench-specific controls inside it are styled here. */
+.wb-home-hero { height: calc(var(--hero-intro-height) + 12px); }
+.wb-home-hero .search-panel > h2 svg { color: #d96a48; }
+.wb-home-hero .wb-url-form { width: 100%; height: 39px; padding-right: 0; }
+.wb-home-hero .wb-url-form .coral-button { height: 37px; min-width: 90px; font-size: 18px; letter-spacing: 4px; }
+.wb-home-hero .wb-upload-button { height: 29px; }
+
+.wb-flow-chips { justify-content: center; gap: 6px; }
+.wb-flow-chips ol { display: flex; align-items: center; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.wb-flow-chips li { display: inline-flex; align-items: center; gap: 5px; padding: 2px 10px 2px 3px; border: 1px solid #f5d6c8; border-radius: 15px; background: #fae9dd; font-size: 11px; font-weight: 700; color: #9d5b43; }
+.wb-flow-chips li i { display: inline-grid; place-items: center; width: 17px; height: 17px; border-radius: 50%; background: #fffaf3; color: #d9634a; font-size: 10px; font-style: normal; }
+.wb-home-hero .wb-upload-status { margin: 0; color: #a5513b; overflow: hidden; text-overflow: ellipsis; }
+.wb-status-note p.is-off { color: #b5523b; }
+.wb-status-note p.is-off svg { color: #e0694d; }
+
+/* The page content begins where the home learning cards begin, over the lower part of the artwork. */
+.workbench-page > .wb-shell { position: relative; z-index: 1; margin-top: 4px; }
+
+@media (max-width: 600px) {
+  .wb-flow-chips { flex-wrap: wrap; white-space: normal; }
+  .wb-flow-chips ol { flex-wrap: wrap; justify-content: center; gap: 4px; }
+  .wb-flow-chips li { font-size: 10px; padding-right: 8px; }
+  .wb-home-hero .wb-url-form .coral-button { min-width: 70px; font-size: 16px; letter-spacing: 2px; }
+}
+
+:root[data-theme=dark] .wb-flow-chips li { background: #2b2629; border-color: #7d5547; color: #f1b9a3; }
+:root[data-theme=dark] .wb-flow-chips li i { background: #3a2f2e; color: #f1a088; }
+:root[data-theme=dark] .wb-home-hero .wb-upload-status { color: #f1b9a3; }
+
+/* ---- 转换设置: numbered groups like the publish form, pastel cards like the home learning entries ---- */
+.wb-shell .wb-options { gap: 0; padding: 20px var(--panel-inset) var(--panel-inset); }
+.wb-opt-head { display: flex; align-items: center; gap: 14px; margin-bottom: 16px; }
+.wb-opt-badge { display: grid; place-items: center; flex-shrink: 0; width: 48px; height: 48px; border-radius: 16px; background: linear-gradient(150deg, #ffeadf, #ffcfbd); color: #d55e3e; box-shadow: inset 0 1px 0 #fff, 0 4px 10px #e48b6e33; transform: rotate(-5deg); }
+.wb-shell .wb-opt-head h2 { margin: 0 0 2px; font-size: 22px; }
+.wb-opt-head p { font-size: 12.5px; color: var(--muted); }
+
+.wb-opt-group { padding: 15px 16px 17px; border: 1px solid #f3e1d5; border-radius: 18px; background: #fff8f1b8; }
+.wb-opt-group + .wb-opt-group { margin-top: 12px; }
+.wb-opt-group h3 { display: flex; align-items: center; gap: 8px; margin: 0 0 12px; font-family: 'Songti SC', 'STSong', serif; font-size: 15px; font-weight: 900; letter-spacing: .5px; color: #7a3a2a; }
+.wb-opt-group h3 b { display: inline-grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: #ffe0d1; color: #b44f37; font-family: 'PingFang SC', sans-serif; font-size: 11px; }
+.wb-opt-group .wb-label { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; color: #7d4636; }
+.wb-opt-group .wb-label svg { color: #d9785b; }
+.wb-opt-group .custom-select { width: 100%; }
+.wb-opt-group .custom-select-trigger { min-height: 40px; border-color: #ecd4c4; border-radius: 12px; background: #fffefb; }
+
+/* Instrument cards: pastel like the home learning entries, white edge, round icon plate. */
+.wb-options .wb-instruments { gap: 12px; }
+.wb-options .wb-instrument { position: relative; display: flex; align-items: center; gap: 12px; min-height: 74px; padding: 12px 14px; border: 1.5px solid #fffef3; border-radius: 22px; background: #ffe5cbdc; box-shadow: 0 3px 8px #a16b4b1c; color: #7a4a3a; text-align: left; transition: transform .18s, box-shadow .18s, border-color .18s; }
+.wb-options .wb-instrument:nth-child(2) { background: #f9e5efdb; }
+.wb-options .wb-instrument:nth-child(3) { background: #e6efdcdb; }
+.wb-options .wb-instrument:hover:not(:disabled) { transform: translateY(-2px); box-shadow: 0 6px 14px #a16b4b26; }
+.wb-options .wb-instrument.selected { border-color: #ec8a6c; background: #ffe0c9; box-shadow: 0 0 0 3px #f6c3ae66, 0 4px 12px #df947a33; }
+.wb-options .wb-instrument:disabled { opacity: 1; filter: saturate(.55); cursor: not-allowed; }
+.wb-options .wb-instrument:disabled .wb-instrument-text { opacity: .7; }
+.wb-instrument-icon { display: grid; place-items: center; flex-shrink: 0; width: 44px; height: 44px; border-radius: 50%; background: #fffaf3; color: #d9634a; box-shadow: inset 0 0 0 1px #f8d6c6; }
+.wb-options .wb-instrument svg { grid-row: auto; }
+.wb-instrument-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.wb-options .wb-instrument strong { font-size: 16px; color: var(--ink); }
+.wb-options .wb-instrument small { font-size: 11px; line-height: 1.45; color: var(--muted); }
+.wb-options .wb-instrument:disabled small { display: inline-block; align-self: flex-start; padding: 0 7px; border: 1px dashed #d9b9a8; border-radius: 999px; }
+.wb-instrument-check { position: absolute; top: 9px; right: 10px; color: #ec765b; }
+
+/* Model choice: three wide paper pills, the chosen one coral. */
+.wb-model-pills { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.wb-model-pills button { display: flex; flex-direction: column; align-items: center; gap: 1px; min-height: 52px; padding: 7px 12px; border: 1px solid #ecd0bf; border-radius: 16px; background: #fffdf9; color: #7a4a3a; transition: background .18s, border-color .18s, box-shadow .18s, color .18s; }
+.wb-model-pills button:hover { border-color: #e2a78e; background: #fff4ec; }
+.wb-model-pills strong { font-size: 14px; }
+.wb-model-pills small { font-size: 11px; color: var(--muted); }
+.wb-model-pills button.is-active { border-color: transparent; background: linear-gradient(180deg, #f39a7f, #ea7258); color: #fff; box-shadow: 0 4px 10px #e0715a40, inset 0 1px 0 #ffffff55; }
+.wb-model-pills button.is-active small { color: #fff1ea; }
+.wb-opt-sub { margin-top: 12px; padding-top: 12px; border-top: 1px dashed #efd3c1; }
+.wb-opt-sub > small { font-size: 12px; line-height: 1.6; color: var(--muted); }
+.wb-opt-group .wb-device-detail { margin-top: 0; }
+.wb-opt-group .wb-key { margin-top: 12px; }
+
+.wb-opt-notes { display: flex; flex-direction: column; gap: 4px; margin-top: 12px; padding: 10px 16px; border: 1px dashed #efcdbd; border-radius: 16px; background: #fff7ec; }
+.wb-opt-notes p { display: flex; align-items: flex-start; gap: 7px; margin: 0; font-size: 12px; line-height: 1.7; color: #7d5a4c; }
+.wb-opt-notes p > svg { flex-shrink: 0; margin-top: 3px; color: #e07c60; }
+
+.wb-opt-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px 16px; flex-wrap: wrap; margin-top: 14px; padding: 12px 12px 12px 16px; border: 1px solid #f6d6c5; border-radius: 20px; background: linear-gradient(100deg, #fff4eb, #ffe8dc); }
+.wb-opt-summary { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.wb-opt-summary li { padding: 3px 10px; border-radius: 999px; background: #fffaf5; border: 1px solid #f3d5c4; font-size: 12px; font-weight: 600; color: #8a503e; }
+.wb-opt-actions .wb-start { align-self: auto; flex-shrink: 0; height: 42px; padding: 0 28px; font-size: 16px; letter-spacing: 2px; }
+
+/* ---- Video card and recent list: same paper panels as the home sections ---- */
+.wb-shell .wb-video { padding: 18px var(--panel-inset); }
+.wb-shell .wb-recent > h2 { font-size: 20px; }
+
+@media (max-width: 1000px) {
+  .wb-model-pills { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@media (max-width: 700px) {
+  .wb-options .wb-instruments, .wb-model-pills { grid-template-columns: 1fr; }
+  .wb-options .wb-instrument { min-height: 62px; }
+  .wb-model-pills button { flex-direction: row; justify-content: space-between; min-height: 44px; padding: 6px 14px; }
+  .wb-opt-group { padding: 13px 12px 14px; }
+  .wb-opt-actions { flex-direction: column; align-items: stretch; }
+  .wb-opt-actions .wb-start { justify-content: center; }
+}
+
+:root[data-theme=dark] .wb-opt-badge { background: linear-gradient(150deg, #4c2f27, #5d3528); color: #f3a493; box-shadow: none; }
+:root[data-theme=dark] .wb-opt-group { background: #2a2427b3; border-color: #463a35; }
+:root[data-theme=dark] .wb-opt-group h3 { color: #f0d2bd; }
+:root[data-theme=dark] .wb-opt-group h3 b { background: #4a322b; color: #f3c3ab; }
+:root[data-theme=dark] .wb-opt-group .wb-label { color: #f0d2bd; }
+:root[data-theme=dark] .wb-opt-group .custom-select-trigger { background: #2b2629; border-color: #5a4840; color: #ecd6c4; }
+:root[data-theme=dark] .wb-options .wb-instrument { background: #343035; border-color: #655249; box-shadow: none; color: #eedbca; }
+:root[data-theme=dark] .wb-options .wb-instrument.selected { background: #45302b; border-color: #ef7c67; box-shadow: 0 0 0 3px #ef7c6733; }
+:root[data-theme=dark] .wb-options .wb-instrument strong { color: #f6dccd; }
+:root[data-theme=dark] .wb-instrument-icon { background: #2b2629; color: #f1a088; box-shadow: inset 0 0 0 1px #7d5547; }
+:root[data-theme=dark] .wb-model-pills button { background: #2b2629; border-color: #5a4840; color: #ecd6c4; }
+:root[data-theme=dark] .wb-model-pills button:hover { background: #352a29; }
+:root[data-theme=dark] .wb-model-pills button.is-active { background: linear-gradient(180deg, #e98a70, #d9644c); color: #fff; }
+:root[data-theme=dark] .wb-opt-sub { border-top-color: #4a3c36; }
+:root[data-theme=dark] .wb-opt-notes { background: #2f2a2c; border-color: #655249; }
+:root[data-theme=dark] .wb-opt-notes p { color: #d9bfae; }
+:root[data-theme=dark] .wb-opt-actions { background: linear-gradient(100deg, #33282a, #3a2a27); border-color: #5a4038; }
+:root[data-theme=dark] .wb-opt-summary li { background: #2b2629; border-color: #5a4840; color: #f1b9a3; }
