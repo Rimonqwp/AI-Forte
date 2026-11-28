@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, ArrowSquareOut, CalendarBlank, CheckCircle, CheckSquare, Headphones, Heart, Clock, CloudArrowUp, DownloadSimple, Eye, FolderOpen, Guitar, Info, Link, MusicNotes, PianoKeys, Receipt, SlidersHorizontal, Sparkle, Star, UserCircle, Warning, X, XCircle, CircleNotch, Robot, ListChecks, YoutubeLogo, UploadSimple, FileAudio, VinylRecord } from '@phosphor-icons/react';
+import { createPortal } from 'react-dom';
+import { ArrowRight, ArrowSquareOut, CalendarBlank, CheckCircle, CheckSquare, Headphones, Heart, Clock, CloudArrowUp, DownloadSimple, Eye, FolderOpen, Guitar, Info, Link, MusicNotes, PencilSimple, PianoKeys, Receipt, SlidersHorizontal, Sparkle, Star, UserCircle, Warning, X, XCircle, CircleNotch, Robot, ListChecks, YoutubeLogo, UploadSimple, FileAudio, VinylRecord } from '@phosphor-icons/react';
 import { ClassroomHeader } from './ClassroomHeader.jsx';
 import { PageHeader } from './PageLayout.jsx';
 import { ClassroomFooter } from './ClassroomFooter.jsx';
@@ -11,6 +12,8 @@ import { UserAvatar } from './UserAvatar.jsx';
 import { writeContent } from './content-api.js';
 import { loadCatalog } from './useCatalog.js';
 import { useCloudState, localDay } from './useCloudState.js';
+import { useMotionPresence } from './Motion.jsx';
+import { lockPageScroll, restoreOverlayFocus } from './overlay-lifecycle.js';
 import { AUDIO_ACCEPT, DEVICE_NAMES, MODEL_NAMES, isUpload, uploadAudio, videoCover, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
 import { familyVersions, versionInfo } from './workbench-versions.js';
 import { uploadCover } from './upload-cover.js';
@@ -65,7 +68,7 @@ function StepIcon({state, size = 20}) {
   return <Clock size={size} className="wb-step-pending"/>;
 }
 
-function VideoCard({video}) {
+function VideoCard({video, children}) {
   const upload = isUpload(video);
   return <section className="wb-video glass-panel" aria-label={upload ? '音频信息' : '视频信息'}>
     <div className="wb-video-thumb">
@@ -84,14 +87,15 @@ function VideoCard({video}) {
         <li><UserCircle size={14}/>{video.channel || '未知频道'}</li>
         {video.upload_date && <li><CalendarBlank size={14}/>{video.upload_date}</li>}
         {Number.isFinite(video.view_count) && <li><Eye size={14}/>{video.view_count.toLocaleString('zh-CN')} 次观看</li>}
+        {children && <li className="wb-video-meta-link"><a href={video.url} target="_blank" rel="noreferrer">在 YouTube 打开<ArrowSquareOut size={13}/></a></li>}
       </ul>}
-      <div className="wb-video-foot">
+      {children || <div className="wb-video-foot">
         <p className="wb-video-guess"><MusicNotes size={18} weight="duotone"/><span>识别为</span>
           <strong>《{video.suggestion?.title || video.title}》</strong>{video.suggestion?.artist && <em>{video.suggestion.artist}</em>}
           <small>发布前可以修改</small></p>
         {upload ? <small className="wb-video-file" title={video.file_name}>{video.file_name}</small>
           : <a className="outline-button wb-video-link" href={video.url} target="_blank" rel="noreferrer">在 YouTube 打开<ArrowSquareOut size={14}/></a>}
-      </div>
+      </div>}
       {!video.allowed && <p className="wb-error" role="alert"><Warning size={16}/>{video.reason || '这个视频不能转换。'}</p>}
     </div>
   </section>;
@@ -340,50 +344,114 @@ function PublishForm({result, onPublished}) {
     }
     setState({busy: false, error: ''});
   };
-  const field = (name, label, props = {}, span = 'wb-span-6') => <label className={`wb-input ${span}`}><span>{label}</span><input value={form[name]} onChange={event => change(name, event.target.value)} {...props}/></label>;
-  return <form className="wb-publish glass-panel wb-stage-enter" onSubmit={submit} aria-labelledby="wb-publish-heading">
-    <div className="wb-publish-head">
-      <span className="wb-publish-badge" aria-hidden="true"><CloudArrowUp size={24} weight="duotone"/></span>
-      <div className="wb-publish-title">
-        <h2 id="wb-publish-heading">检查无误，发布到曲库</h2>
-        <p>核对歌曲与这份编配的信息，发布后其他人就能在曲库找到它。</p>
-      </div>
-      <span className="wb-publish-ready"><CheckCircle size={15} weight="fill"/>转谱已完成 · {isUpload(video) ? (video.has_cover ? '封面使用歌曲内嵌专辑图' : '将按歌名生成封面') : '封面沿用视频缩略图'}</span>
+  const authorName = signedIn ? (() => {
+    const username = account.user.displayName || account.user.providerData?.find(item => item.displayName)?.displayName || account.user.email?.split('@')[0] || '我的账号';
+    return account.user.email ? `${account.user.email} / ${username}` : username;
+  })() : '';
+  const [editing, setEditing] = useState(null);
+  const missing = SONG_FACTS.find(({name, required}) => required && !String(form[name]).trim());
+  const submitChecked = event => {
+    if (missing) { event.preventDefault(); setState({busy: false, error: `请先填写${missing.label}。`}); setEditing(missing.name); return; }
+    submit(event);
+  };
+  const shown = (name, value) => name === 'title' ? `《${value}》` : value;
+  return <form className="wb-song-publish wb-stage-enter" onSubmit={submitChecked} noValidate aria-labelledby="wb-facts-heading">
+    <div className="wb-facts-head">
+      <h3 id="wb-facts-heading"><MusicNotes size={17} weight="duotone"/>识别结果</h3>
+      <small>自动识别可能有误，点任意一项即可修改</small>
+      <button type="button" className="wb-facts-edit" onClick={() => setEditing('title')}><PencilSimple size={14}/>修改信息</button>
     </div>
-    <section className="wb-publish-group" aria-labelledby="wb-publish-song">
-      <h3 id="wb-publish-song"><b>1</b>歌曲信息</h3>
-      <div className="wb-publish-fields">
-        {field('title', '歌名', {required: true, maxLength: 100}, 'wb-span-6')}
-        {field('artist', '原唱 / 演出者', {required: true, maxLength: 100}, 'wb-span-6')}
-        {field('lyricist', '作词', {maxLength: 100, placeholder: '视频说明没有写，可留空'}, 'wb-span-3')}
-        {field('composer', '作曲', {maxLength: 100, placeholder: '视频说明没有写，可留空'}, 'wb-span-3')}
-        <div className="wb-input wb-span-3"><span>语言</span><CustomSelect label="语言" value={form.language} onChange={value => change('language', value)} options={LANGUAGES}/></div>
-        {field('style', '风格', {required: true, maxLength: 20}, 'wb-span-3')}
-      </div>
-    </section>
-    <section className="wb-publish-group" aria-labelledby="wb-publish-version">
-      <h3 id="wb-publish-version"><b>2</b>这份编配</h3>
-      <div className="wb-publish-fields">
-        <label className="wb-input wb-wide"><span>版本简介</span><textarea value={form.description} maxLength={120} rows={2} onChange={event => change('description', event.target.value)}/></label>
-        <div className="wb-input wb-span-4"><span>难度</span><div className="wb-level" role="radiogroup" aria-label="难度">{[1, 2, 3, 4, 5].map(level =>
-          <button type="button" key={level} role="radio" aria-checked={Number(form.level) === level} aria-label={`${level} 星`} onClick={() => change('level', level)}><Star size={20} weight={level <= form.level ? 'fill' : 'regular'}/></button>)}<small className="wb-level-text">{form.level} 星</small></div></div>
-        <div className="wb-input wb-span-8"><span>编配作者</span><p className={`wb-fixed ${signedIn ? 'is-signed' : ''}`}>
-          {signedIn ? <UserAvatar className="wb-author-avatar" user={account.user} assets={assets} alt=""/> : <UserCircle size={20} className="wb-author-avatar is-empty"/>}
-          <span>{signedIn ? (() => {
-            const username = account.user.displayName || account.user.providerData?.find(item => item.displayName)?.displayName || account.user.email?.split('@')[0] || '我的账号';
-            return account.user.email ? `${account.user.email} / ${username}` : username;
-          })() : '登录后自动使用你的账号名'}</span>
-        </p></div>
-      </div>
-    </section>
-    <div className="wb-publish-footer">
-      {state.error && <p className="wb-error" role="alert"><Warning size={16}/>{state.error}</p>}
-      <div className="wb-publish-actions">
-        <label className={`wb-confirm ${form.reviewed ? 'is-checked' : ''}`}><input type="checkbox" checked={form.reviewed} onChange={event => change('reviewed', event.target.checked)}/>我已经试听并检查过谱面，确认可以公开发布</label>
-        <button type="submit" className="coral-button wb-start" disabled={!form.reviewed || state.busy}>{state.busy ? <CircleNotch size={18} className="wb-spin"/> : <CloudArrowUp size={18}/>}{signedIn ? '发布到曲库' : '登录后发布'}</button>
-      </div>
+    <dl className="wb-song-facts">
+      {SONG_FACTS.map(({name, label, wide}) => <div key={name} className={wide ? 'is-wide' : ''}>
+        <dt>{label}</dt>
+        <dd><button type="button" onClick={() => setEditing(name)} aria-label={`修改${label}`} title={`修改${label}`}>
+          {name === 'level' ? <span className="wb-facts-stars" aria-label={`${form.level} 星`}>{[1, 2, 3, 4, 5].map(level => <Star key={level} size={14} weight={level <= form.level ? 'fill' : 'regular'}/>)}</span>
+            : String(form[name]).trim() ? <span className="wb-facts-value">{shown(name, form[name])}</span> : <span className="wb-facts-empty">未填写</span>}
+          <PencilSimple className="wb-facts-pen" size={13} aria-hidden="true"/>
+        </button></dd>
+      </div>)}
+      <div><dt>编配作者</dt><dd><span className={`wb-facts-author${signedIn ? '' : ' is-empty'}`}>
+        {signedIn ? <UserAvatar className="wb-author-avatar" user={account.user} assets={assets} alt=""/> : <UserCircle size={18}/>}
+        <span>{signedIn ? authorName : '登录后自动使用账号名'}</span></span></dd></div>
+    </dl>
+    {state.error && <p className="wb-error" role="alert"><Warning size={16}/>{state.error}</p>}
+    <div className="wb-song-publish-bar">
+      <label className={`wb-pub-check${form.reviewed ? ' is-checked' : ''}`}><input type="checkbox" checked={form.reviewed} onChange={event => change('reviewed', event.target.checked)}/>
+        <span>我已经试听并检查过谱面，确认可以公开发布<small>{isUpload(video) ? (video.has_cover ? '封面使用歌曲内嵌专辑图' : '将按歌名生成封面') : '封面沿用视频缩略图'}</small></span></label>
+      <button type="submit" className="coral-button wb-pub-submit" disabled={!form.reviewed || state.busy}>{state.busy ? <CircleNotch size={18} className="wb-spin"/> : <CloudArrowUp size={18}/>}{signedIn ? '发布到曲库' : '登录后发布'}</button>
     </div>
+    <SongEditDialog open={!!editing} focus={editing} form={form} authorName={signedIn ? authorName : ''}
+      onSave={draft => { setForm(previous => ({...previous, ...draft})); setState(current => ({...current, error: ''})); setEditing(null); }} onClose={() => setEditing(null)}/>
   </form>;
+}
+
+// Song facts shown in the source card after transcription; each opens the editor at that field.
+const SONG_FACTS = [
+  {name: 'title', label: '歌名', required: true}, {name: 'artist', label: '原唱 / 演出者', required: true},
+  {name: 'lyricist', label: '作词'}, {name: 'composer', label: '作曲'},
+  {name: 'language', label: '语言'}, {name: 'style', label: '风格', required: true}, {name: 'level', label: '难度'},
+  {name: 'description', label: '版本简介', wide: true},
+];
+
+function SongEditDialog({open, focus, form, authorName, onSave, onClose}) {
+  const presence = useMotionPresence(open);
+  const dialog = useRef(null);
+  const opener = useRef(null);
+  const [draft, setDraft] = useState(form);
+  const change = (name, value) => setDraft(previous => ({...previous, [name]: value}));
+  useEffect(() => {
+    if (!open) return undefined;
+    opener.current = document.activeElement;
+    setDraft(form);
+    return lockPageScroll();
+  }, [open]);
+  useEffect(() => {
+    const node = dialog.current;
+    if (!open || !node) return;
+    if (!node.open) node.showModal();
+    requestAnimationFrame(() => node.querySelector(`[data-field="${focus}"] :is(input, textarea, button)`)?.focus());
+  }, [open, presence.present, focus]);
+  // A modal dialog keeps the page inert while it fades out, so focus goes back once it is gone.
+  useEffect(() => { if (!presence.present) restoreOverlayFocus(opener.current, null); }, [presence.present]);
+  if (!presence.present) return null;
+  const input = (name, label, props = {}) => <label className="wb-edit-field" data-field={name}><span>{label}{props.required && <i aria-hidden="true">*</i>}</span>
+    <input name={name} value={draft[name]} onChange={event => change(name, event.target.value)} {...props}/></label>;
+  return createPortal(<dialog ref={dialog} className="wb-edit-dialog" data-motion="dialog" data-motion-state={presence.phase} inert={!open || undefined}
+    aria-labelledby="wb-edit-title" onCancel={event => { event.preventDefault(); onClose(); }}
+    onPointerDown={event => { if (event.target === event.currentTarget) onClose(); }}>
+    <form className="wb-edit-frame" onSubmit={event => { event.preventDefault(); event.stopPropagation(); onSave(draft); }}>
+      <header className="wb-edit-head">
+        <span className="wb-edit-badge" aria-hidden="true"><PencilSimple size={20} weight="duotone"/></span>
+        <div><h2 id="wb-edit-title">修改歌曲与编配信息</h2><p>识别结果来自视频标题与说明，改好后发布到曲库时使用。</p></div>
+        <button type="button" className="wb-edit-close" aria-label="关闭" onClick={onClose}><X size={18}/></button>
+      </header>
+      <div className="wb-edit-body">
+        <h3>歌曲信息</h3>
+        <div className="wb-edit-grid">
+          {input('title', '歌名', {required: true, maxLength: 100})}
+          {input('artist', '原唱 / 演出者', {required: true, maxLength: 100})}
+          {input('lyricist', '作词', {maxLength: 100, placeholder: '视频说明没有写，可留空'})}
+          {input('composer', '作曲', {maxLength: 100, placeholder: '视频说明没有写，可留空'})}
+          <div className="wb-edit-field" data-field="language"><span>语言</span><CustomSelect label="语言" value={draft.language} onChange={value => change('language', value)} options={LANGUAGES}/></div>
+          {input('style', '风格', {required: true, maxLength: 20})}
+        </div>
+        <h3>这份编配</h3>
+        <div className="wb-edit-grid">
+          <label className="wb-edit-field is-wide" data-field="description"><span>版本简介</span>
+            <textarea name="description" value={draft.description} maxLength={120} rows={2} onChange={event => change('description', event.target.value)}/></label>
+          <div className="wb-edit-field" data-field="level"><span>难度</span>
+            <div className="wb-edit-level" role="radiogroup" aria-label="难度">{[1, 2, 3, 4, 5].map(level =>
+              <button type="button" key={level} role="radio" aria-checked={Number(draft.level) === level} aria-label={`${level} 星`} onClick={() => change('level', level)}>
+                <Star size={20} weight={level <= draft.level ? 'fill' : 'regular'}/></button>)}<small>{draft.level} 星</small></div></div>
+          <div className="wb-edit-field"><span>编配作者</span><p className="wb-edit-author">{authorName || '登录后自动使用你的账号名'}</p></div>
+        </div>
+      </div>
+      <footer className="wb-edit-foot">
+        <button type="button" className="outline-button" onClick={onClose}>取消</button>
+        <button type="submit" className="coral-button"><CheckCircle size={17} weight="fill"/>保存修改</button>
+      </footer>
+    </form>
+  </dialog>, document.body);
 }
 
 function VersionSwitcher({job, jobs, onOpen}) {
@@ -811,14 +879,14 @@ export default function Workbench({hash}) {
         {videoState.error && <p className="wb-error wb-banner" role="alert"><Warning size={18}/>{videoState.error}</p>}
         <div className="wb-columns">
           <div className="wb-main">
-            {video && <VideoCard video={video}/>}
+            {video && <VideoCard video={video}>{result ? (published
+              ? <div key={`published-${result.job.id}`} className="wb-song-published wb-stage-enter" role="status"><CheckCircle size={26} weight="fill"/>
+                <div><strong>已发布到曲库</strong><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份六线谱。</p></div>
+                <a className="coral-button" href={'#song?id=' + encodeURIComponent(published.song_id)}>查看歌曲页面</a></div>
+              : <PublishForm key={result.job.id} result={{...result, tab: editedTab}} onPublished={value => { setPublished(value); refreshRecent(); }}/>) : null}</VideoCard>}
             {video && !jobId && <OptionsCard health={health} instrument={instrument} setInstrument={setInstrument} device={device} setDevice={setDevice} transcriber={transcriber} setTranscriber={setTranscriber} dettatoInput={dettatoInput} setDettatoInput={setDettatoInput} arranger={arranger} setArranger={setArranger}
               relayKey={relayKey} setRelayKey={setRelayKey} onStart={start} starting={starting} disabled={!video.allowed || !!offline}/>}
-            {result ? (
-              published ? <section key={`published-${result.job.id}`} className="wb-published glass-panel wb-stage-enter" role="status"><CheckCircle size={30} weight="fill"/><div><h2>已发布到曲库</h2><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份六线谱。</p></div>
-                <a className="coral-button" href={'#song?id=' + encodeURIComponent(published.song_id)}>查看歌曲页面</a></section>
-                : <PublishForm key={result.job.id} result={{...result, tab: editedTab}} onPublished={value => { setPublished(value); refreshRecent(); }}/>
-            ) : (job && <Progress job={job} onCancel={cancel}/>)}
+            {!result && job && <Progress job={job} onCancel={cancel}/>}
             {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { activeId.current = null; listening.current = {}; readyScores.current.clear(); setGroup(null); setJob(null); setJobId(null); setHashQuietly(isUpload(video) ? 'upload=' + video.upload_id : 'url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
             {!video && !jobId && !videoState.busy && <section className="wb-start-panel glass-panel" aria-labelledby="wb-start-title">
               <div className="section-heading wb-start-head"><h2 id="wb-start-title"><Guitar size={28} weight="duotone"/>从一首喜欢的歌开始</h2>
