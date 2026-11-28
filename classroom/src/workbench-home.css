@@ -355,3 +355,147 @@
 :root[data-theme=dark] .wb-edit-field > span { color: #f0d2bd; }
 :root[data-theme=dark] .wb-edit-field input, :root[data-theme=dark] .wb-edit-field textarea, :root[data-theme=dark] .wb-edit-field .custom-select-trigger, :root[data-theme=dark] .wb-edit-level { background: #2b2629; border-color: #5a4840; color: #ecd6c4; }
 :root[data-theme=dark] .wb-edit-author { background: #2b2629; border-color: #5a4840; color: #d4b8a6; }
+
+/* ---- Floating top song island when the source video card scrolls out of view ---- */
+.wb-song-island {
+  position: fixed;
+  top: calc(12px + env(safe-area-inset-top, 0px));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  max-width: min(560px, calc(100vw - 24px));
+  pointer-events: none;
+}
+.wb-song-island[data-phase="enter"] { animation: wb-island-in 280ms cubic-bezier(.2, .85, .25, 1.12) both; }
+.wb-song-island[data-phase="exit"] { animation: wb-island-out 180ms ease-in both; }
+.wb-song-island-btn {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 100%;
+  padding: 5px 7px 5px 6px;
+  border: 1px solid #ecd4c4;
+  border-radius: 999px;
+  background: #fffaf4eb;
+  color: var(--ink);
+  box-shadow: 0 10px 30px #7e4b3024, 0 2px 8px #7e4b3014, inset 0 1px 0 #ffffffd9;
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color .18s, box-shadow .18s, background-color .18s, transform .18s;
+}
+.wb-song-island-btn:hover {
+  border-color: #e4a98f;
+  background: #fffcf7f5;
+  box-shadow: 0 12px 34px #7e4b302e, 0 3px 10px #7e4b301a, inset 0 1px 0 #fff;
+  transform: translateY(-1px);
+}
+.wb-song-island-btn:active { transform: translateY(0); }
+.wb-song-island-btn:focus-visible { outline: 2.5px solid #e48b6e; outline-offset: 3px; }
+.wb-song-island-thumb {
+  flex-shrink: 0;
+  width: 46px;
+  height: 28px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: #f7e6da;
+  border: 1px solid #f0d7c7;
+  box-shadow: 0 1px 4px #8c553822;
+}
+.wb-song-island-cover { display: block; width: 100%; height: 100%; object-fit: cover; }
+.wb-song-island-cover.wb-cover-blank svg { width: 16px; height: 16px; }
+.wb-song-island-copy { display: flex; align-items: baseline; gap: 6px; min-width: 0; flex: 1; }
+.wb-song-island-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: 'Songti SC', 'STSong', serif;
+  font-size: 14px;
+  font-weight: 900;
+  color: var(--ink);
+  line-height: 1.35;
+}
+.wb-song-island-artist {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+  color: #8c6554;
+  line-height: 1.35;
+}
+.wb-song-island-tags { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.wb-song-island-duration {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #fbeee4;
+  color: #86604f;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.wb-song-island-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.wb-song-island-badge.is-running { background: #fde2d7; color: #b94a31; }
+.wb-song-island-badge.is-published { background: #e9f3df; color: #4d7a2c; }
+.wb-song-island-up {
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #fff0e6;
+  color: #c95a40;
+  transition: background-color .16s, transform .16s;
+}
+.wb-song-island-btn:hover .wb-song-island-up { background: #ffe0d1; transform: translateY(-1px); }
+
+@keyframes wb-island-in {
+  from { opacity: 0; transform: translateX(-50%) translateY(-18px) scale(.94); }
+  to { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+}
+@keyframes wb-island-out {
+  from { opacity: 1; transform: translateX(-50%) translateY(0) scale(1); }
+  to { opacity: 0; transform: translateX(-50%) translateY(-14px) scale(.95); }
+}
+:root[data-reduced-motion="true"] .wb-song-island { animation: none; }
+@media (prefers-reduced-motion: reduce) { .wb-song-island { animation: none; } }
+@media (max-width: 600px) {
+  .wb-song-island { top: calc(8px + env(safe-area-inset-top, 0px)); max-width: calc(100vw - 16px); }
+  .wb-song-island-btn { gap: 8px; padding: 5px 6px; }
+  .wb-song-island-thumb { width: 38px; height: 24px; }
+  .wb-song-island-copy { flex-direction: column; gap: 0; }
+  .wb-song-island-title { font-size: 13px; max-width: 100%; }
+  .wb-song-island-artist { font-size: 10.5px; max-width: 100%; }
+  .wb-song-island-duration { display: none; }
+}
+:root[data-theme=dark] .wb-song-island-btn {
+  background: #2b2629eb;
+  border-color: #5a4840;
+  color: #f6dccd;
+  box-shadow: 0 12px 32px #00000059, 0 2px 8px #00000038, inset 0 1px 0 #ffffff12;
+}
+:root[data-theme=dark] .wb-song-island-btn:hover { background: #332c2ff5; border-color: #8a6454; }
+:root[data-theme=dark] .wb-song-island-thumb { background: #3a302d; border-color: #5a4840; }
+:root[data-theme=dark] .wb-song-island-title { color: #f6dccd; }
+:root[data-theme=dark] .wb-song-island-artist { color: #caa997; }
+:root[data-theme=dark] .wb-song-island-duration { background: #3a302d; color: #d4b8a6; }
+:root[data-theme=dark] .wb-song-island-badge.is-running { background: #4c2d25; color: #f3a493; }
+:root[data-theme=dark] .wb-song-island-badge.is-published { background: #263320; color: #a7d484; }
+:root[data-theme=dark] .wb-song-island-up { background: #3d2e2b; color: #f1a088; }
+:root[data-theme=dark] .wb-song-island-btn:hover .wb-song-island-up { background: #4d3732; }

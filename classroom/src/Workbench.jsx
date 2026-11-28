@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, ArrowSquareOut, CalendarBlank, CaretLeft, CaretRight, CheckCircle, CheckSquare, Headphones, Heart, Clock, CloudArrowUp, DownloadSimple, Eye, FolderOpen, Guitar, Info, Link, MusicNotes, PencilSimple, PianoKeys, Receipt, SlidersHorizontal, Sparkle, Star, UserCircle, Warning, X, XCircle, CircleNotch, Robot, ListChecks, YoutubeLogo, UploadSimple, FileAudio, VinylRecord } from '@phosphor-icons/react';
+import { ArrowRight, ArrowSquareOut, ArrowUp, CalendarBlank, CaretLeft, CaretRight, CheckCircle, CheckSquare, Headphones, Heart, Clock, CloudArrowUp, DownloadSimple, Eye, FolderOpen, Guitar, Info, Link, MusicNotes, PencilSimple, PianoKeys, Receipt, SlidersHorizontal, Sparkle, Star, UserCircle, Warning, X, XCircle, CircleNotch, Robot, ListChecks, YoutubeLogo, UploadSimple, FileAudio, VinylRecord } from '@phosphor-icons/react';
 import { ClassroomHeader } from './ClassroomHeader.jsx';
 import { PageHeader } from './PageLayout.jsx';
 import { ClassroomFooter } from './ClassroomFooter.jsx';
@@ -69,9 +69,9 @@ function StepIcon({state, size = 20}) {
   return <Clock size={size} className="wb-step-pending"/>;
 }
 
-function VideoCard({video, children}) {
+function VideoCard({video, cardRef, children}) {
   const upload = isUpload(video);
-  return <section className="wb-video glass-panel" aria-label={upload ? '音频信息' : '视频信息'}>
+  return <section ref={cardRef} className="wb-video glass-panel" aria-label={upload ? '音频信息' : '视频信息'}>
     <div className="wb-video-thumb">
       <Cover video={video} className="wb-video-cover"/>
       <span className="wb-video-duration" aria-label={`时长 ${minutes(video.duration || 0)}`}>{minutes(video.duration || 0)}</span>
@@ -100,6 +100,42 @@ function VideoCard({video, children}) {
       {!video.allowed && <p className="wb-error" role="alert"><Warning size={16}/>{video.reason || '这个视频不能转换。'}</p>}
     </div>
   </section>;
+}
+
+function SongIsland({visible, video, songMeta, job, published, onJumpTop}) {
+  const presence = useMotionPresence(visible && !!video, 180);
+  const lastVideo = useRef(video);
+  if (video) lastVideo.current = video;
+  const activeVideo = video || lastVideo.current;
+  if (!presence.present || !activeVideo) return null;
+  const title = songMeta?.title?.trim() || activeVideo.suggestion?.title || activeVideo.title;
+  const artist = songMeta?.artist?.trim() || activeVideo.suggestion?.artist || activeVideo.channel || '';
+  const running = job && ['queued', 'running'].includes(job.state);
+  const duration = activeVideo.duration ? minutes(activeVideo.duration) : '';
+  return createPortal(
+    <aside className="wb-song-island" data-phase={presence.phase} aria-label="当前歌曲信息" inert={presence.phase === 'exit' || undefined}>
+      <button type="button" className="wb-song-island-btn" onClick={onJumpTop} title="回到歌曲信息">
+        <span className="wb-song-island-thumb">
+          <Cover video={activeVideo} className="wb-song-island-cover"/>
+        </span>
+        <span className="wb-song-island-copy">
+          <strong className="wb-song-island-title">《{title}》</strong>
+          {artist && <span className="wb-song-island-artist">{artist}</span>}
+        </span>
+        <span className="wb-song-island-tags">
+          {running ? (
+            <span className="wb-song-island-badge is-running"><CircleNotch size={12} className="wb-spin" aria-hidden="true"/>{STATE_LABEL[job.state]}</span>
+          ) : published ? (
+            <span className="wb-song-island-badge is-published"><CheckCircle size={12} weight="fill" aria-hidden="true"/>已发布</span>
+          ) : duration ? (
+            <span className="wb-song-island-duration">{duration}</span>
+          ) : null}
+          <span className="wb-song-island-up" aria-hidden="true"><ArrowUp size={13} weight="bold"/></span>
+        </span>
+      </button>
+    </aside>,
+    document.body
+  );
 }
 
 const transcriberName = job => MODEL_NAMES[job?.options?.transcriber || 'muscriptor-large'];
@@ -323,7 +359,7 @@ function Downloads({job, files}) {
   </section>;
 }
 
-function PublishForm({result, onPublished}) {
+function PublishForm({result, onPublished, onSongMetaChange}) {
   const {video, tab, analysis, embellish, job} = result;
   const account = useAccount();
   const signedIn = !!account.user && !account.user.isAnonymous;
@@ -333,6 +369,9 @@ function PublishForm({result, onPublished}) {
     tags: '指弹, 流行', subtitle: `${editionName(job)} 指弹版（${embellish.status === 'model' ? MODEL_NAMES[embellish.model] || 'AI' : '规则'}加花）`,
     description: '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。', level: tab.level, reviewed: false,
   }));
+  useEffect(() => {
+    onSongMetaChange?.({title: form.title, artist: form.artist});
+  }, [form.title, form.artist, onSongMetaChange]);
   const [state, setState] = useState({busy: false, error: ''});
   const change = (name, value) => setForm(previous => ({...previous, [name]: value}));
   const submit = async event => {
@@ -648,11 +687,37 @@ export default function Workbench({hash}) {
   const [pollRevision, setPollRevision] = useState(0);
   const [saved] = useCloudState('favorites', []);
   const [checkins, setCheckins] = useCloudState('checkins', []);
+  const [songMeta, setSongMeta] = useState(null);
+  const [videoOutOfView, setVideoOutOfView] = useState(false);
+  const videoCardRef = useRef(null);
   const scoreRef = useRef(null);
   const listening = useRef({bar: Math.max(0, (parseInt(query.get('bar'), 10) || 1) - 1)});
   const readyScores = useRef(new Map());
   const activeId = useRef(jobId);
   const lastDettato = useRef(null);
+
+  const videoKey = video ? (video.video_id || video.upload_id || video.url || video.title) : '';
+  useEffect(() => { setSongMeta(null); }, [videoKey]);
+  useEffect(() => {
+    const node = videoCardRef.current;
+    if (!video || !node) { setVideoOutOfView(false); return undefined; }
+    const check = () => setVideoOutOfView(node.getBoundingClientRect().bottom <= 12);
+    check();
+    if (typeof IntersectionObserver !== 'undefined') {
+      const observer = new IntersectionObserver(
+        ([entry]) => setVideoOutOfView(!entry.isIntersecting && entry.boundingClientRect.bottom <= 12),
+        {threshold: 0}
+      );
+      observer.observe(node);
+      return () => observer.disconnect();
+    }
+    window.addEventListener('scroll', check, {passive: true});
+    return () => window.removeEventListener('scroll', check);
+  }, [videoKey, !!video]);
+  const jumpToVideo = useCallback(() => {
+    const reduced = document.documentElement.dataset.reducedMotion === 'true' || window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    videoCardRef.current?.scrollIntoView({behavior: reduced ? 'auto' : 'smooth', block: 'center'});
+  }, []);
 
   useEffect(() => { const previous = document.title; document.title = '转谱工作台 · 谱芽岛'; return () => { document.title = previous; }; }, []);
   const recentRequest = useRef(0);
@@ -971,11 +1036,11 @@ export default function Workbench({hash}) {
         {videoState.error && <p className="wb-error wb-banner" role="alert"><Warning size={18}/>{videoState.error}</p>}
         <div className="wb-columns">
           <div className="wb-main">
-            {video && <VideoCard video={video}>{result ? (published
+            {video && <VideoCard video={video} cardRef={videoCardRef}>{result ? (published
               ? <div key={`published-${result.job.id}`} className="wb-song-published wb-stage-enter" role="status"><CheckCircle size={26} weight="fill"/>
                 <div><strong>已发布到曲库</strong><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份六线谱。</p></div>
                 <a className="coral-button" href={'#song?id=' + encodeURIComponent(published.song_id)}>查看歌曲页面</a></div>
-              : <PublishForm key={result.job.id} result={{...result, tab: editedTab}} onPublished={value => { setPublished(value); refreshRecent(); }}/>) : null}</VideoCard>}
+              : <PublishForm key={result.job.id} result={{...result, tab: editedTab}} onPublished={value => { setPublished(value); refreshRecent(); }} onSongMetaChange={setSongMeta}/>) : null}</VideoCard>}
             {video && !jobId && <OptionsCard health={health} instrument={instrument} setInstrument={setInstrument} device={device} setDevice={setDevice} transcriber={transcriber} setTranscriber={setTranscriber} dettatoInput={dettatoInput} setDettatoInput={setDettatoInput} arranger={arranger} setArranger={setArranger}
               relayKey={relayKey} setRelayKey={setRelayKey} onStart={start} starting={starting} disabled={!video.allowed || !!offline}/>}
             {!result && job && <Progress job={job} onCancel={cancel}/>}
@@ -1021,5 +1086,6 @@ export default function Workbench({hash}) {
       </div>
     </main>
     <ClassroomFooter onOpen={openFromHeader} onScores={() => search('')} onCommunity={community}/>
+    <SongIsland visible={videoOutOfView} video={video} songMeta={songMeta} job={job} published={published} onJumpTop={jumpToVideo}/>
   </>;
 }
