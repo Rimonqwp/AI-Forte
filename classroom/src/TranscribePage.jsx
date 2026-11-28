@@ -10,7 +10,7 @@ import './transcribe-page.css';
 // "AI 识谱" on the home page: one place to hand over a song, by file or by link. The upload happens here;
 // choosing instrument and models, transcribing, listening and publishing continue in the workbench.
 const assets = import.meta.env.BASE_URL + 'assets/';
-const FORMATS = ['MP3', 'FLAC', 'M4A', 'WAV', 'OGG', 'APE'];
+const FORMATS = ['MP3', 'FLAC', 'M4A', 'WAV', 'OGG', 'APE', 'KGM', 'KGMA', 'VPR'];
 const STEPS = [
   {Icon: UploadSimple, title: '上传歌曲', text: '拖入文件或粘贴链接'},
   {Icon: Guitar, title: '选择乐器', text: '吉他指弹 · 加花模型'},
@@ -101,7 +101,7 @@ export default function TranscribePage() {
               <span className="tp-progress" role="progressbar" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><i style={{width: `${percent}%`}}/></span>
             </> : <>
               <strong>{dragging ? '松开鼠标，上传这首歌' : '把歌曲文件拖到这里'}</strong>
-              <span className="tp-drop-sub">或 <u>点击选择文件</u>，从音乐软件下载的歌曲都可以</span>
+              <span className="tp-drop-sub">或 <u>点击选择文件</u>，支持常见音频和酷狗旧版下载格式</span>
               <span className="tp-formats" aria-label="支持的格式">{FORMATS.map(name => <b key={name}>{name}</b>)}</span>
               <small id="tp-drop-hint">最长 10 分钟 · 300 MB 以内 · 文件里的歌名、歌手和封面会自动读取</small>
             </>}
@@ -119,7 +119,7 @@ export default function TranscribePage() {
           {error && <p className="tp-error" role="alert"><Warning size={17} weight="fill"/>{error}</p>}
 
           <p className="tp-lock"><LockKey size={16}/>
-            <span>酷狗 <code>.kgma</code>、网易云 <code>.ncm</code>、QQ 音乐 <code>.qmc</code> 等是加密的会员格式，不能直接识别。请先在播放器里把歌曲下载或导出为 MP3 / FLAC 再上传。</span></p>
+            <span>酷狗 <code>.kgm / .kgma / .vpr</code> 支持 v2 / v3 离线转换，<code>.kge</code> 支持 v3。新版 <code>.kgg</code> 和 KGM v5 需要原下载设备的歌曲密钥，可先用 KGG Decryptor 转为 MP3 / FLAC。网易云 NCM、QQ 音乐 QMC 仍需先转换。</span></p>
         </section>
 
         <ol className="tp-steps" aria-label="识谱流程">{STEPS.map(({Icon, title, text}, index) => <li key={title}>
