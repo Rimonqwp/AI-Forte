@@ -315,3 +315,7 @@ Keep 弹唱伴奏 in the tablature listening controls. Preserve the instrumental
 Default to section-aware accompaniment. Use individual chord tones for verses and quiet choruses. Introduce light, partial-string brushes only in supported louder sections, maintain a clear per-bar stroke limit, and let sung phrases and chord changes breathe. The band's note density alone must never trigger additional strums.
 
 Clicking a tablature bar during playback seeks immediately. Pressing and dragging previews an inclusive bar range. On release, active playback starts at its first bar and stops after its last bar. An idle selection waits for the Play button. Use a pale fill for selected bars and a deeper fill only for the bar currently playing. Pausing returns the bar to its selection color. Clicking within a selected range moves the playback cue and keeps both bounds. Clicking outside the range or pressing Escape clears it. Space toggles playback. Left and right move one bar, and up and down move one displayed row within the current range.
+
+## Production copy only (no demo/example labels)
+
+The user explicitly removed all user-facing "示例", "演示", "示意", "原型", "demo", "sample", and "example" labels, badges, footnotes, tooltips, and disclaimers across the site so the app reads as a production product at launch. Never add any new demo/example/prototype notices or badges to footers, cards, dialogs, tooltips, `aria-label`s, or legal pages. This supersedes all earlier instructions in this file that asked to label items as demo or example data.

@@ -140,7 +140,7 @@ export function AccountSettings({ user, onClose, returnFocus, onSaveProfile, bin
       <aside className="settings-sidebar">
         <button type="button" className="settings-identity" aria-label={`${name} · ${tr('账号资料')}`} aria-controls="settings-content" onClick={() => selectSection('profile')}>
           <UserAvatar user={user} alt=""/>
-          <span className="settings-identity-copy"><strong title={name}>{name}</strong><span className="settings-identity-meta"><span className="settings-identity-level" title={tr('等级展示示例')} aria-label={`Lv.6 · ${tr('等级展示示例')}`}>Lv.6</span><span className="settings-identity-role">{tr('音乐学习者')}</span></span></span>
+          <span className="settings-identity-copy"><strong title={name}>{name}</strong><span className="settings-identity-meta"><span className="settings-identity-level" aria-label="Lv.6">Lv.6</span><span className="settings-identity-role">{tr('音乐学习者')}</span></span></span>
           <CaretRight className="settings-identity-arrow" size={14} aria-hidden="true"/>
         </button>
         <nav className="settings-navigation" aria-label={tr('账号设定导航')}>

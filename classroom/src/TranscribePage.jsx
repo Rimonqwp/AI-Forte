@@ -33,8 +33,8 @@ const SHOWCASES = [
       '自动读取音频内嵌歌名与封面，直接建档入库',
     ],
     image: 'transcribe/showcase-transcribe.png',
-    caption: 'AI 声部分离与音频转谱示意',
-    alt: '暖纸感界面示意：音频波形拆分为旋律、低音与吉他和声轨，并流向乐谱与六线谱',
+    caption: 'AI 声部分离与音频转谱',
+    alt: '暖纸感界面：音频波形拆分为旋律、低音与吉他和声轨，并流向乐谱与六线谱',
   },
   {
     id: 'fingerstyle',
@@ -49,8 +49,8 @@ const SHOWCASES = [
       '清晰呈现六线谱、和弦图与技巧记号，拿到就能练',
     ],
     image: 'transcribe/showcase-fingerstyle.png',
-    caption: '吉他指弹六线谱与和弦编配示意',
-    alt: '暖米色纸张上的吉他指弹六线谱界面示意，包含顶部和弦图与击弦、勾弦、滑音标记',
+    caption: '吉他指弹六线谱与和弦编配',
+    alt: '暖米色纸张上的吉他指弹六线谱界面，包含顶部和弦图与击弦、勾弦、滑音标记',
   },
   {
     id: 'workbench',
@@ -65,8 +65,8 @@ const SHOWCASES = [
       '点击即可修改品位与弦位，完成后一键发布分享',
     ],
     image: 'transcribe/showcase-workbench.png',
-    caption: '转谱工作台对照试听与逐音精修示意',
-    alt: '暖纸感转谱工作台界面示意，展示原曲与吉他双轨波形、播放条和可编辑的六线谱品位弹窗',
+    caption: '转谱工作台对照试听与逐音精修',
+    alt: '暖纸感转谱工作台界面，展示原曲与吉他双轨波形、播放条和可编辑的六线谱品位弹窗',
   },
 ];
 const AUDIENCES = [
@@ -246,7 +246,7 @@ export default function TranscribePage() {
         <section className="glass-panel tp-showcase" aria-labelledby="tp-showcase-title">
           <div className="section-heading tp-showcase-heading">
             <h2 id="tp-showcase-title"><Sparkle size={30} weight="duotone"/>产品能力一览 · 从音频到可弹六线谱</h2>
-            <p>把繁琐的听音扒谱变成四步轻松体验，下面是工作流核心画面示意</p>
+            <p>把繁琐的听音扒谱变成四步轻松体验，快速预览核心工作流</p>
           </div>
           <div className="tp-feature-list">
             {SHOWCASES.map((item, idx) => (

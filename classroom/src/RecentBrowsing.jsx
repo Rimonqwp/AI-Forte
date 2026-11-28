@@ -68,7 +68,7 @@ export function RecentBrowsing({ user, entries, visible, query, setQuery, setRec
       const { song } = entry, saved = favorites.includes(song.id);
       return <article className="settings-score-row settings-recent-row" key={song.id}>
         <button className="settings-score-open" onClick={() => open(entry)} aria-label={`${tr('打开')}《${song.title}》`}><img src={assets + `score-${song.id}.png`} alt=""/><span className="settings-score-copy"><strong>{song.title}</strong><small>{song.artist}</small></span></button>
-        <div className={`recent-audio${playing === song.id ? ' is-playing' : ''}`}><button aria-label={`${tr(playing === song.id ? '暂停音色演示' : '播放音色演示')}《${song.title}》`} aria-pressed={playing === song.id} title={tr('练习音色演示，非原曲录音。')} onClick={() => play(song)}>{playing === song.id ? <Pause size={16} weight="fill"/> : <Play size={16} weight="fill"/>}</button><span className="recent-wave" aria-hidden="true">{[0, 1, 2].map(index => <Waveform size={32} weight="regular" key={index}/>)}</span></div>
+        <div className={`recent-audio${playing === song.id ? ' is-playing' : ''}`}><button aria-label={`${tr(playing === song.id ? '暂停试听' : '播放试听')}《${song.title}》`} aria-pressed={playing === song.id} title={tr('练习音色试听')} onClick={() => play(song)}>{playing === song.id ? <Pause size={16} weight="fill"/> : <Play size={16} weight="fill"/>}</button><span className="recent-wave" aria-hidden="true">{[0, 1, 2].map(index => <Waveform size={32} weight="regular" key={index}/>)}</span></div>
         <span className="recent-duration"><Headphones size={18}/>{tr('预览')} {duration(stats.bySong[song.id] || 0)}</span>
         <time className="settings-recent-time" dateTime={new Date(entry.viewedAt).toISOString()} title={new Intl.DateTimeFormat(language, { dateStyle: 'long', timeStyle: 'short' }).format(entry.viewedAt)}>{formatVisit(entry.viewedAt)}</time>
         <button className="settings-score-favorite" aria-label={`${tr(saved ? '取消收藏' : '收藏')}《${song.title}》`} aria-pressed={saved} onClick={() => setFavorites(items => items.includes(song.id) ? items.filter(id => id !== song.id) : [...items, song.id])}><Heart size={27} weight={saved ? 'fill' : 'regular'}/></button>
@@ -76,7 +76,7 @@ export function RecentBrowsing({ user, entries, visible, query, setQuery, setRec
         <button className="settings-score-favorite settings-recent-remove" title={tr('移除浏览记录')} aria-label={`${tr('移除浏览记录')}《${song.title}》`} onClick={() => { if (playing === song.id) stop(); setRecent(items => items.filter(item => item.songId !== song.id)); }}><X size={15}/></button>
       </article>;
     })}</div> : <div className="settings-empty"><ClockCounterClockwise size={34}/><h3>{tr(query.trim() ? '没有找到匹配的乐谱' : '从一首喜欢的歌开始')}</h3><p>{tr(query.trim() ? '试试其他歌名、歌手或编配关键词。' : '打开过的歌曲会按最近浏览时间排列在这里。')}</p>{!query.trim() && <button onClick={browse}>{tr('发现乐谱')}</button>}</div>}
-    <p className="recent-audio-status" role="status">{audioError || (playing ? tr('正在播放练习音色演示，非原曲录音。') : '')}</p>
+    <p className="recent-audio-status" role="status">{audioError || (playing ? tr('正在播放练习音色。') : '')}</p>
     <p className="settings-library-note">{tr('最近浏览仅保存在当前浏览器，最多保留 50 首，按账号分别记录。')}</p>
   </div>;
 }
