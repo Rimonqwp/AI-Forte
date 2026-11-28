@@ -393,15 +393,17 @@ function ModelComparison({group, current, onSelect, busy, error, embellishment})
 
 const isActiveJob = job => job.state === 'running' || job.state === 'queued';
 
-function RecentJobs({jobs, current, onOpen}) {
+function RecentJobs({jobs, current, currentSourceJob, onOpen}) {
   if (!jobs.length) return null;
   return <section className="wb-recent glass-panel" aria-labelledby="wb-recent-heading">
     <h2 id="wb-recent-heading"><Clock size={22}/>最近的转换</h2>
     <ul>{jobs.map(job => {
       const stateLabel = STATE_LABEL[job.state] || job.state;
-      const mode = versionInfo(job) ? `${editionName(job)} · ${versionInfo(job).name}` : editionName(job);
+      const modelLabel = transcriberName(job);
+      const mode = versionInfo(job) ? `${modelLabel} · ${versionInfo(job).name}` : modelLabel;
       const time = new Date(job.created_at * 1000).toLocaleString('zh-CN', {hour12: false});
-      return <li key={job.id}><button type="button" className={job.id === current ? 'active' : ''} onClick={() => onOpen(job.id)}>
+      const isCurrent = job.id === current || (currentSourceJob && job.id === currentSourceJob);
+      return <li key={job.id}><button type="button" className={isCurrent ? 'active' : ''} onClick={() => onOpen(job.id)}>
         <span className="wb-recent-thumb"><img src={job.video.thumbnail} alt=""/>
           <span className={`wb-recent-status state-${job.state}`} title={stateLabel} aria-label={stateLabel}><StepIcon state={job.state} size={15}/></span></span>
         <span className="wb-recent-body">
@@ -426,7 +428,7 @@ export default function Workbench({hash}) {
   const [arranger, setArranger] = useState('claude-opus-5-5');
   const [device, setDevice] = useState('gcp');
   const [transcriber, setTranscriber] = useState('both');
-  const [dettatoInput, setDettatoInput] = useState('vocal');
+  const [dettatoInput, setDettatoInput] = useState('mix-refined');
   const [relayKey, setRelayKey] = useState('');
   const [starting, setStarting] = useState(false);
   const [jobId, setJobId] = useState(query.get('job') || null);
@@ -686,7 +688,7 @@ export default function Workbench({hash}) {
             {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { activeId.current = null; listening.current = {}; readyScores.current.clear(); setGroup(null); setJob(null); setJobId(null); setHashQuietly('url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
             {!video && !jobId && !videoState.busy && <section className="wb-empty glass-panel"><Guitar size={40} weight="duotone"/><h2>从一首喜欢的歌开始</h2><p>粘贴最长 10 分钟的 YouTube 视频，或从最近的转换中打开一首歌。</p></section>}
           </div>
-          <aside className="wb-side"><RecentJobs jobs={[...recent].sort((a, b) => Number(isActiveJob(b)) - Number(isActiveJob(a))).slice(0, 8)} current={jobId} onOpen={openJob}/></aside>
+          <aside className="wb-side"><RecentJobs jobs={[...recent].filter(item => !item.dettato_source_job).sort((a, b) => Number(isActiveJob(b)) - Number(isActiveJob(a))).slice(0, 8)} current={jobId} currentSourceJob={job?.dettato_source_job} onOpen={openJob}/></aside>
         </div>
         {!result && group && <section className="wb-tab glass-panel"><h2><Guitar size={24}/>吉他谱对比</h2>{comparison}</section>}
         {!result && <VersionSwitcher job={job} jobs={recent} onOpen={openJob}/>}
