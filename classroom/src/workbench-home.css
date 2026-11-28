@@ -94,7 +94,36 @@
 .wb-ticket-start:disabled { opacity: .55; cursor: not-allowed; }
 
 /* ---- Video card and recent list: same paper panels as the home sections ---- */
-.wb-shell .wb-video { padding: 18px var(--panel-inset); }
+/* Compact source card: smaller cover, one-line title, tighter rows. */
+.wb-shell .wb-video { grid-template-columns: 216px minmax(0, 1fr); gap: 18px; align-items: start; padding: 16px var(--panel-inset) 14px; }
+.wb-shell .wb-video-thumb { margin: 4px 0 0 2px; padding: 5px; border-radius: 13px; transform: rotate(-1.2deg); }
+.wb-shell .wb-video-thumb::before { top: -8px; width: 58px; height: 16px; }
+.wb-shell .wb-video-cover { border-radius: 9px; }
+.wb-shell .wb-video-duration { right: 11px; bottom: 11px; padding: 1px 7px; font-size: 10px; }
+.wb-shell .wb-video-copy { gap: 6px; }
+.wb-shell .wb-video-eyebrow { font-size: 10.5px; letter-spacing: 1px; }
+.wb-shell .wb-video-copy h2 { -webkit-line-clamp: 1; font-size: 16px; line-height: 1.4; }
+.wb-shell .wb-video-meta { gap: 5px; }
+.wb-shell .wb-video-meta li { padding: 2px 9px; font-size: 11.5px; }
+.wb-shell .wb-video-foot { padding-top: 9px; }
+.wb-shell .wb-song-publish { gap: 6px; padding-top: 8px; }
+.wb-shell .wb-recog-title { font-size: 16px; }
+.wb-shell .wb-fact-chip { height: 24px; padding: 0 9px; font-size: 11.5px; }
+.wb-shell .wb-pub-submit { height: 32px; padding: 0 16px; font-size: 13.5px; }
+@media (max-width: 1000px) { .wb-shell .wb-video { grid-template-columns: 184px minmax(0, 1fr); } }
+@media (max-width: 700px) {
+  .wb-shell .wb-video { grid-template-columns: 1fr; gap: 12px; }
+  .wb-shell .wb-video-thumb { justify-self: center; width: min(100%, 300px); }
+  .wb-shell .wb-video-copy h2 { -webkit-line-clamp: 2; }
+}
+
+/* Both columns end on the same line: the recent panel stretches to the main column and keeps its pager at the bottom. */
+@media (min-width: 1001px) {
+  .wb-columns:has(.wb-recent) { align-items: stretch; }
+  .wb-columns:has(.wb-recent) .wb-side { position: static; display: flex; flex-direction: column; }
+  .wb-side > .wb-recent { flex: 1; display: flex; flex-direction: column; }
+  .wb-side > .wb-recent .wb-recent-pager { margin-top: auto; }
+}
 .wb-shell .wb-recent > h2 { font-size: 20px; }
 
 /* ---- Source card after transcription: recognized facts, click to edit, publish bar ---- */
@@ -184,7 +213,7 @@
 
 /* ---- Recent conversions: six per page, newest first, with a small pager ---- */
 .wb-shell .wb-recent > h2 small.wb-recent-count { margin-left: auto; padding: 1px 9px; border-radius: 999px; background: #fbeee4; color: #a3806f; font-size: 11px; font-weight: 600; }
-.wb-recent-pager { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; padding-top: 10px; border-top: 1px dashed #efd3c1; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.wb-recent-pager { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; min-height: 0; padding-top: 10px; border-top: 1px dashed #efd3c1; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .wb-recent-pager button { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid #efd3c1; border-radius: 50%; background: #fffefb; color: #a5513b; transition: background .15s, border-color .15s; }
 .wb-recent-pager button:hover:not(:disabled) { background: #fff0e6; border-color: #e99d7f; }
 .wb-recent-pager button:disabled { opacity: .4; cursor: not-allowed; }
