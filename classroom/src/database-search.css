@@ -1,4 +1,4 @@
-.database-search { color:var(--ink); padding:4px 0 32px; }
+.database-search { position:relative; z-index:1; color:var(--ink); padding:4px 0 32px; }
 .database-search .results-shell { width:var(--page-width); margin:auto; display:block; }
 .database-search .results-main { width:100%; min-width:0; }
 .database-search .results-panel { padding:var(--panel-inset); }
