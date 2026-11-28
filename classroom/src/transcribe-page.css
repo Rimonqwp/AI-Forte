@@ -1,86 +1,88 @@
-.transcribe-page { color: var(--ink); padding-bottom: 32px; }
-.tp-hero { position: relative; overflow: hidden; isolation: isolate; min-height: 230px; display: flex; align-items: center; justify-content: center; padding: 28px var(--page-gutter) 70px; }
-.tp-hero-art { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: center 38%; opacity: .5; pointer-events: none; }
-.tp-hero::after { content: ''; position: absolute; inset: 0; z-index: -1; background: linear-gradient(to bottom, #fff0e300 35%, #fff0e3 100%), radial-gradient(ellipse at center, #fff7ecdf 0, #fff7ec8c 55%, #fff0e300 80%); }
-.tp-hero-inner { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; }
-.tp-hero-icon { width: 118px; height: 74px; object-fit: contain; filter: drop-shadow(0 2px 0 #fff9f0); }
-.tp-hero h1 { font-family: var(--font-brush), 'Songti SC', serif; font-size: 46px; font-weight: 400; line-height: 1.1; color: #763728; text-shadow: 0 2px 0 #fff7e9; }
-.tp-hero p { font-size: 15px; color: #7a5545; max-width: 520px; }
+/* AI 识谱 reuses the home hero (.hero, .library-home-hero, .hero-heading, .learning-note, .search-panel)
+   and the shared content panels, so only the upload controls are styled here. */
+.transcribe-page { color: var(--ink); }
+.tp-hero .search-panel > h2 svg { color: #d96a48; }
 
-.tp-shell { position: relative; width: min(860px, var(--page-width)); margin: -56px auto 0; display: flex; flex-direction: column; gap: 16px; }
-.tp-card { padding: 22px !important; display: flex; flex-direction: column; gap: 16px; }
+.tp-formats { justify-content: center; flex-wrap: wrap; gap: 5px; }
+.tp-formats > span { padding: 2px 8px; border: 1px solid #f5d6c8; border-radius: 15px; background: #fae9dd; font-size: 11px; font-weight: 700; letter-spacing: 0; color: #9d5b43; }
 
-.tp-drop { position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; min-height: 238px; padding: 28px 20px; border: 2px dashed #f0b9a2; border-radius: 22px; background: radial-gradient(ellipse at top, #fff6ef, #fff0e6); color: #7a4535; text-align: center; cursor: pointer; transition: border-color .18s, background .18s, transform .18s, box-shadow .18s; }
-.tp-drop:hover:not(:disabled), .tp-drop:focus-visible { border-color: #ec765b; background: radial-gradient(ellipse at top, #fff3ea, #ffe8dc); box-shadow: 0 6px 18px #df947a26; outline: none; }
-.tp-drop.is-dragging { border-color: #ec765b; border-style: solid; background: #ffe6d8; transform: scale(1.01); box-shadow: 0 0 0 5px #efb79c45; }
+/* The drop row has the search field's shape, with a dashed edge so it reads as a place to drop a file. */
+.tp-drop { position: relative; display: flex; align-items: center; gap: 10px; width: 100%; height: 44px; flex-shrink: 0; padding: 0 3px 0 8px; border: 1.5px dashed #e99d7f; border-radius: 30px; background: #fff6ee; color: #704537; text-align: left; cursor: pointer; overflow: hidden; transition: border-color .18s, background .18s, box-shadow .18s; }
+.tp-drop:hover:not(:disabled), .tp-drop:focus-visible { border-color: #ec765b; background: #fff0e6; box-shadow: 0 2px 8px #df947a33; outline: none; }
+.tp-drop.is-dragging, .transcribe-page.is-dragging .tp-drop { border-style: solid; border-color: #ec765b; background: #ffe6d8; box-shadow: 0 0 0 4px #efb79c45; }
 .tp-drop.is-busy { cursor: progress; border-style: solid; }
-.tp-drop-badge { display: grid; place-items: center; width: 74px; height: 74px; margin-bottom: 4px; border-radius: 50%; background: #fffdfa; color: #ec765b; box-shadow: 0 6px 16px #df947a33, inset 0 0 0 1px #f8d6c6; }
-.tp-drop strong { font-family: 'Songti SC', 'STSong', serif; font-size: 22px; font-weight: 900; color: #5b2b20; letter-spacing: .5px; }
-.tp-drop-sub { font-size: 14px; color: #8a6252; }
-.tp-drop-sub u { color: #d9634a; text-decoration-color: #f0a98f; text-underline-offset: 3px; font-weight: 700; }
-.tp-formats { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 6px; }
-.tp-formats b { padding: 2px 10px; border-radius: 999px; border: 1px solid #f4cdbb; background: #fffaf5; font-size: 11px; font-weight: 700; letter-spacing: .5px; color: #b0543c; }
-.tp-drop small { font-size: 12px; color: #a07e70; }
-.tp-drop-file { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; font-size: 13px; color: #8a6252; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tp-progress { width: min(360px, 90%); height: 8px; margin-top: 6px; border-radius: 999px; background: #f7dccf; overflow: hidden; }
+.tp-drop-icon { display: grid; place-items: center; flex-shrink: 0; width: 30px; height: 30px; border-radius: 50%; background: #ffe3d4; color: #d9634a; }
+.tp-drop-text { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1; white-space: nowrap; }
+.tp-drop-text b { font-size: 14px; font-weight: 700; color: #6d3329; }
+.tp-drop-text small { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: #9b7869; }
+.tp-drop-button { flex-shrink: 0; height: 36px; min-width: 104px; padding: 0 16px; font-size: 15px; letter-spacing: 2px; }
+.tp-drop.is-busy .tp-drop-text { flex-direction: column; gap: 0; line-height: 1.25; }
+.tp-progress { flex-shrink: 0; width: 34%; height: 8px; margin-right: 12px; border-radius: 999px; background: #f7dccf; overflow: hidden; }
 .tp-progress i { display: block; height: 100%; border-radius: inherit; background: linear-gradient(90deg, #f4a48c, #ec765b); transition: width .2s; }
 .tp-spin { animation: tp-spin 1s linear infinite; }
 @keyframes tp-spin { to { transform: rotate(360deg); } }
 
-.tp-or { display: flex; align-items: center; gap: 12px; font-size: 12px; color: #a07e70; }
-.tp-or::before, .tp-or::after { content: ''; flex: 1; height: 1px; background: linear-gradient(90deg, transparent, #efcdbd, transparent); }
-.tp-link { height: 46px; }
-.tp-link .coral-button { height: 44px; min-width: 104px; font-size: 16px; letter-spacing: 2px; gap: 6px; }
-.tp-error { display: flex; align-items: flex-start; gap: 7px; margin: 0; padding: 10px 14px; border: 1px solid #f1b9a5; border-radius: 12px; background: #fff1ea; color: #b34431; font-size: 13px; line-height: 1.6; }
+.tp-link .coral-button:disabled, .tp-drop:disabled .coral-button { opacity: .65; cursor: not-allowed; }
+.tp-error { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 7px 12px; border: 1px solid #f1b9a5; border-radius: 12px; background: #fff1ea; color: #b34431; font-size: 12px; line-height: 1.55; }
 .tp-error svg { flex-shrink: 0; margin-top: 2px; }
-.tp-lock { display: flex; align-items: flex-start; gap: 7px; margin: 0; font-size: 12px; line-height: 1.7; color: #9a7a6c; }
-.tp-lock svg { flex-shrink: 0; margin-top: 3px; color: #c98b72; }
-.tp-lock code { font-size: 11px; padding: 0 4px; border-radius: 4px; background: #fbeadf; color: #a5513b; }
 
-.tp-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; list-style: none; margin: 0; padding: 0; }
-.tp-steps li { position: relative; display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1.5px solid #fffef3; border-radius: 18px; background: #fffaf3d9; box-shadow: 0 3px 8px #a16b4b1c; }
-.tp-step-icon { display: grid; place-items: center; flex-shrink: 0; width: 42px; height: 42px; border-radius: 14px; background: #ffe5d6; color: #d9634a; }
-.tp-steps li:nth-child(2) .tp-step-icon { background: #f9e5ef; color: #b4567f; }
-.tp-steps li:nth-child(3) .tp-step-icon { background: #ffedc9; color: #b97a18; }
-.tp-steps li:nth-child(4) .tp-step-icon { background: #e4f1dc; color: #5b8a3a; }
-.tp-steps b { display: block; font-family: 'Songti SC', 'STSong', serif; font-size: 15px; font-weight: 900; color: #5b2b20; }
+/* Below the hero: one shared-width panel, like the score results panel. */
+.tp-content { margin-top: 4px; }
+.tp-guide { padding: var(--panel-inset); display: flex; flex-direction: column; gap: 14px; }
+.tp-guide > .section-heading { padding: 0; min-height: 36px; justify-content: space-between; }
+.tp-guide > .section-heading h2 { display: flex; align-items: center; gap: 9px; }
+.tp-guide > .section-heading h2 svg { color: #e07c60; }
+.tp-guide .more-scores { margin-left: auto; }
+
+.tp-steps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; list-style: none; margin: 0; padding: 0; }
+.tp-steps li { position: relative; display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1.5px solid #fffef3; border-radius: 26px; background: #ffe5cbdc; box-shadow: 0 3px 8px #a16b4b1c; }
+.tp-steps li:nth-child(2) { background: #f9e5efdb; }
+.tp-steps li:nth-child(3) { background: #ffedc9e0; }
+.tp-steps li:nth-child(4) { background: #ffd9d8dd; }
+.tp-step-icon { display: grid; place-items: center; flex-shrink: 0; width: 42px; height: 42px; border-radius: 50%; background: #fffaf3; color: #d9634a; box-shadow: inset 0 0 0 1px #f8d6c6; }
+.tp-steps b { display: block; font-size: 15px; font-weight: 700; color: var(--ink); }
 .tp-steps small { display: block; font-size: 11px; color: var(--muted); }
-.tp-step-arrow { position: absolute; right: -13px; top: 50%; z-index: 1; translate: 0 -50%; color: #e0a58f; }
+.tp-step-arrow { position: absolute; right: -14px; top: 50%; z-index: 1; translate: 0 -50%; color: #e0a58f; }
 
-.tp-notes { display: flex; flex-direction: column; gap: 8px; padding: 14px 18px; border-radius: 18px; background: #fff7eccc; border: 1px dashed #efcdbd; }
-.tp-notes p { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 6px; margin: 0; font-size: 13px; line-height: 1.7; color: #7d5a4c; }
+.tp-notes { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border-radius: 16px; background: #fff7ec; border: 1px dashed #efcdbd; }
+.tp-notes p { display: flex; align-items: flex-start; gap: 7px; margin: 0; font-size: 12.5px; line-height: 1.7; color: #7d5a4c; }
 .tp-notes p > svg { flex-shrink: 0; margin-top: 3px; color: #e07c60; }
-.tp-notes a { display: inline-flex; align-items: center; gap: 3px; color: #d9634a; font-weight: 700; }
-.tp-notes a:hover { text-decoration: underline; }
+.tp-notes code { font-size: 11px; padding: 0 4px; border-radius: 4px; background: #fbeadf; color: #a5513b; }
 
-@media (max-width: 760px) {
+@media (max-width: 1150px) { .tp-formats { gap: 4px; } .tp-formats > span { padding: 1px 6px; font-size: 10px; } }
+@media (max-width: 900px) {
   .tp-steps { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .tp-step-arrow { display: none; }
 }
 @media (max-width: 600px) {
-  .tp-hero { min-height: 190px; padding-bottom: 60px; }
-  .tp-hero h1 { font-size: 36px; }
-  .tp-hero p { font-size: 13px; }
-  .tp-card { padding: 14px !important; }
-  .tp-drop { min-height: 210px; padding: 22px 12px; }
-  .tp-drop strong { font-size: 18px; }
-  .tp-link .coral-button { min-width: 78px; font-size: 14px; letter-spacing: 1px; }
-  .tp-steps li { padding: 10px; gap: 8px; }
-  .tp-step-icon { width: 36px; height: 36px; }
+  .tp-formats > span { font-size: 9px; padding: 2px 6px; }
+  .tp-drop { height: 40px; gap: 7px; padding-left: 5px; }
+  .tp-drop-icon { width: 26px; height: 26px; }
+  .tp-drop-text b { font-size: 12px; }
+  .tp-drop-text small { display: none; }
+  .tp-drop.is-busy .tp-drop-text small { display: block; font-size: 10px; }
+  .tp-drop-button { min-width: 63px; height: 32px; padding: 0 10px; font-size: 13px; letter-spacing: 1px; }
+  .tp-progress { width: 28%; margin-right: 8px; }
+  .tp-steps { gap: 8px; }
+  .tp-steps li { padding: 10px; gap: 8px; border-radius: 20px; }
+  .tp-step-icon { width: 34px; height: 34px; }
+  .tp-steps b { font-size: 13px; }
+  .tp-steps small { font-size: 10px; }
+  .tp-notes { padding: 10px 12px; }
+  .tp-notes p { font-size: 11.5px; }
 }
 @media (prefers-reduced-motion: reduce) { .tp-spin { animation-duration: 3s; } .tp-drop { transition: none; } }
 
-[data-theme=dark] .tp-hero::after { background: linear-gradient(to bottom, #2a252700 35%, #2a2527 100%), radial-gradient(ellipse at center, #2a2527d9 0, #2a25278c 55%, #2a252700 80%); }
-[data-theme=dark] .tp-hero h1 { color: #f3c3ad; text-shadow: none; }
-[data-theme=dark] .tp-hero p { color: #d9bfae; }
-[data-theme=dark] .tp-drop { background: radial-gradient(ellipse at top, #3a2f2e, #322a2b); border-color: #8a5a4b; color: #eedbca; }
-[data-theme=dark] .tp-drop:hover:not(:disabled), [data-theme=dark] .tp-drop.is-dragging { background: #3f3130; border-color: #ef7c67; }
-[data-theme=dark] .tp-drop strong, [data-theme=dark] .tp-steps b { color: #f6dccd; }
-[data-theme=dark] .tp-drop-sub, [data-theme=dark] .tp-drop-file, [data-theme=dark] .tp-notes p { color: #d9bfae; }
-[data-theme=dark] .tp-drop-badge { background: #2b2629; box-shadow: 0 6px 16px #0006, inset 0 0 0 1px #7d5547; }
-[data-theme=dark] .tp-formats b { background: #2b2629; border-color: #7d5547; color: #f1b9a3; }
+[data-theme=dark] .tp-formats > span { background: #2b2629; border-color: #7d5547; color: #f1b9a3; }
+[data-theme=dark] .tp-drop { background: #322a2b; border-color: #8a5a4b; color: #eedbca; }
+[data-theme=dark] .tp-drop:hover:not(:disabled), [data-theme=dark] .tp-drop.is-dragging, [data-theme=dark] .transcribe-page.is-dragging .tp-drop { background: #3f3130; border-color: #ef7c67; }
+[data-theme=dark] .tp-drop-icon, [data-theme=dark] .tp-step-icon { background: #2b2629; color: #f1a088; box-shadow: inset 0 0 0 1px #7d5547; }
+[data-theme=dark] .tp-drop-text b, [data-theme=dark] .tp-steps b { color: #f6dccd; }
+[data-theme=dark] .tp-drop-text small, [data-theme=dark] .tp-notes p, [data-theme=dark] .tp-steps small { color: #d9bfae; }
 [data-theme=dark] .tp-progress { background: #4a3835; }
 [data-theme=dark] .tp-steps li { background: #343035; border-color: #655249; }
 [data-theme=dark] .tp-notes { background: #2f2a2c; border-color: #655249; }
 [data-theme=dark] .tp-error { background: #3a2a28; border-color: #8a4f43; color: #f2a493; }
-[data-theme=dark] .tp-lock code { background: #3a2f2e; color: #f1b9a3; }
+[data-theme=dark] .tp-notes code { background: #3a2f2e; color: #f1b9a3; }
+:root[data-theme=dark] .tp-guide { background: #2b282c; color: #eedbca; border-color: #655249; box-shadow: none; }
+:root[data-theme=dark] .tp-guide > .section-heading h2, :root[data-theme=dark] .tp-guide .more-scores { color: #f6dccd; }
