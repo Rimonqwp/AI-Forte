@@ -1,19 +1,22 @@
-"""Local workbench API: paste a YouTube link, transcribe here with MuScriptor, arrange, review.
+"""Local workbench API: paste a YouTube link or upload a song file, transcribe here with MuScriptor, arrange, review.
 
 Run: python -m uvicorn workbench.main:app --host 127.0.0.1 --port 8010
 Listens on this machine only. Each embellishment model has its own relay key in .env (WORKBENCH_OPUS_KEY,
 WORKBENCH_GEMINI_KEY; WORKBENCH_RELAY_KEY is the fallback for both), or the page sends one for one job.
 Keys are never written to disk by this service or returned by it.
 """
+import hashlib
 import importlib.util
 import os
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
 
 from . import jobs, media, remote
 from .embellish import MODEL, MODELS, EmbellishError
@@ -101,9 +104,63 @@ def video(url: str = Query(max_length=500)):
     return info
 
 
+@app.post('/api/workbench/uploads', status_code=201)
+async def upload(request: Request, filename: str = Query(min_length=1, max_length=255)):
+    """The raw file is the request body (no multipart), streamed to disk and hashed on the way."""
+    try:
+        media.check_upload_name(filename)
+    except media.MediaError as exc:
+        raise HTTPException(415, str(exc)) from None
+    declared = int(request.headers.get('content-length') or 0)
+    if declared > media.MAX_UPLOAD_BYTES:
+        raise HTTPException(413, f'文件超过 {media.MAX_UPLOAD_BYTES//1024//1024} MB。')
+    media.UPLOADS.mkdir(parents=True, exist_ok=True)
+    partial = media.UPLOADS/f'incoming-{uuid.uuid4().hex}.part'
+    digest, size = hashlib.sha256(), 0
+    try:
+        with partial.open('wb') as handle:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > media.MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, f'文件超过 {media.MAX_UPLOAD_BYTES//1024//1024} MB。')
+                digest.update(chunk)
+                handle.write(chunk)
+        if not size:
+            raise HTTPException(400, '上传的文件是空的。')
+        info = await run_in_threadpool(media.save_upload, partial, filename, digest.hexdigest(), size)
+    except media.MediaError as exc:
+        raise HTTPException(422, str(exc)) from None
+    finally:
+        partial.unlink(missing_ok=True)
+    info.pop('description', None)
+    return info
+
+
+@app.get('/api/workbench/uploads/{upload_id}')
+def read_upload(upload_id: str):
+    try:
+        info = media.upload_info(upload_id)
+    except media.MediaError as exc:
+        raise HTTPException(404, str(exc)) from None
+    info.pop('description', None)
+    return info
+
+
+@app.get('/api/workbench/uploads/{upload_id}/cover')
+def upload_cover(upload_id: str):
+    try:
+        path = media.upload_folder(upload_id)/'cover.jpg'
+    except media.MediaError:
+        raise HTTPException(404, '没有封面。') from None
+    if not path.is_file():
+        raise HTTPException(404, '没有封面。')
+    return FileResponse(path, media_type='image/jpeg')
+
+
 class JobRequest(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
-    url: str = Field(max_length=500)
+    url: str | None = Field(default=None, max_length=500)
+    upload_id: str | None = Field(default=None, max_length=40)
     instrument: str = 'guitar'
     arranger: str = MODEL
     device: str = 'mac'
@@ -130,8 +187,10 @@ def create(body: JobRequest):
             raise HTTPException(422, f"{remote.LABELS[body.device]}不可用：{found['detail']}")
         if any(m not in found.get('transcribers', ['muscriptor-large']) for m in selected):
             raise HTTPException(422, '所选设备未安装所需的转录模型。')
+    if not body.url and not body.upload_id:
+        raise HTTPException(422, '请先粘贴 YouTube 链接或上传音频文件。')
     try:
-        info = media.fetch_info(body.url)
+        info = media.upload_info(body.upload_id) if body.upload_id else media.fetch_info(body.url)
     except media.MediaError as exc:
         raise HTTPException(400, str(exc)) from None
     if not info['allowed']:

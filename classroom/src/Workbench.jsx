@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowSquareOut, CalendarBlank, CheckCircle, Clock, CloudArrowUp, DownloadSimple, Eye, FolderOpen, Guitar, Info, Link, MagnifyingGlass, MusicNotes, PianoKeys, Sparkle, Star, UserCircle, Warning, X, XCircle, CircleNotch, Robot, ListChecks, YoutubeLogo } from '@phosphor-icons/react';
+import { ArrowSquareOut, CalendarBlank, CheckCircle, Clock, CloudArrowUp, DownloadSimple, Eye, FolderOpen, Guitar, Info, Link, MagnifyingGlass, MusicNotes, PianoKeys, Sparkle, Star, UserCircle, Warning, X, XCircle, CircleNotch, Robot, ListChecks, YoutubeLogo, UploadSimple, FileAudio, VinylRecord } from '@phosphor-icons/react';
 import { ClassroomHeader } from './ClassroomHeader.jsx';
 import { PageHeader } from './PageLayout.jsx';
 import { ClassroomFooter } from './ClassroomFooter.jsx';
@@ -11,7 +11,7 @@ import { UserAvatar } from './UserAvatar.jsx';
 import { writeContent } from './content-api.js';
 import { loadCatalog } from './useCatalog.js';
 import { useCloudState, localDay } from './useCloudState.js';
-import { DEVICE_NAMES, MODEL_NAMES, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
+import { AUDIO_ACCEPT, DEVICE_NAMES, MODEL_NAMES, isUpload, uploadAudio, videoCover, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
 import { familyVersions, versionInfo } from './workbench-versions.js';
 import './workbench.css';
 
@@ -34,7 +34,16 @@ const STATE_LABEL = {queued: '排队中', running: '处理中', done: '已完成
 
 const params = hash => new URLSearchParams(hash.split('?')[1] || '');
 const setHashQuietly = query => history.replaceState(null, '', '#workbench' + (query ? '?' + query : ''));
-const minutes = seconds => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
+const minutes = seconds => { const whole = Math.round(seconds); return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, '0')}`; };
+const megabytes = bytes => `${(bytes / 1024 / 1024).toFixed(bytes < 10 * 1024 * 1024 ? 1 : 0)} MB`;
+
+function Cover({video, className}) {
+  const src = videoCover(video);
+  const [broken, setBroken] = useState(false);
+  useEffect(() => setBroken(false), [src]);
+  if (!src || broken) return <span className={`${className} wb-cover-blank`} aria-hidden="true"><VinylRecord size={28} weight="duotone"/></span>;
+  return <img className={className} src={src} alt="" onError={() => setBroken(true)}/>;
+}
 
 function StepIcon({state, size = 20}) {
   if (state === 'done') return <CheckCircle size={size} weight="fill" className="wb-step-done"/>;
@@ -47,24 +56,31 @@ function StepIcon({state, size = 20}) {
 }
 
 function VideoCard({video}) {
-  return <section className="wb-video glass-panel" aria-label="视频信息">
+  const upload = isUpload(video);
+  return <section className="wb-video glass-panel" aria-label={upload ? '音频信息' : '视频信息'}>
     <div className="wb-video-thumb">
-      <img className="wb-video-cover" src={video.thumbnail} alt={`${video.title} 的视频封面`}/>
+      <Cover video={video} className="wb-video-cover"/>
       <span className="wb-video-duration" aria-label={`时长 ${minutes(video.duration || 0)}`}>{minutes(video.duration || 0)}</span>
     </div>
     <div className="wb-video-copy">
-      <span className="wb-video-eyebrow"><YoutubeLogo size={15} weight="fill"/>来源视频</span>
+      {upload ? <span className="wb-video-eyebrow"><FileAudio size={15} weight="fill"/>上传的音频</span>
+        : <span className="wb-video-eyebrow"><YoutubeLogo size={15} weight="fill"/>来源视频</span>}
       <h2>{video.title}</h2>
-      <ul className="wb-video-meta">
+      {upload ? <ul className="wb-video-meta">
+        <li><UserCircle size={14}/>{video.channel || '未知歌手'}</li>
+        {video.album && <li><VinylRecord size={14}/>{video.album}</li>}
+        <li><FileAudio size={14}/>{[video.format, video.size && megabytes(video.size)].filter(Boolean).join(' · ')}</li>
+      </ul> : <ul className="wb-video-meta">
         <li><UserCircle size={14}/>{video.channel || '未知频道'}</li>
         {video.upload_date && <li><CalendarBlank size={14}/>{video.upload_date}</li>}
         {Number.isFinite(video.view_count) && <li><Eye size={14}/>{video.view_count.toLocaleString('zh-CN')} 次观看</li>}
-      </ul>
+      </ul>}
       <div className="wb-video-foot">
         <p className="wb-video-guess"><MusicNotes size={18} weight="duotone"/><span>识别为</span>
           <strong>《{video.suggestion?.title || video.title}》</strong>{video.suggestion?.artist && <em>{video.suggestion.artist}</em>}
           <small>发布前可以修改</small></p>
-        <a className="outline-button wb-video-link" href={video.url} target="_blank" rel="noreferrer">在 YouTube 打开<ArrowSquareOut size={14}/></a>
+        {upload ? <small className="wb-video-file" title={video.file_name}>{video.file_name}</small>
+          : <a className="outline-button wb-video-link" href={video.url} target="_blank" rel="noreferrer">在 YouTube 打开<ArrowSquareOut size={14}/></a>}
       </div>
       {!video.allowed && <p className="wb-error" role="alert"><Warning size={16}/>{video.reason || '这个视频不能转换。'}</p>}
     </div>
@@ -402,7 +418,7 @@ function RecentJobs({jobs, current, onOpen}) {
       const mode = versionInfo(job) ? `${editionName(job)} · ${versionInfo(job).name}` : editionName(job);
       const time = new Date(job.created_at * 1000).toLocaleString('zh-CN', {hour12: false});
       return <li key={job.id}><button type="button" className={job.id === current ? 'active' : ''} onClick={() => onOpen(job.id)}>
-        <span className="wb-recent-thumb"><img src={job.video.thumbnail} alt=""/>
+        <span className="wb-recent-thumb"><Cover video={job.video} className="wb-recent-cover"/>
           <span className={`wb-recent-status state-${job.state}`} title={stateLabel} aria-label={stateLabel}><StepIcon state={job.state} size={15}/></span></span>
         <span className="wb-recent-body">
           <strong>{job.video.suggestion?.title || job.video.title}</strong>
@@ -420,6 +436,9 @@ export default function Workbench({hash}) {
   const [url, setUrl] = useState(query.get('url') || '');
   const [video, setVideo] = useState(null);
   const [videoState, setVideoState] = useState({busy: false, error: ''});
+  const [uploading, setUploading] = useState(null);
+  const [dragging, setDragging] = useState(false);
+  const fileInput = useRef(null);
   const [health, setHealth] = useState(null);
   const [offline, setOffline] = useState('');
   const [instrument, setInstrument] = useState('guitar');
@@ -476,7 +495,7 @@ export default function Workbench({hash}) {
 
   const lookUp = async text => {
     const value = (text ?? url).trim();
-    if (!youtubeId(value)) { setVideoState({busy: false, error: '请粘贴 YouTube 单个视频的链接，例如 https://www.youtube.com/watch?v=…'}); return; }
+    if (!youtubeId(value)) { setVideoState({busy: false, error: '请粘贴 YouTube 单个视频的链接（例如 https://www.youtube.com/watch?v=…），或点「上传音频」选一个歌曲文件。'}); return; }
     activeId.current = null; listening.current = {}; readyScores.current.clear();
     setGroup(null); setCompareError(''); setCompareBusy(false);
     setVideoState({busy: true, error: ''}); setVideo(null); setJob(null); setJobId(null); setResult(null); setPublished(null);
@@ -484,7 +503,36 @@ export default function Workbench({hash}) {
     try { setVideo(await workbenchRequest('/video?url=' + encodeURIComponent(value))); setVideoState({busy: false, error: ''}); }
     catch (error) { setVideoState({busy: false, error: error.message}); if (error.offline) setOffline(error.message); }
   };
-  useEffect(() => { if (query.get('url') && !query.get('job')) lookUp(query.get('url')); }, []);
+  const resetForSource = () => {
+    activeId.current = null; listening.current = {}; readyScores.current.clear();
+    setGroup(null); setCompareError(''); setCompareBusy(false);
+    setVideo(null); setJob(null); setJobId(null); setResult(null); setPublished(null);
+  };
+  const upload = async file => {
+    if (!file || uploading) return;
+    resetForSource();
+    setVideoState({busy: true, error: ''}); setUploading({name: file.name, progress: 0});
+    try {
+      const info = await uploadAudio(file, progress => setUploading({name: file.name, progress}));
+      setVideo(info); setUrl(''); setHashQuietly('upload=' + info.upload_id); setVideoState({busy: false, error: ''});
+    } catch (error) { setVideoState({busy: false, error: error.message}); if (error.offline) setOffline(error.message); }
+    setUploading(null);
+  };
+  const reopenUpload = async id => {
+    setVideoState({busy: true, error: ''});
+    try { setVideo(await workbenchRequest('/uploads/' + encodeURIComponent(id))); setVideoState({busy: false, error: ''}); }
+    catch (error) { setVideoState({busy: false, error: error.message}); if (error.offline) setOffline(error.message); }
+  };
+  const dropFile = event => {
+    event.preventDefault(); setDragging(false);
+    const file = event.dataTransfer?.files?.[0];
+    if (file) upload(file);
+  };
+  useEffect(() => {
+    if (query.get('job')) return;
+    if (query.get('url')) lookUp(query.get('url'));
+    else if (query.get('upload')) reopenUpload(query.get('upload'));
+  }, []);
 
   const start = async () => {
     setStarting(true);
@@ -494,7 +542,7 @@ export default function Workbench({hash}) {
         ? (account.user.displayName || account.user.providerData?.find(item => item.displayName)?.displayName || account.user.email?.split('@')[0] || '')
         : '';
       const created = await workbenchRequest('/jobs', {method: 'POST', body: JSON.stringify({
-        url: video.url, instrument, transcriber, dettato_input: dettatoInput, arranger, device,
+        ...(isUpload(video) ? {upload_id: video.upload_id} : {url: video.url}), instrument, transcriber, dettato_input: dettatoInput, arranger, device,
         relay_key: relayKey || null,
         owner_uid: signedIn ? account.user.uid : null,
         owner_name: ownerName || null,
@@ -663,11 +711,17 @@ export default function Workbench({hash}) {
         <div className="wb-hero-inner">
           <h1 id="wb-title"><MusicNotes size={34} weight="duotone"/>转谱工作台</h1>
           <p>用 MuScriptor Large 和 Dettato 把同一首歌转成指弹六线谱，选一段切换试听，也可以对照原唱。</p>
-          <form className="search-form wb-url-form" onSubmit={event => { event.preventDefault(); lookUp(); }}>
-            <Link size={20}/><input value={url} onChange={event => setUrl(event.target.value)} placeholder="粘贴 YouTube 视频链接" aria-label="YouTube 视频链接" inputMode="url"/>
-            <button type="submit" className="coral-button" disabled={videoState.busy}>{videoState.busy ? <CircleNotch size={18} className="wb-spin"/> : <MagnifyingGlass size={18}/>}读取</button>
+          <form className={`search-form wb-url-form${dragging ? ' is-dragging' : ''}`} onSubmit={event => { event.preventDefault(); lookUp(); }}
+            onDragOver={event => { if ([...(event.dataTransfer?.types || [])].includes('Files')) { event.preventDefault(); setDragging(true); } }}
+            onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget)) setDragging(false); }} onDrop={dropFile}>
+            <Link size={20}/><input value={url} onChange={event => setUrl(event.target.value)} placeholder={dragging ? '松开即可上传这个音频文件' : '粘贴 YouTube 链接，或拖入 MP3 / FLAC 歌曲文件'} aria-label="YouTube 视频链接" inputMode="url"/>
+            <input ref={fileInput} type="file" accept={AUDIO_ACCEPT} hidden onChange={event => { upload(event.target.files?.[0]); event.target.value = ''; }}/>
+            <button type="button" className="wb-upload-button" disabled={videoState.busy} onClick={() => fileInput.current?.click()} title="上传 MP3、FLAC、M4A、WAV 等歌曲文件">
+              {uploading ? <CircleNotch size={17} className="wb-spin"/> : <UploadSimple size={17}/>}<span>{uploading ? `${Math.round(uploading.progress * 100)}%` : '上传音频'}</span></button>
+            <button type="submit" className="coral-button" disabled={videoState.busy}>{videoState.busy && !uploading ? <CircleNotch size={18} className="wb-spin"/> : <MagnifyingGlass size={18}/>}读取</button>
           </form>
-          <ol className="wb-flow" aria-label="工作流程">{['读取视频信息', '选择乐器和加花模型', '转录与编配', '检查后发布'].map((text, i) => <li key={text}><b>{i + 1}</b>{text}</li>)}</ol>
+          {uploading && <p className="wb-upload-status" role="status">{uploading.progress < 1 ? `正在上传 ${uploading.name}` : `正在解码 ${uploading.name}…`}</p>}
+          <ol className="wb-flow" aria-label="工作流程">{['读取视频或音频', '选择乐器和加花模型', '转录与编配', '检查后发布'].map((text, i) => <li key={text}><b>{i + 1}</b>{text}</li>)}</ol>
         </div>
       </section>
       <div className="wb-shell">
@@ -681,10 +735,12 @@ export default function Workbench({hash}) {
             {result ? (
               published ? <section key={`published-${result.job.id}`} className="wb-published glass-panel wb-stage-enter" role="status"><CheckCircle size={30} weight="fill"/><div><h2>已发布到曲库</h2><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份六线谱。</p></div>
                 <a className="coral-button" href={'#song?id=' + encodeURIComponent(published.song_id)}>查看歌曲页面</a></section>
+                : isUpload(result.video) ? <section key={`upload-${result.job.id}`} className="wb-upload-publish glass-panel wb-stage-enter" role="note"><FileAudio size={28} weight="duotone"/><div><h2>上传的音频暂不能发布到曲库</h2>
+                  <p>曲库里的每首歌都需要公开的来源和封面链接。这份谱可以在下方下载 GP5 / MIDI；想发布的话，粘贴同一首歌的 YouTube 链接重新转换即可。</p></div></section>
                 : <PublishForm key={result.job.id} result={{...result, tab: editedTab}} onPublished={value => { setPublished(value); refreshRecent(); }}/>
             ) : (job && <Progress job={job} onCancel={cancel}/>)}
-            {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { activeId.current = null; listening.current = {}; readyScores.current.clear(); setGroup(null); setJob(null); setJobId(null); setHashQuietly('url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
-            {!video && !jobId && !videoState.busy && <section className="wb-empty glass-panel"><Guitar size={40} weight="duotone"/><h2>从一首喜欢的歌开始</h2><p>粘贴最长 10 分钟的 YouTube 视频，或从最近的转换中打开一首歌。</p></section>}
+            {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { activeId.current = null; listening.current = {}; readyScores.current.clear(); setGroup(null); setJob(null); setJobId(null); setHashQuietly(isUpload(video) ? 'upload=' + video.upload_id : 'url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
+            {!video && !jobId && !videoState.busy && <section className="wb-empty glass-panel"><Guitar size={40} weight="duotone"/><h2>从一首喜欢的歌开始</h2><p>粘贴最长 10 分钟的 YouTube 视频，或上传从音乐软件下载的 MP3 / FLAC / M4A 歌曲文件，也可以从最近的转换中打开一首歌。</p></section>}
           </div>
           <aside className="wb-side"><RecentJobs jobs={[...recent].sort((a, b) => Number(isActiveJob(b)) - Number(isActiveJob(a))).slice(0, 8)} current={jobId} onOpen={openJob}/></aside>
         </div>

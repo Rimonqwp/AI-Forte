@@ -197,3 +197,29 @@
 [data-theme=dark] .wb-device-detail.is-off { color: #f09a85; }
 [data-theme=dark] .wb-recent-status.state-running { color: #f09a85; }
 [data-theme=dark] .wb-author-avatar { border-color: #5a4840; }
+
+/* Uploading a song file instead of a YouTube link */
+.wb-url-form { transition: border-color .18s, box-shadow .18s, background .18s; }
+.wb-url-form.is-dragging { border-color: #ec765b; border-style: dashed; background: #fff4ec; box-shadow: 0 0 0 4px #efb79c40; }
+.wb-upload-button { flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 12px; border: 1px solid #f0c4ae; border-radius: 16px; background: #fff3ea; color: #a5513b; font-size: 13px; font-weight: 700; white-space: nowrap; transition: background .18s, border-color .18s; }
+.wb-upload-button:hover:not(:disabled) { background: #ffe6d8; border-color: #e99d7f; }
+.wb-upload-button:disabled { opacity: .7; cursor: progress; }
+.wb-upload-button span { min-width: 4em; text-align: center; font-variant-numeric: tabular-nums; }
+.wb-upload-status { margin-top: -4px; font-size: 12px !important; color: #a5513b !important; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-cover-blank { display: grid !important; place-items: center; color: #d98a6e; background: linear-gradient(135deg, #ffe7d8, #f7d9e4) !important; }
+.wb-recent-cover { display: block; width: 72px; height: 42px; object-fit: cover; border-radius: 8px; background: #f6e3d6; box-shadow: 0 2px 6px #a6724c26; }
+.wb-recent-cover.wb-cover-blank svg { width: 20px; height: 20px; }
+.wb-video-file { min-width: 0; max-width: 220px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wb-upload-publish { display: flex; align-items: flex-start; gap: 14px; }
+.wb-upload-publish > svg { flex-shrink: 0; color: #e48b6e; margin-top: 2px; }
+.wb-upload-publish h2 { margin-bottom: 4px !important; font-size: 17px !important; }
+.wb-upload-publish p { font-size: 13px; line-height: 1.7; color: #8a6252; }
+@media (max-width: 600px) {
+  .wb-upload-button { padding: 0 8px; }
+  .wb-upload-button span { display: none; }
+}
+[data-theme=dark] .wb-url-form.is-dragging { background: #3a2f2e !important; border-color: #ef7c67 !important; }
+[data-theme=dark] .wb-upload-button { background: #3a2f2e; border-color: #7d5547; color: #f1b9a3; }
+[data-theme=dark] .wb-upload-button:hover:not(:disabled) { background: #463533; border-color: #cb8d6e; }
+[data-theme=dark] .wb-cover-blank { background: linear-gradient(135deg, #47352f, #3d3038) !important; color: #e8a58a; }
+[data-theme=dark] .wb-upload-publish p { color: #d9bfae; }
