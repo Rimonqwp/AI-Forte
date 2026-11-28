@@ -203,13 +203,79 @@
 .wb-edit-foot { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 10px; padding: 14px 22px 18px; background: linear-gradient(transparent, #fffcf7 30%); }
 .wb-edit-foot button { height: 38px; padding: 0 20px; }
 
-/* ---- 转换结果 in the main column under the source card: four tiles per row, difficulty fills the last row ---- */
-.wb-main .wb-facts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
-.wb-main .wb-facts > div:last-child { grid-column: span 2; }
-@media (max-width: 700px) {
-  .wb-main .wb-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .wb-main .wb-facts > div:last-child { grid-column: 1 / -1; }
+/* ---- 转换结果, compact: one stat strip, one row of processing tags, a slim 加花 strip and the bars to practise first ---- */
+.wb-visually-hidden { position: absolute !important; width: 1px !important; height: 1px !important; overflow: hidden !important; clip-path: inset(50%) !important; white-space: nowrap !important; }
+.wb-shell .wb-sum { display: flex; flex-direction: column; gap: 10px; padding: 16px var(--panel-inset); }
+.wb-shell .wb-sum-head { margin-bottom: 0; }
+.wb-shell .wb-sum-head h2 { margin: 0; font-size: 19px; }
+
+.wb-sum-stats { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); margin: 0; border: 1px solid #f2ddce; border-radius: 16px; background: #fffaf4; overflow: hidden; }
+.wb-sum-stats > div { display: flex; flex-direction: column-reverse; align-items: center; justify-content: center; gap: 2px; min-width: 0; padding: 9px 6px 8px; text-align: center; }
+.wb-sum-stats > div + div { border-left: 1px dashed #efd6c6; }
+.wb-sum-stats > div[title] { cursor: help; }
+.wb-sum-stats dt { display: inline-flex; align-items: center; gap: 3px; font-size: 11px; color: var(--muted); white-space: nowrap; }
+.wb-sum-stats dt svg { color: #d2a58f; }
+.wb-sum-stats dd { display: flex; align-items: baseline; justify-content: center; gap: 3px; margin: 0; min-height: 24px; white-space: nowrap; }
+.wb-sum-stats dd b { font-size: 18px; font-weight: 800; color: #5b2519; font-variant-numeric: tabular-nums; }
+.wb-sum-stats dd small { font-size: 11px; font-weight: 600; color: #a3806f; }
+.wb-sum-stars { align-items: center !important; gap: 1px !important; color: #f0aa2a; }
+
+.wb-sum-logs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.wb-sum-logs li { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 999px; background: #eef5e6; color: #4f6f37; font-size: 12px; font-weight: 700; cursor: help; }
+.wb-sum-logs li svg { flex-shrink: 0; color: #7ba05b; }
+.wb-sum-logs li small { font-size: 11px; font-weight: 500; color: #789168; }
+.wb-sum-logs li.is-warn { background: #fdf1dc; color: #94620f; }
+.wb-sum-logs li.is-warn svg { color: #d69a2c; }
+.wb-sum-logs li.is-warn small { color: #a98245; }
+
+.wb-sum-ai { display: flex; flex-direction: column; gap: 7px; padding: 10px 14px; border: 1px solid #e6d6f6; border-radius: 14px; background: #f7f1fe; }
+.wb-sum-ai.is-fallback { border-color: #f0dfb4; background: #fdf7e7; }
+.wb-sum-ai > p { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; margin: 0; font-size: 12.5px; line-height: 1.6; color: #6d5a74; }
+.wb-sum-ai.is-fallback > p { color: #7a6142; }
+.wb-sum-ai > p svg { align-self: center; flex-shrink: 0; color: #8a62ad; }
+.wb-sum-ai.is-fallback > p svg { color: #b48a2e; }
+.wb-sum-ai > p strong { font-size: 13px; font-weight: 800; color: #63407e; }
+.wb-sum-ai.is-fallback > p strong { color: #8a6312; }
+.wb-sum-ai > p span { flex: 1 1 260px; min-width: 0; }
+.wb-sum-sections { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; font-size: 12px; line-height: 1.55; color: #6d5a74; }
+.wb-sum-sections b { margin-right: 6px; padding: 0 6px; border-radius: 6px; background: #ece0f8; color: #6a4486; font-size: 11px; }
+.wb-sum-kinds { display: flex; flex-wrap: wrap; gap: 5px; }
+.wb-sum-kinds span { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 9px; border: 1px solid #e2d3f2; border-radius: 999px; background: #fffdfb; color: #7b5a94; font-size: 11.5px; font-weight: 600; }
+.wb-sum-ai.is-fallback .wb-sum-kinds span { border-color: #eedcb2; color: #8a6a2c; }
+.wb-sum-kinds b { font-weight: 800; font-variant-numeric: tabular-nums; }
+
+.wb-sum-hard { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 6px; margin: 0; font-size: 12px; color: #86604f; }
+.wb-sum-hard > svg { flex-shrink: 0; color: #ec7e5e; }
+.wb-sum-hard > span { font-weight: 700; margin-right: 2px; }
+.wb-sum-hard b { padding: 1px 8px; border-radius: 999px; background: #ffe8dc; color: #b4583e; font-size: 11.5px; font-weight: 700; }
+.wb-sum-hard small { margin-left: auto; font-size: 11px; color: #b09486; }
+
+@media (max-width: 1100px) {
+  .wb-sum-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .wb-sum-stats > div + div { border-left: 0; }
+  .wb-sum-stats > div { border-bottom: 1px dashed #efd6c6; }
+  .wb-sum-stats > div:not(:nth-child(4n + 1)) { border-left: 1px dashed #efd6c6; }
+  .wb-sum-stats > div:nth-child(n + 5) { border-bottom: 0; }
 }
+@media (max-width: 600px) {
+  .wb-sum-hard small { margin-left: 0; flex-basis: 100%; }
+}
+
+:root[data-theme=dark] .wb-sum-stats { background: #2b2629; border-color: #4a3c36; }
+:root[data-theme=dark] .wb-sum-stats > div, :root[data-theme=dark] .wb-sum-stats > div + div { border-color: #4a3c36; }
+:root[data-theme=dark] .wb-sum-stats dd b { color: #f6dccd; }
+:root[data-theme=dark] .wb-sum-logs li { background: #263320; color: #a7d484; }
+:root[data-theme=dark] .wb-sum-logs li small { color: #8fae79; }
+:root[data-theme=dark] .wb-sum-logs li.is-warn { background: #45361d; color: #edc476; }
+:root[data-theme=dark] .wb-sum-ai { background: #2e2638; border-color: #4f4060; }
+:root[data-theme=dark] .wb-sum-ai.is-fallback { background: #33291d; border-color: #5f4a2c; }
+:root[data-theme=dark] .wb-sum-ai > p, :root[data-theme=dark] .wb-sum-sections { color: #d4c2de; }
+:root[data-theme=dark] .wb-sum-ai > p strong { color: #d7bdf0; }
+:root[data-theme=dark] .wb-sum-ai.is-fallback > p { color: #dfc9a6; }
+:root[data-theme=dark] .wb-sum-ai.is-fallback > p strong { color: #edc476; }
+:root[data-theme=dark] .wb-sum-kinds span { background: #2b2629; border-color: #4f4060; color: #d7bdf0; }
+:root[data-theme=dark] .wb-sum-hard { color: #d4b8a6; }
+:root[data-theme=dark] .wb-sum-hard b { background: #4a322b; color: #f3c3ab; }
 
 /* ---- Recent conversions: six per page, newest first, with a small pager ---- */
 .wb-shell .wb-recent > h2 small.wb-recent-count { margin-left: auto; padding: 1px 9px; border-radius: 999px; background: #fbeee4; color: #a3806f; font-size: 11px; font-weight: 600; }
