@@ -1,0 +1,131 @@
+#!/bin/zsh
+# 双击此文件即可启动整个谱芽岛网站项目：
+# 1. 本地转谱工作台后端（workbench，默认端口 8010）
+# 2. 网站前端开发服务器（classroom / Vite，默认端口 5173）
+# 启动完成后会自动在默认浏览器中打开网站；按 Ctrl+C 或关闭此窗口即可停止服务。
+
+set -u
+
+ROOT_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$ROOT_DIR" || exit 1
+
+# 补齐常用命令行路径，避免从 Finder 双击启动时找不到 node / npm / gcloud
+for dir in \
+  "$HOME/google-cloud-sdk/bin" \
+  "$HOME/.local/bin" \
+  "/opt/homebrew/bin" \
+  "/usr/local/bin"
+do
+  if [ -d "$dir" ] && [[ ":$PATH:" != *":$dir:"* ]]; then
+    export PATH="$dir:$PATH"
+  fi
+done
+
+WORKBENCH_PORT="${WORKBENCH_PORT:-8010}"
+WEB_PORT="${WEB_PORT:-5173}"
+export WORKBENCH_PORT
+export WORKBENCH_API_PROXY="http://127.0.0.1:${WORKBENCH_PORT}"
+
+WORKBENCH_PID=""
+WEB_PID=""
+OPENER_PID=""
+
+pause_on_error() {
+  echo ""
+  read -r "?启动失败，按回车键关闭窗口..."
+}
+
+cleanup() {
+  trap - EXIT INT TERM HUP
+  echo ""
+  echo "正在停止网站服务..."
+  for pid in "$OPENER_PID" "$WEB_PID" "$WORKBENCH_PID"; do
+    if [ -n "$pid" ]; then
+      pkill -TERM -P "$pid" 2>/dev/null || true
+      kill -TERM "$pid" 2>/dev/null || true
+    fi
+  done
+  wait 2>/dev/null || true
+  echo "已停止所有由本窗口启动的服务。"
+}
+
+trap cleanup EXIT INT TERM HUP
+
+echo "=========================================="
+echo "  谱芽岛网站 · 一键启动脚本"
+echo "  项目目录: $ROOT_DIR"
+echo "=========================================="
+echo ""
+
+if ! command -v node >/dev/null 2>&1; then
+  echo "错误：未找到 node，请先安装 Node.js。" >&2
+  pause_on_error
+  exit 1
+fi
+
+# 1. 启动本地转谱工作台后端 (127.0.0.1:8010)
+if curl -fsS "http://127.0.0.1:${WORKBENCH_PORT}/api/workbench/health" >/dev/null 2>&1; then
+  echo "[1/2] 转谱工作台后端已在 http://127.0.0.1:${WORKBENCH_PORT} 运行，直接复用。"
+else
+  echo "[1/2] 正在启动转谱工作台后端 (http://127.0.0.1:${WORKBENCH_PORT})..."
+  /bin/sh "$ROOT_DIR/scripts/start_workbench.sh" &
+  WORKBENCH_PID=$!
+fi
+
+# 2. 检查前端依赖并启动 Vite 前端 (http://localhost:5173)
+if [ ! -d "$ROOT_DIR/classroom/node_modules" ]; then
+  echo "未检测到 classroom/node_modules，正在安装前端依赖..."
+  (cd "$ROOT_DIR/classroom" && npm install) || {
+    echo "错误：前端依赖安装失败。" >&2
+    pause_on_error
+    exit 1
+  }
+fi
+
+if curl -fsS "http://127.0.0.1:${WEB_PORT}" >/dev/null 2>&1; then
+  echo "[2/2] 网站前端已在 http://localhost:${WEB_PORT} 运行，正在打开浏览器..."
+  open "http://localhost:${WEB_PORT}"
+  if [ -n "$WORKBENCH_PID" ]; then
+    echo ""
+    echo "服务运行中。按 Ctrl+C 或关闭此窗口即可停止后端服务。"
+    wait "$WORKBENCH_PID"
+  else
+    echo ""
+    echo "前后端服务均已在运行中，无需重复启动。"
+    read -r "?按回车键关闭窗口..."
+  fi
+  exit 0
+fi
+
+# 后台等待前端就绪后自动打开浏览器
+(
+  for _ in {1..60}; do
+    if curl -fsS "http://127.0.0.1:${WEB_PORT}" >/dev/null 2>&1; then
+      open "http://localhost:${WEB_PORT}"
+      exit 0
+    fi
+    sleep 0.5
+  done
+) &
+OPENER_PID=$!
+
+echo "[2/2] 正在启动网站前端 (http://localhost:${WEB_PORT})..."
+echo "      就绪后将自动在浏览器打开；按 Ctrl+C 或关闭此窗口即可停止全部服务。"
+echo ""
+
+(
+  cd "$ROOT_DIR/classroom" || exit 1
+  if [ -f "./node_modules/vite/bin/vite.js" ]; then
+    exec node ./node_modules/vite/bin/vite.js --port "$WEB_PORT"
+  else
+    exec npm run dev -- --port "$WEB_PORT"
+  fi
+) &
+WEB_PID=$!
+
+wait "$WEB_PID"
+STATUS=$?
+if [ "$STATUS" -ne 0 ]; then
+  pause_on_error
+  exit "$STATUS"
+fi
