@@ -210,10 +210,6 @@
 .wb-recent-cover { display: block; width: 72px; height: 42px; object-fit: cover; border-radius: 8px; background: #f6e3d6; box-shadow: 0 2px 6px #a6724c26; }
 .wb-recent-cover.wb-cover-blank svg { width: 20px; height: 20px; }
 .wb-video-file { min-width: 0; max-width: 220px; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.wb-upload-publish { display: flex; align-items: flex-start; gap: 14px; }
-.wb-upload-publish > svg { flex-shrink: 0; color: #e48b6e; margin-top: 2px; }
-.wb-upload-publish h2 { margin-bottom: 4px !important; font-size: 17px !important; }
-.wb-upload-publish p { font-size: 13px; line-height: 1.7; color: #8a6252; }
 @media (max-width: 600px) {
   .wb-upload-button { padding: 0 8px; }
   .wb-upload-button span { display: none; }
@@ -222,4 +218,3 @@
 [data-theme=dark] .wb-upload-button { background: #3a2f2e; border-color: #7d5547; color: #f1b9a3; }
 [data-theme=dark] .wb-upload-button:hover:not(:disabled) { background: #463533; border-color: #cb8d6e; }
 [data-theme=dark] .wb-cover-blank { background: linear-gradient(135deg, #47352f, #3d3038) !important; color: #e8a58a; }
-[data-theme=dark] .wb-upload-publish p { color: #d9bfae; }

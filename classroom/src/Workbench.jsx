@@ -13,6 +13,7 @@ import { loadCatalog } from './useCatalog.js';
 import { useCloudState, localDay } from './useCloudState.js';
 import { AUDIO_ACCEPT, DEVICE_NAMES, MODEL_NAMES, isUpload, uploadAudio, videoCover, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
 import { familyVersions, versionInfo } from './workbench-versions.js';
+import { uploadCover } from './upload-cover.js';
 import './workbench.css';
 
 const assets = import.meta.env.BASE_URL + 'assets/';
@@ -275,11 +276,15 @@ function PublishForm({result, onPublished}) {
       const body = {
         song: {title: form.title, artist: form.artist, lyricist: form.lyricist, composer: form.composer, language: form.language, style: form.style,
           tags: form.tags.split(/[,，、\s]+/).map(tag => tag.trim()).filter(Boolean).slice(0, 8)},
-        source: {video_id: video.video_id, video_title: video.title, channel: video.channel, channel_url: video.channel_url,
-          duration: Math.round(video.duration), upload_date: video.upload_date, thumbnail: video.thumbnail},
+        source: isUpload(video)
+          ? {platform: 'upload', video_id: video.upload_id, video_title: video.file_name || video.title, channel: video.channel || '',
+            duration: Math.max(1, Math.round(video.duration)), upload_date: null}
+          : {video_id: video.video_id, video_title: video.title, channel: video.channel, channel_url: video.channel_url,
+            duration: Math.round(video.duration), upload_date: video.upload_date, thumbnail: video.thumbnail},
         arrangement: {subtitle: form.subtitle, description: form.description, level: Number(form.level), key: analysis.key.name},
         score: tab,
         models: {transcription: job.options?.transcriber || 'muscriptor-large', arrangement: embellish.status === 'model' ? embellish.model : 'rules'},
+        ...(isUpload(video) && {cover: await uploadCover(video, form.title, form.artist)}),
       };
       const published = await writeContent('/workbench/publish', 'POST', body);
       await workbenchRequest(`/jobs/${job.id}/published`, {method: 'POST', body: JSON.stringify({song_id: published.song_id, arrangement_id: published.arrangement_id})}).catch(() => {});
@@ -299,7 +304,7 @@ function PublishForm({result, onPublished}) {
         <h2 id="wb-publish-heading">检查无误，发布到曲库</h2>
         <p>核对歌曲与这份编配的信息，发布后其他人就能在曲库找到它。</p>
       </div>
-      <span className="wb-publish-ready"><CheckCircle size={15} weight="fill"/>转谱已完成 · 封面沿用视频缩略图</span>
+      <span className="wb-publish-ready"><CheckCircle size={15} weight="fill"/>转谱已完成 · {isUpload(video) ? (video.has_cover ? '封面使用歌曲内嵌专辑图' : '将按歌名生成封面') : '封面沿用视频缩略图'}</span>
     </div>
     <section className="wb-publish-group" aria-labelledby="wb-publish-song">
       <h3 id="wb-publish-song"><b>1</b>歌曲信息</h3>
@@ -735,8 +740,6 @@ export default function Workbench({hash}) {
             {result ? (
               published ? <section key={`published-${result.job.id}`} className="wb-published glass-panel wb-stage-enter" role="status"><CheckCircle size={30} weight="fill"/><div><h2>已发布到曲库</h2><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份六线谱。</p></div>
                 <a className="coral-button" href={'#song?id=' + encodeURIComponent(published.song_id)}>查看歌曲页面</a></section>
-                : isUpload(result.video) ? <section key={`upload-${result.job.id}`} className="wb-upload-publish glass-panel wb-stage-enter" role="note"><FileAudio size={28} weight="duotone"/><div><h2>上传的音频暂不能发布到曲库</h2>
-                  <p>曲库里的每首歌都需要公开的来源和封面链接。这份谱可以在下方下载 GP5 / MIDI；想发布的话，粘贴同一首歌的 YouTube 链接重新转换即可。</p></div></section>
                 : <PublishForm key={result.job.id} result={{...result, tab: editedTab}} onPublished={value => { setPublished(value); refreshRecent(); }}/>
             ) : (job && <Progress job={job} onCancel={cancel}/>)}
             {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { activeId.current = null; listening.current = {}; readyScores.current.clear(); setGroup(null); setJob(null); setJobId(null); setHashQuietly(isUpload(video) ? 'upload=' + video.upload_id : 'url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}

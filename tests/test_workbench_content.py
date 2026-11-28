@@ -108,3 +108,56 @@ def test_publish_rejects_foreign_covers_and_inconsistent_tabs(client):
         response = client.post(BASE+'/workbench/publish', headers=ALICE, json=copy.deepcopy(body))
         assert response.status_code == 422, response.text
     assert client.get(BASE+'/scores/yt-'+VIDEO+'/missing').status_code == 404
+
+
+UPLOAD = 'up'+'0123456789abcdef01'
+JPEG = b'\xff\xd8\xff\xe0'+b'\0'*200+b'\xff\xd9'
+
+
+def upload_payload(**changes):
+    import base64
+    body = payload(**changes)
+    body['source'] = {'platform': 'upload', 'video_id': UPLOAD, 'video_title': '吳映潔 - 123木頭人.flac', 'channel': '吳映潔',
+                      'duration': 196, **changes.get('source', {})}
+    body['cover'] = base64.b64encode(JPEG).decode()
+    return body
+
+
+def test_uploaded_song_publishes_with_its_own_hosted_cover(client):
+    response = client.post(BASE+'/workbench/publish', headers=ALICE, json=upload_payload(**{'song.title': '上传的歌'}))
+    assert response.status_code == 201, response.text
+    result = response.json()
+    assert result['song_id'] == 'up-'+UPLOAD and result['created_song']
+    song = next(item for item in client.get(BASE+'/catalog').json()['songs'] if item['id'] == result['song_id'])
+    assert song['cover'] == f'/api/account/content/covers/up-{UPLOAD}.jpg'
+    assert song['source']['platform'] == 'upload' and song['source']['source_url'] == ''
+    cover = client.get(f'{BASE}/covers/up-{UPLOAD}.jpg')
+    assert cover.status_code == 200 and cover.content == JPEG and cover.headers['content-type'] == 'image/jpeg'
+    assert 'public' in cover.headers['cache-control']
+    assert client.get(f'{BASE}/covers/missing.jpg').status_code == 404
+
+    again = client.post(BASE+'/workbench/publish', headers=BOB, json=upload_payload(**{'song.title': '上传的歌'})).json()
+    assert again['song_id'] == result['song_id'] and not again['created_song']
+
+
+def test_uploaded_song_joins_the_existing_song_with_the_same_title_and_artist(client):
+    youtube = client.post(BASE+'/workbench/publish', headers=ALICE, json=payload()).json()
+    joined = client.post(BASE+'/workbench/publish', headers=BOB, json=upload_payload(**{'song.title': ' 123木頭人', 'song.artist': '吳映潔'}))
+    assert joined.status_code == 201, joined.text
+    assert joined.json()['song_id'] == youtube['song_id'] and not joined.json()['created_song']
+    song = next(item for item in client.get(BASE+'/catalog').json()['songs'] if item['id'] == youtube['song_id'])
+    assert song['cover'].startswith('https://i.ytimg.com/') and song['source']['platform'] == 'youtube'
+
+
+def test_upload_sources_are_validated(client):
+    bad = [upload_payload(), upload_payload(), upload_payload(), upload_payload(), upload_payload()]
+    bad[0]['source']['video_id'] = VIDEO
+    bad[1]['source']['thumbnail'] = 'https://evil.example/x.jpg'
+    bad[2]['cover'] = 'bm90IGEganBlZw=='
+    bad[3].pop('cover')
+    bad[4]['cover'] = __import__('base64').b64encode(b'\xff\xd8\xff'+b'\0'*(401*1024)).decode()
+    youtube_with_cover = payload()
+    youtube_with_cover['cover'] = upload_payload()['cover']
+    for body in bad+[youtube_with_cover]:
+        response = client.post(BASE+'/workbench/publish', headers=ALICE, json=body)
+        assert response.status_code == 422, response.text
