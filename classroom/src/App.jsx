@@ -20,7 +20,7 @@ const homeSongOrder = ['star','sunny','confession','night','castle','rice'];
 const homeRank = song => {const index=homeSongOrder.indexOf(song.id);return index<0?homeSongOrder.length:index;};
 const assets = import.meta.env.BASE_URL + 'assets/';
 const features = [
-  { id:'reading', title:'AI 识谱', desc:'认识音符、节拍、调号', color:'lilac' },
+  { id:'reading', title:'AI 识谱', desc:'上传歌曲，AI 转成吉他谱', color:'lilac' },
   { id:'rhythm', title:'节奏训练', desc:'培养节奏感，打好基础', color:'peach' },
   { id:'sing', title:'跟弹跟唱', desc:'边看边弹，轻松上手', color:'pink' },
   { id:'trophy', title:'音乐比赛', desc:'参与线上比赛，展示你的作品', color:'yellow' },
@@ -120,7 +120,7 @@ export function App({ userName = '音乐同学', managedRoute = false }) {
         <aside className="learning-note"><h2>{tr("在这里你将学会：")}<Heart size={20}/></h2>{['认识五线谱与简谱','掌握节奏与拍子','和弦弹唱 / 尤克里里演奏','边学边练一首完整作品'].map(t=><p key={t}><CheckSquare size={18}/>{tr(t)}</p>)}</aside>
         <MusicSearch query={query} onQueryChange={setQuery} songs={songs} onSearch={find} onLink={openWorkbench}/>
         </div>
-        <div className="feature-grid">{features.map(f=><button key={f.id} className={`feature-card ${f.color}`} onClick={()=>f.id==='community'?scrollTo('community'):open({type:'lesson',feature:f})}><img src={assets+`feature-${f.id}-handdrawn-v2.png`} alt=""/><h2>{tr(f.title)}</h2><p>{tr(f.desc)}<CaretRight size={12}/></p></button>)}</div>
+        <div className="feature-grid">{features.map(f=><button key={f.id} className={`feature-card ${f.color}`} onClick={()=>f.id==='community'?scrollTo('community'):f.id==='reading'?(window.location.hash='transcribe'):open({type:'lesson',feature:f})}><img src={assets+`feature-${f.id}-handdrawn-v2.png`} alt=""/><h2>{tr(f.title)}</h2><p>{tr(f.desc)}<CaretRight size={12}/></p></button>)}</div>
       </section>
       <div className="content-shell">
         <section className="scores-section glass-panel" id="scores" aria-labelledby="scores-heading">
