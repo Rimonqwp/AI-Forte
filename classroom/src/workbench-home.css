@@ -96,7 +96,7 @@
 /* ---- Video card and recent list: same paper panels as the home sections ---- */
 /* Compact source card: smaller cover, one-line title, tighter rows. */
 .wb-shell .wb-video { grid-template-columns: 216px minmax(0, 1fr); gap: 18px; align-items: start; padding: 16px var(--panel-inset) 14px; }
-.wb-shell .wb-video-thumb { margin: 4px 0 0 2px; padding: 5px; border-radius: 13px; transform: rotate(-1.2deg); }
+.wb-shell .wb-video-thumb { align-self: center; margin: 0 0 0 2px; padding: 5px; border-radius: 13px; transform: rotate(-1.2deg); }
 .wb-shell .wb-video-thumb::before { top: -8px; width: 58px; height: 16px; }
 .wb-shell .wb-video-cover { border-radius: 9px; }
 .wb-shell .wb-video-duration { right: 11px; bottom: 11px; padding: 1px 7px; font-size: 10px; }
