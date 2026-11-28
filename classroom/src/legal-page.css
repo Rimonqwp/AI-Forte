@@ -37,8 +37,12 @@
 .legal-article-head h2 { font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 22px; font-weight: 750; line-height: 1.35; color: var(--ink); margin: 0 0 3px; }
 .legal-article-head p { font-size: 13px; color: #8b6859; }
 
+.legal-toc { display: flex; flex-wrap: wrap; gap: 7px; padding: 12px 14px; border-radius: 14px; background: #fff7ec; border: 1px solid #f0dac7; }
+.legal-toc-chip { padding: 4px 11px; border-radius: 999px; border: 1px solid #ecd3bf; background: #fffdf9; color: #7a5242; font-size: 11.5px; line-height: 1.5; font-weight: 600; transition: background-color .16s ease, border-color .16s ease, color .16s ease; }
+.legal-toc-chip:hover { background: #ffefe2; border-color: #e4a386; color: #b74d36; filter: none; }
+
 .legal-blocks { display: flex; flex-direction: column; gap: 22px; }
-.legal-block { display: flex; flex-direction: column; gap: 9px; }
+.legal-block { display: flex; flex-direction: column; gap: 9px; scroll-margin-top: 20px; }
 .legal-block h3 { font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif; font-size: 16px; font-weight: 700; line-height: 1.45; color: var(--ink); margin: 0; }
 .legal-block p { font-size: 14px; line-height: 1.9; color: #674335; }
 .legal-block ul { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 8px; }
@@ -79,5 +83,8 @@
 :root[data-theme=dark] .legal-nav-icon { background: #352f33; border-color: #6f584d; color: #f0a48d; }
 :root[data-theme=dark] .legal-nav-item.is-active .legal-nav-icon { background: #a85f48; border-color: #cb8d6e; color: #fff5e8; }
 :root[data-theme=dark] .legal-article-head { border-bottom-color: #655249; }
+:root[data-theme=dark] .legal-toc { background: #332c30; border-color: #655249; }
+:root[data-theme=dark] .legal-toc-chip { background: #2b262a; border-color: #70584d; color: #ddc1b0; }
+:root[data-theme=dark] .legal-toc-chip:hover { background: #3e3130; border-color: #c28068; color: #f6dccd; }
 :root[data-theme=dark] .legal-article-icon { background: #3d3130; border-color: #7b5649; color: #f0a48d; }
 :root[data-theme=dark] .legal-article-foot { border-top-color: #655249; }
