@@ -547,23 +547,34 @@ const RECENT_PAGE = 6;
 function RecentJobs({jobs, current, currentSourceJob, onOpen}) {
   const list = useRef(null);
   // On desktop the panel matches the main column's height, so each page holds exactly the rows that fit:
-  // no half-hidden entries and no empty gap above the pager. Stacked layouts keep the fixed page size.
+  // no half-hidden entries and no empty gap above the pager. Row padding flexes between 2px and 8px, so a
+  // large leftover gap squeezes in one more row and the rows always spread evenly down to the pager.
+  // Stacked layouts keep the fixed page size and default padding.
   const [pageSize, setPageSize] = useState(RECENT_PAGE);
+  const jobCount = jobs.length;
   useEffect(() => {
     const element = list.current;
     if (!element || typeof ResizeObserver === 'undefined') return undefined;
     const measure = () => {
       const style = getComputedStyle(element);
-      const row = element.firstElementChild?.getBoundingClientRect().height;
-      if (style.overflowY !== 'auto' || !row) { setPageSize(RECENT_PAGE); return; }
-      const gap = parseFloat(style.rowGap) || 0;
-      setPageSize(Math.max(1, Math.floor((element.clientHeight + gap) / (row + gap))));
+      const button = element.querySelector('button');
+      if (style.overflowY !== 'auto' || !button) { element.style.removeProperty('--wb-recent-pad'); setPageSize(RECENT_PAGE); return; }
+      const buttonStyle = getComputedStyle(button);
+      // Content height excludes padding, so the measurement does not depend on the padding chosen below.
+      const content = button.getBoundingClientRect().height - parseFloat(buttonStyle.paddingTop) - parseFloat(buttonStyle.paddingBottom);
+      const gap = parseFloat(style.rowGap) || 0, height = element.clientHeight;
+      const rows = Math.max(1, Math.floor((height + gap) / (content + 4 + gap)));
+      // When every job fits on one page, space only the rows actually shown.
+      const shown = Math.min(rows, jobCount);
+      const pad = Math.min(8, Math.max(2, ((height - (shown - 1) * gap) / shown - content) / 2));
+      element.style.setProperty('--wb-recent-pad', `${Math.floor(pad * 10) / 10}px`);
+      setPageSize(rows);
     };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(element);
     return () => observer.disconnect();
-  }, [jobs.length > 0]);
+  }, [jobCount]);
   const pages = Math.max(1, Math.ceil(jobs.length / pageSize));
   const openIndex = jobs.findIndex(job => job.id === current || (currentSourceJob && job.id === currentSourceJob));
   const [page, setPage] = useState(() => Math.max(0, Math.floor(openIndex / pageSize)));
