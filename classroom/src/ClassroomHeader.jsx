@@ -1,6 +1,6 @@
 import { MotionPresence, useMotionPresence, useCompactNavigation } from './Motion.jsx';
 import React, { useEffect, useRef, useState } from 'react';
-import { MusicNotes, Globe, Bell, CaretDown, Heart, Check, List, PianoKeys, Guitar, UserCircle, SignOut, GearSix, Sparkle, ChatCircleText, Gift, Info, X, Checks } from '@phosphor-icons/react';
+import { MusicNotes, Globe, Bell, CaretDown, Heart, Check, List, PianoKeys, Guitar, UserCircle, SignOut, GearSix, Sparkle, ChatCircleText, Gift, Info, X, Checks, Trash } from '@phosphor-icons/react';
 import { useAccount } from './account-context.js';
 import { languages, setLanguage, tr, useLanguage } from './language.js';
 import { BrandIdentity } from './BrandIdentity.jsx';
@@ -100,9 +100,15 @@ export function ClassroomHeader({ idPrefix = 'header', userName = '音乐同学'
           <MotionPresence show={menu === 'language'}>{menu === 'language' && <div className="dropdown language-menu" id={`${idPrefix}-language-menu`} role="group" aria-label={tr('语言')}>{languages.map(item => <button key={item.code} lang={item.code} aria-pressed={language === item.code} onClick={() => { setLanguage(item.code); setMenu(null); languageMenu.current?.querySelector('button')?.focus(); }}><span>{item.label}</span>{language === item.code && <Check size={16}/>}</button>)}</div>}</MotionPresence>
         </div>
         {signedIn && <div className="dropdown-wrap notification-wrap" ref={notifications}>
-          <button className="icon-button notification" aria-label={tr('学习通知') + (inbox.unread ? `（${inbox.unread} ${tr('条未读')}）` : '')} aria-expanded={menu === 'notification'} aria-controls={`${idPrefix}-notification-menu`} onClick={() => toggle('notification')}><Bell size={23}/>{inbox.unread > 0 && <span aria-hidden="true">{unreadLabel}</span>}</button>
+          <button className="icon-button notification" aria-label={tr('通知') + (inbox.unread ? `（${inbox.unread} ${tr('条未读')}）` : '')} aria-expanded={menu === 'notification'} aria-controls={`${idPrefix}-notification-menu`} onClick={() => toggle('notification')}><Bell size={23}/>{inbox.unread > 0 && <span aria-hidden="true">{unreadLabel}</span>}</button>
           <MotionPresence show={menu === 'notification'}>{menu === 'notification' && <section className="dropdown notification-menu" id={`${idPrefix}-notification-menu`} aria-labelledby={`${idPrefix}-notification-heading`}>
-            <div className="notification-heading"><h2 id={`${idPrefix}-notification-heading`}>{tr('学习通知')}</h2>{inbox.unread > 0 && <button className="notification-read-all" onClick={inbox.markAllRead}><Checks size={15}/>{tr('全部已读')}</button>}</div>
+            <div className="notification-heading">
+              <h2 id={`${idPrefix}-notification-heading`}>{tr('通知')}</h2>
+              {(inbox.unread > 0 || inbox.items.length > 0) && <div className="notification-heading-actions">
+                {inbox.unread > 0 && <button className="notification-read-all" onClick={inbox.markAllRead}><Checks size={15}/>{tr('全部已读')}</button>}
+                {inbox.items.length > 0 && <button className="notification-clear-all" aria-label={tr('删除全部通知')} title={tr('删除全部通知')} onClick={() => { inbox.dismissAll(); notifications.current?.querySelector('button')?.focus(); }}><Trash size={14}/>{tr('删除全部')}</button>}
+              </div>}
+            </div>
             {inbox.items.length === 0 ? <p className="notification-empty"><Bell size={26} weight="duotone" aria-hidden="true"/>{tr('暂时没有新通知')}</p> : <ul className="notification-list">{inbox.items.map(item => {
               const Icon = notificationIcons[item.icon] || Bell;
               return <li key={item.id} className={`notification-message ${item.read ? 'is-read' : 'is-unread'}`}>

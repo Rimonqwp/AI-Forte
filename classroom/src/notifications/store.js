@@ -106,6 +106,15 @@ export function createNotificationCenter({ catalog = notificationCatalog, getSto
       markRead: id => change(next => { next.read = marks([...next.read, id]); }),
       markAllRead: () => change(next => { next.read = marks([...next.read, ...snapshot.items.map(item => item.id)]); }),
       dismiss: id => change(next => { next.dismissed = marks([...next.dismissed, id]); next.items = next.items.filter(item => item.id !== id); }),
+      dismissAll: () => change(next => {
+        const current = now();
+        const ids = new Set([
+          ...snapshot.items.map(item => item.id),
+          ...next.items.filter(item => item.at <= current && (!item.expiresAt || item.expiresAt > current)).map(item => item.id),
+        ]);
+        next.dismissed = marks([...next.dismissed, ...ids]);
+        next.items = next.items.filter(item => !ids.has(item.id));
+      }),
       refresh: () => { state = read(); publish(); },
     };
     stores.set(uid, store);
