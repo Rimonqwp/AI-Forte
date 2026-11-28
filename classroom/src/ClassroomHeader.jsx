@@ -1,10 +1,12 @@
 import { MotionPresence, useMotionPresence, useCompactNavigation } from './Motion.jsx';
 import React, { useEffect, useRef, useState } from 'react';
-import { MusicNotes, Globe, Bell, CaretDown, Heart, Check, List, PianoKeys, Guitar, UserCircle, SignOut, GearSix } from '@phosphor-icons/react';
+import { MusicNotes, Globe, Bell, CaretDown, Heart, Check, List, PianoKeys, Guitar, UserCircle, SignOut, GearSix, Sparkle, ChatCircleText, Gift, Info, X, Checks } from '@phosphor-icons/react';
 import { useAccount } from './account-context.js';
 import { languages, setLanguage, tr, useLanguage } from './language.js';
 import { BrandIdentity } from './BrandIdentity.jsx';
 import { UserAvatar } from './UserAvatar.jsx';
+import { useNotifications } from './notifications/useNotifications.js';
+import { localize } from './notifications/store.js';
 import './classroom-header.css';
 
 export function shortenName(name) {
@@ -13,6 +15,9 @@ export function shortenName(name) {
     : Array.from(name);
   return characters.length > 4 ? characters.slice(0, 4).join('') + '.....' : name;
 }
+
+const notificationIcons = { music: MusicNotes, bell: Bell, heart: Heart, sparkle: Sparkle, guitar: Guitar, chat: ChatCircleText, gift: Gift, info: Info };
+const formatNotificationDate = (at, language) => new Date(at).toLocaleDateString(language, { month: 'short', day: 'numeric' });
 
 export function ClassroomHeader({ idPrefix = 'header', userName = '音乐同学', assets, isSearchPage, isAuthPage = false, onHome, onResults, onCommunity, onOpen, checkedIn, onCheckIn, savedCount, onSettings }) {
   const language = useLanguage();
@@ -28,9 +33,32 @@ export function ClassroomHeader({ idPrefix = 'header', userName = '音乐同学'
   const course = useRef(null);
   const languageMenu = useRef(null);
   const notifications = useRef(null);
+  const inbox = useNotifications(signedIn ? account.user : null);
+  const unreadLabel = inbox.unread > 9 ? '9+' : String(inbox.unread);
+  const text = value => localize(value, language, tr);
+  const runNotificationAction = action => {
+    if (!action) return;
+    if (action.type === 'scores') onResults('');
+    else if (action.type === 'community') onCommunity();
+    else if (action.type === 'home') onHome();
+    else if (action.type === 'check-in') onCheckIn();
+    else if (action.type === 'settings') openSettings(action.section);
+    else if (action.type === 'link') {
+      if (action.href.startsWith('https://')) window.open(action.href, '_blank', 'noopener,noreferrer');
+      else if (action.href.startsWith('#')) window.location.hash = action.href;
+      else window.location.assign(action.href);
+    }
+  };
   const fullName = signedIn ? account.user.displayName || account.user.email?.split('@')[0] || tr('我的账号') : tr('登录 / 注册');
   const run = action => { setMenu(null); setMobileNav(false); action(); };
   const toggle = value => setMenu(previous => previous === value ? null : value);
+
+  // 看过的通知在关闭弹层后自动标记为已读，铃铛角标随之清除。
+  const viewedNotifications = useRef(false);
+  useEffect(() => {
+    if (menu === 'notification') viewedNotifications.current = true;
+    else if (viewedNotifications.current) { viewedNotifications.current = false; inbox.markAllRead(); }
+  }, [menu]);
 
   useEffect(() => {
     const dismiss = event => {
@@ -71,14 +99,25 @@ export function ClassroomHeader({ idPrefix = 'header', userName = '音乐同学'
           <button className="icon-button language-trigger" aria-label={tr('语言')} title={languages.find(item => item.code === language).label} aria-expanded={menu === 'language'} aria-controls={`${idPrefix}-language-menu`} onClick={() => toggle('language')}><Globe size={23}/></button>
           <MotionPresence show={menu === 'language'}>{menu === 'language' && <div className="dropdown language-menu" id={`${idPrefix}-language-menu`} role="group" aria-label={tr('语言')}>{languages.map(item => <button key={item.code} lang={item.code} aria-pressed={language === item.code} onClick={() => { setLanguage(item.code); setMenu(null); languageMenu.current?.querySelector('button')?.focus(); }}><span>{item.label}</span>{language === item.code && <Check size={16}/>}</button>)}</div>}</MotionPresence>
         </div>
-        <div className="dropdown-wrap notification-wrap" ref={notifications}>
-          <button className="icon-button notification" aria-label={tr('学习通知')} aria-expanded={menu === 'notification'} aria-controls={`${idPrefix}-notification-menu`} onClick={() => toggle('notification')}><Bell size={23}/><span>1</span></button>
+        {signedIn && <div className="dropdown-wrap notification-wrap" ref={notifications}>
+          <button className="icon-button notification" aria-label={tr('学习通知') + (inbox.unread ? `（${inbox.unread} ${tr('条未读')}）` : '')} aria-expanded={menu === 'notification'} aria-controls={`${idPrefix}-notification-menu`} onClick={() => toggle('notification')}><Bell size={23}/>{inbox.unread > 0 && <span aria-hidden="true">{unreadLabel}</span>}</button>
           <MotionPresence show={menu === 'notification'}>{menu === 'notification' && <section className="dropdown notification-menu" id={`${idPrefix}-notification-menu`} aria-labelledby={`${idPrefix}-notification-heading`}>
-            <h2 id={`${idPrefix}-notification-heading`}>{tr('学习通知')}</h2>
-            <div className="notification-message"><MusicNotes size={26} weight="duotone" aria-hidden="true"/><div><h3>{tr('欢迎来到谱芽岛')}</h3><p>{tr('你的音乐旅程从这里开始。试试收藏一首喜欢的曲子，完成今天的第一段练习吧。')}</p></div></div>
-            <button className="notification-discover" onClick={() => run(() => onResults(''))}>{tr('发现我的第一首乐谱')}</button>
+            <div className="notification-heading"><h2 id={`${idPrefix}-notification-heading`}>{tr('学习通知')}</h2>{inbox.unread > 0 && <button className="notification-read-all" onClick={inbox.markAllRead}><Checks size={15}/>{tr('全部已读')}</button>}</div>
+            {inbox.items.length === 0 ? <p className="notification-empty"><Bell size={26} weight="duotone" aria-hidden="true"/>{tr('暂时没有新通知')}</p> : <ul className="notification-list">{inbox.items.map(item => {
+              const Icon = notificationIcons[item.icon] || Bell;
+              return <li key={item.id} className={`notification-message ${item.read ? 'is-read' : 'is-unread'}`}>
+                <Icon size={26} weight="duotone" aria-hidden="true"/>
+                <div>
+                  <h3>{!item.read && <i className="notification-dot" aria-label={tr('未读')}/>}{text(item.title)}</h3>
+                  {item.body && <p>{text(item.body)}</p>}
+                  <small><time dateTime={new Date(item.at).toISOString()}>{formatNotificationDate(item.at, language)}</time></small>
+                  {item.action && <button className="notification-discover" onClick={() => { inbox.markRead(item.id); run(() => runNotificationAction(item.action)); }}>{text(item.action.label)}</button>}
+                </div>
+                <button className="notification-dismiss" aria-label={tr('移除通知') + '：' + text(item.title)} title={tr('移除通知')} onClick={() => { inbox.dismiss(item.id); notifications.current?.querySelector('button')?.focus(); }}><X size={14}/></button>
+              </li>;
+            })}</ul>}
           </section>}</MotionPresence>
-        </div>
+        </div>}
         <div className="dropdown-wrap" ref={profile}>
           <button className={`profile ${signedIn ? '' : 'login-trigger'}`} title={fullName} aria-label={fullName} aria-expanded={signedIn ? menu === 'profile' : undefined} aria-controls={signedIn ? `${idPrefix}-profile-menu` : undefined} onClick={() => signedIn ? toggle('profile') : run(account.openLogin)}>{signedIn ? <UserAvatar user={account.user} assets={assets} alt={tr('我的头像')}/> : <UserCircle size={25}/>}<span>{signedIn ? shortenName(fullName) : fullName}</span>{signedIn && <CaretDown size={13}/>}</button>
           <MotionPresence show={menu === 'profile' && signedIn}>{menu === 'profile' && signedIn && <div className="dropdown profile-menu" id={`${idPrefix}-profile-menu`}><strong>{tr('你好，')}{fullName}</strong><small className="account-email">{account.user.email}</small><button onClick={() => run(() => openSettings('favorites'))}><Heart size={18}/>{tr('我的收藏')}{Number.isFinite(savedCount) && `（${savedCount}）`}</button><button onClick={() => run(openSettings)}><GearSix size={18}/>{tr('设定')}</button><div className="account-menu-divider" role="separator"/><button className="account-signout" disabled={account.busy} onClick={() => run(account.logout)}><SignOut size={18}/>{tr('退出登录')}</button></div>}</MotionPresence>
