@@ -354,38 +354,37 @@ function PublishForm({result, onPublished}) {
     if (missing) { event.preventDefault(); setState({busy: false, error: `请先填写${missing.label}。`}); setEditing(missing.name); return; }
     submit(event);
   };
-  const shown = (name, value) => name === 'title' ? `《${value}》` : value;
-  return <form className="wb-song-publish wb-stage-enter" onSubmit={submitChecked} noValidate aria-labelledby="wb-facts-heading">
-    <div className="wb-facts-head">
-      <h3 id="wb-facts-heading"><MusicNotes size={17} weight="duotone"/>识别结果</h3>
-      <small>自动识别可能有误，点任意一项即可修改</small>
+  const chip = (name, label) => {
+    const value = String(form[name] ?? '').trim();
+    return <button type="button" key={name} className={`wb-fact-chip${value ? '' : ' is-empty'}`} onClick={() => setEditing(name)} aria-label={`修改${label}`} title={`修改${label}`}>
+      <small>{label}</small>{value || '未填写'}</button>;
+  };
+  return <form className="wb-song-publish wb-stage-enter" onSubmit={submitChecked} noValidate aria-label="识别结果与发布">
+    <div className="wb-recog">
+      <MusicNotes size={18} weight="duotone" aria-hidden="true"/><span className="wb-recog-label">识别为</span>
+      <button type="button" className="wb-recog-title" onClick={() => setEditing('title')} title="修改歌名">《{form.title.trim() || '未填写歌名'}》</button>
+      <button type="button" className={`wb-recog-artist${form.artist.trim() ? '' : ' is-empty'}`} onClick={() => setEditing('artist')} title="修改原唱 / 演出者">{form.artist.trim() || '未填写原唱'}</button>
       <button type="button" className="wb-facts-edit" onClick={() => setEditing('title')}><PencilSimple size={14}/>修改信息</button>
     </div>
-    <dl className="wb-song-facts">
-      {SONG_FACTS.map(({name, label, wide}) => <div key={name} className={wide ? 'is-wide' : ''}>
-        <dt>{label}</dt>
-        <dd><button type="button" onClick={() => setEditing(name)} aria-label={`修改${label}`} title={`修改${label}`}>
-          {name === 'level' ? <span className="wb-facts-stars" aria-label={`${form.level} 星`}>{[1, 2, 3, 4, 5].map(level => <Star key={level} size={14} weight={level <= form.level ? 'fill' : 'regular'}/>)}</span>
-            : String(form[name]).trim() ? <span className="wb-facts-value">{shown(name, form[name])}</span> : <span className="wb-facts-empty">未填写</span>}
-          <PencilSimple className="wb-facts-pen" size={13} aria-hidden="true"/>
-        </button></dd>
-      </div>)}
-      <div><dt>编配作者</dt><dd><span className={`wb-facts-author${signedIn ? '' : ' is-empty'}`}>
-        {signedIn ? <UserAvatar className="wb-author-avatar" user={account.user} assets={assets} alt=""/> : <UserCircle size={18}/>}
-        <span>{signedIn ? authorName : '登录后自动使用账号名'}</span></span></dd></div>
-    </dl>
+    <div className="wb-fact-chips" title="自动识别可能有误，点击即可修改">
+      {chip('lyricist', '作词')}{chip('composer', '作曲')}{chip('language', '语言')}{chip('style', '风格')}
+      <button type="button" className="wb-fact-chip" onClick={() => setEditing('level')} aria-label={`修改难度，当前 ${form.level} 星`} title="修改难度">
+        <small>难度</small><span className="wb-facts-stars">{[1, 2, 3, 4, 5].map(level => <Star key={level} size={12} weight={level <= form.level ? 'fill' : 'regular'}/>)}</span></button>
+    </div>
     {state.error && <p className="wb-error" role="alert"><Warning size={16}/>{state.error}</p>}
     <div className="wb-song-publish-bar">
-      <label className={`wb-pub-check${form.reviewed ? ' is-checked' : ''}`}><input type="checkbox" checked={form.reviewed} onChange={event => change('reviewed', event.target.checked)}/>
-        <span>我已经试听并检查过谱面，确认可以公开发布<small>{isUpload(video) ? (video.has_cover ? '封面使用歌曲内嵌专辑图' : '将按歌名生成封面') : '封面沿用视频缩略图'}</small></span></label>
-      <button type="submit" className="coral-button wb-pub-submit" disabled={!form.reviewed || state.busy}>{state.busy ? <CircleNotch size={18} className="wb-spin"/> : <CloudArrowUp size={18}/>}{signedIn ? '发布到曲库' : '登录后发布'}</button>
+      <label className={`wb-pub-check${form.reviewed ? ' is-checked' : ''}`}><input type="checkbox" checked={form.reviewed} onChange={event => change('reviewed', event.target.checked)}/>我已试听并检查过谱面</label>
+      <span className="wb-pub-author" title={signedIn ? authorName : undefined}>
+        {signedIn ? <UserAvatar className="wb-author-avatar" user={account.user} assets={assets} alt=""/> : <UserCircle size={16}/>}
+        {signedIn ? `编配：${authorName}` : '登录后以你的账号署名'}</span>
+      <button type="submit" className="coral-button wb-pub-submit" disabled={!form.reviewed || state.busy}>{state.busy ? <CircleNotch size={17} className="wb-spin"/> : <CloudArrowUp size={17}/>}{signedIn ? '发布到曲库' : '登录后发布'}</button>
     </div>
     <SongEditDialog open={!!editing} focus={editing} form={form} authorName={signedIn ? authorName : ''}
       onSave={draft => { setForm(previous => ({...previous, ...draft})); setState(current => ({...current, error: ''})); setEditing(null); }} onClose={() => setEditing(null)}/>
   </form>;
 }
 
-// Song facts shown in the source card after transcription; each opens the editor at that field.
+// Song fields checked before publishing; a missing required one opens the editor at that field.
 const SONG_FACTS = [
   {name: 'title', label: '歌名', required: true}, {name: 'artist', label: '原唱 / 演出者', required: true},
   {name: 'lyricist', label: '作词'}, {name: 'composer', label: '作曲'},
