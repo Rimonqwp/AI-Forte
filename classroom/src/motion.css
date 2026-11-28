@@ -1,8 +1,18 @@
 :root { --motion-ease: cubic-bezier(.22,1,.36,1); --motion-enter: 240ms; --motion-exit: 160ms; }
 
 /* Keep the paper and hero scene still; slide only the foreground sections.
-   Individual translate preserves the feature grid's existing centering transform. */
-body { background-attachment: fixed; background-size: 100% 100svh; }
+   Use a fixed composited backdrop layer instead of body background-attachment: fixed
+   so vertical scrolling stays on the GPU compositor thread without full-viewport repaints. */
+body::before {
+  content: '';
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: #fff0e3 url('/assets/page-paper.png') center top / 100% 100% no-repeat;
+  transform: translateZ(0);
+}
+#root { position: relative; z-index: 0; }
 .classroom-route { overflow-x: clip; --route-distance: 48px; }
 [data-motion="route"][data-motion-state="enter"]:not([data-route-cancelled="true"]) :is(.feature-grid, .content-shell, .database-search, .song-detail-page, .workbench-page, .account-bootstrap) {
   animation: motion-route-in 260ms var(--motion-ease) backwards;

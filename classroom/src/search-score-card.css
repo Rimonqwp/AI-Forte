@@ -2,7 +2,8 @@
 .score-search-page .results-score-grid .results-practice-card{
   position:relative;isolation:isolate;overflow:visible;cursor:pointer;
   border:0;border-radius:15px;background:transparent;box-shadow:none;filter:drop-shadow(0 3px 4px #925b3524);
-  transition:transform 180ms ease,box-shadow 180ms ease;
+  contain:layout style;
+  transition:transform 180ms ease;
 }
 .score-search-page .results-score-grid .score-paper-surface{height:100%;overflow:hidden;border:1px solid #efd9c7;border-bottom:0;border-radius:15px 15px 0 0;background:#fffaf3;mask-size:100% calc(100% - 20px),100% 64px;mask-position:0 0,0 calc(100% + 10px);mask-repeat:no-repeat;mask-composite:add}
 .score-search-page .results-score-grid .results-practice-card:focus-within{outline:2px solid #e99779;outline-offset:3px}

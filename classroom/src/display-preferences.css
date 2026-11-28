@@ -14,6 +14,7 @@
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark;--ink:#f3d3b7;--muted:#c5ab99;--line:#675146;--search-ink:#f3d3b7;background:#201f24;color:#eedbca}
 :root[data-theme=dark] body{background:#201f24;color:#eedbca}
+:root[data-theme=dark] body::before{display:none}
 :root[data-theme=dark] :is(.account-settings,.settings-content,.binding-modal,.account-dialog,.dropdown,.detail-score-modal,.detail-practice-dialog,.detail-song-info,.detail-version-card,.detail-extra-panel,.results-sidebar,.results-panel,.score-card,.scores-section,.community-section,.discussion-panel,.post-card,.search-suggestions,.search-panel,.results-search-panel,.site-footer){background:#2b282c!important;color:#eedbca!important;border-color:#655249!important;box-shadow:none}
 :root[data-theme=dark] :is(.settings-sidebar,.settings-topbar,.site-header,.detail-site-header,.binding-panel,.settings-library-item,.profile-avatar-camera,.learning-note,.learning-card,.search-form,.results-search-form,.profile,.detail-nav,.filter-group,.detail-info-panel){background:#343035!important;color:#eedbca!important;border-color:#655249!important}
 :root[data-theme=dark] :is(.account-settings,.binding-modal,.account-dialog,.dropdown,.song-detail-mode,.score-search-page,.scores-section,.community-section,.search-panel,.search-suggestions,.site-header,.learning-note,.learning-card,.site-footer) :is(h1,h2,h3,h4,p,small,strong,label,legend,span,button,a){color:inherit}
