@@ -244,7 +244,7 @@ function PublishForm({result, onPublished}) {
   const account = useAccount();
   const signedIn = !!account.user && !account.user.isAnonymous;
   const [form, setForm] = useState(() => ({
-    title: video.suggestion?.title || video.title, artist: video.suggestion?.artist || video.channel || '',
+    title: video.suggestion?.title || video.title, artist: video.suggestion?.artist || '',
     lyricist: video.suggestion?.lyricist || '', composer: video.suggestion?.composer || '', language: '华语', style: '流行',
     tags: '指弹, 流行', subtitle: `${editionName(job)} 指弹版（${embellish.status === 'model' ? MODEL_NAMES[embellish.model] || 'AI' : '规则'}加花）`,
     description: '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。', level: tab.level, reviewed: false,
