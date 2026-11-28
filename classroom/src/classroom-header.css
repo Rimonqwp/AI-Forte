@@ -25,13 +25,24 @@ html[lang="en"] .search-panel > h2 { font-size: 24px; }
 html[lang="en"] .learning-note p { white-space: normal; line-height: 1.4; }
 html[lang="en"] .search-help { white-space: normal; line-height: 1.5; }
 
-.dropdown.notification-menu { width: min(320px, calc(100vw - 24px)); gap: 14px; padding: 16px; }
-.notification-menu h2 { font-size: 16px; padding-bottom: 10px; border-bottom: 1px solid #f0d8c9; }
-.notification-message { display: flex; align-items: flex-start; gap: 10px; }
+.notification > span { width: auto; min-width: 14px; height: 14px; padding: 0 3px; border-radius: 7px; text-align: center; line-height: 12px; }
+.dropdown.notification-menu { width: min(340px, calc(100vw - 24px)); gap: 10px; padding: 16px; }
+.notification-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 10px; border-bottom: 1px solid #f0d8c9; }
+.notification-menu h2 { font-size: 16px; }
+.dropdown .notification-read-all { gap: 4px; padding: 4px 8px; font-size: 12px; color: #a44330; }
+.notification-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; max-height: min(420px, 60vh); overflow-y: auto; overscroll-behavior: contain; }
+.notification-message { position: relative; display: flex; align-items: flex-start; gap: 10px; padding: 10px 28px 10px 8px; border-radius: 11px; }
+.notification-message.is-unread { background: #fff3ea; }
 .notification-message > svg { color: #ed8068; margin-top: 2px; }
-.notification-message h3 { font-size: 14px; line-height: 1.6; margin-bottom: 5px; }
-.notification-message p { color: var(--muted); font-size: 12px; line-height: 1.8; }
-.notification-menu .notification-discover { justify-content: center; color: #a44330; background: #ffebde; text-align: center; }
+.notification-message > div { display: grid; gap: 4px; min-width: 0; flex: 1; }
+.notification-message h3 { font-size: 14px; line-height: 1.6; display: flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.notification-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: #f27d69; }
+.notification-message p { color: var(--muted); font-size: 12px; line-height: 1.8; overflow-wrap: anywhere; }
+.dropdown .notification-message small { padding: 0; font-size: 11px; color: #b39179; }
+.notification-menu .notification-discover { justify-content: center; color: #a44330; background: #ffebde; text-align: center; margin-top: 4px; }
+.dropdown .notification-dismiss { position: absolute; top: 8px; right: 6px; padding: 4px; color: #b39179; border-radius: 7px; }
+.notification-empty { display: grid; justify-items: center; gap: 8px; padding: 18px 0 10px; color: var(--muted); font-size: 12px; }
+.notification-empty > svg { color: #e9a48f; }
 @media (max-width: 600px) {
   .header-actions .notification-wrap .notification { display: inline-flex; min-height: 32px; }
   .dropdown.notification-menu { right: -71px; }
@@ -121,3 +132,5 @@ html[lang="en"] .site-header .brand small { font-size: 9px; letter-spacing: 0; }
   .site-header nav > .dropdown-wrap > button:hover,
   .site-header nav .course-menu button:hover { transform: none; }
 }
+:root[data-theme=dark] .notification-message.is-unread { background: #3a3034; }
+:root[data-theme=dark] .site-header .notification > span { color: #fff; }

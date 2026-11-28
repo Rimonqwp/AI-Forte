@@ -478,6 +478,8 @@ const messages = {
   "欢迎来到谱芽岛":["Welcome to Puya Island", "歡迎來到譜芽島"],
   "你的音乐旅程从这里开始。试试收藏一首喜欢的曲子，完成今天的第一段练习吧。":["Start your music journey here. Save a favorite score and try your first practice.", "你的音樂旅程從這裡開始。試試收藏一首喜歡的曲子，完成今天的第一段練習吧。"],
   "发现我的第一首乐谱":["Find my first score", "發現我的第一首樂譜"],
+  '全部已读':['Mark all read','全部已讀'], '暂时没有新通知':['No new notifications','暫時沒有新通知'],
+  '条未读':['unread','則未讀'], '未读':['Unread','未讀'], '移除通知':['Remove notification','移除通知'],
   "从音乐链接开始":["Start with a music link", "從音樂連結開始"],
   "已识别你的音乐链接，可以进入现有的旋律转谱工作台继续处理。":["Your music link is ready. Continue in the melody transcription workspace.", "已識別你的音樂連結，可以進入現有的旋律轉譜工作台繼續處理。"],
   "打开整曲转谱工作台":["Open transcription workspace", "開啟整曲轉譜工作台"],
