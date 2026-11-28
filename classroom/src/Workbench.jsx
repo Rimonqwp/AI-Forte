@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowRight, ArrowSquareOut, CalendarBlank, CheckCircle, CheckSquare, Cpu, Headphones, Heart, Clock, CloudArrowUp, DownloadSimple, Eye, FolderOpen, Guitar, Info, Link, MusicNotes, PianoKeys, Sparkle, Star, UserCircle, Warning, X, XCircle, CircleNotch, Robot, ListChecks, YoutubeLogo, UploadSimple, FileAudio, VinylRecord } from '@phosphor-icons/react';
+import { ArrowRight, ArrowSquareOut, CalendarBlank, CheckCircle, Check, CheckSquare, Cpu, PencilSimpleLine, Headphones, Heart, Clock, CloudArrowUp, DownloadSimple, Eye, FolderOpen, Guitar, Info, Link, MusicNotes, PianoKeys, Sparkle, Star, UserCircle, Warning, X, XCircle, CircleNotch, Robot, ListChecks, YoutubeLogo, UploadSimple, FileAudio, VinylRecord } from '@phosphor-icons/react';
 import { ClassroomHeader } from './ClassroomHeader.jsx';
 import { PageHeader } from './PageLayout.jsx';
 import { ClassroomFooter } from './ClassroomFooter.jsx';
@@ -119,72 +119,85 @@ function OptionsCard({health, instrument, setInstrument, device, setDevice, tran
   const canStart = !disabled && !starting && chosen.available && supports(chosen);
   const summary = [INSTRUMENTS.find(item => item.id === instrument)?.label, TRANSCRIPTION_CHOICES.find(item => item.value === transcriber)?.label,
     chosen.label.replace(/（.*$/, ''), arrangerLabel.replace(/（.*$/, '')].filter(Boolean);
-  return <section className="wb-options glass-panel wb-stage-enter" aria-labelledby="wb-options-heading">
-    <div className="wb-opt-head">
-      <span className="wb-opt-badge" aria-hidden="true"><ListChecks size={24} weight="duotone"/></span>
-      <div><h2 id="wb-options-heading">转换设置</h2><p>选好乐器、转录模型和设备，就可以开始转谱</p></div>
-    </div>
+  return <section className="wb-options wb-notebook glass-panel wb-stage-enter" aria-labelledby="wb-options-heading">
+    <header className="wb-nb-head">
+      <span className="wb-nb-tape" aria-hidden="true"/>
+      <h2 id="wb-options-heading"><PencilSimpleLine size={26} weight="duotone"/>转换设置</h2>
+      <p>选好乐器、转录模型和设备，就可以开始转谱</p>
+    </header>
 
-    <div className="wb-opt-group">
-      <h3><b>1</b>要转换的乐器</h3>
+    <div className="wb-nb-row">
+      <h3 className="wb-nb-label"><b>1</b>选乐器</h3>
       <div className="wb-instruments" role="radiogroup" aria-label="要转换的乐器">
         {INSTRUMENTS.map(({id, label, detail, Icon, disabled: off}) => <button key={id} type="button" role="radio" aria-checked={instrument === id} disabled={off}
           className={`wb-instrument${instrument === id ? ' selected' : ''}`} onClick={() => setInstrument(id)}>
-          <span className="wb-instrument-icon"><Icon size={24} weight="duotone"/></span>
+          <span className="wb-instrument-icon"><Icon size={22} weight="duotone"/></span>
           <span className="wb-instrument-text"><strong>{label}</strong><small>{off ? '即将上线' : detail}</small></span>
-          {instrument === id && <CheckCircle className="wb-instrument-check" size={20} weight="fill" aria-hidden="true"/>}
+          {instrument === id && <CheckCircle className="wb-instrument-check" size={22} weight="fill" aria-hidden="true"/>}
         </button>)}
       </div>
     </div>
 
-    <div className="wb-opt-group">
-      <h3><b>2</b>转录模型</h3>
-      <div className="wb-model-pills" role="radiogroup" aria-label="转录模型">
-        {TRANSCRIPTION_CHOICES.map(({value, label, hint}) => <button type="button" key={value} role="radio" aria-checked={transcriber === value}
-          className={transcriber === value ? 'is-active' : ''} onClick={() => setTranscriber(value)}><strong>{label}</strong><small>{hint}</small></button>)}
-      </div>
-      {transcriber !== 'muscriptor-large' && <div className="wb-field wb-opt-sub">
-        <span className="wb-label">Dettato 主旋律来源</span>
-        <CustomSelect label="Dettato 主旋律来源" value={dettatoInput} onChange={setDettatoInput}
-          options={Object.entries(DETTATO_INPUTS).map(([value, label]) => ({value, label}))}/>
-        {dettatoInput === 'vocal' && <small>从分离人声提取主旋律，用原曲混音核对漏音、编配低音和间奏。</small>}
-        {dettatoInput === 'mix-refined' && <small>直接从原曲混音跟踪主唱音高，核对 Dettato 的旋律和时值。</small>}
-        {dettatoInput === 'vocal-refined' && <small>用 Demucs 分离人声做高精度音高与音节精修，融合伴奏音频识别借用与转调和弦，并保留真实人声节奏精度。</small>}
-      </div>}
-    </div>
-
-    <div className="wb-opt-group">
-      <h3><b>3</b>设备与加花</h3>
-      <div className="wb-field-row">
-        <div className="wb-field">
-          <span className="wb-label"><Cpu size={15}/>转录设备</span>
-          <CustomSelect label="转录设备" value={chosen.id} onChange={setDevice}
-            options={devices.map(item => ({value: item.id, label: !item.available ? `${item.label} · 未连接` : supports(item) ? item.label : `${item.label} · 缺少所选模型`, disabled: !item.available || !supports(item)}))}/>
-          {chosen.detail && <small className={`wb-device-detail${chosen.available ? '' : ' is-off'}`}>{chosen.detail}</small>}
+    <div className="wb-nb-row">
+      <h3 className="wb-nb-label"><b>2</b>选模型</h3>
+      <div className="wb-nb-body">
+        <div className="wb-model-pills" role="radiogroup" aria-label="转录模型">
+          {TRANSCRIPTION_CHOICES.map(({value, label, hint}) => <button type="button" key={value} role="radio" aria-checked={transcriber === value}
+            className={transcriber === value ? 'is-active' : ''} onClick={() => setTranscriber(value)}>
+            <i className="wb-nb-radio" aria-hidden="true">{transcriber === value && <Check size={13} weight="bold"/>}</i>
+            <span><strong>{label}</strong><small>{hint}</small></span></button>)}
         </div>
-        <div className="wb-field">
-          <span className="wb-label" id="wb-arranger-label"><Sparkle size={15}/>加花模型</span>
-          <CustomSelect label="加花模型" value={arranger} onChange={setArranger} options={arrangers.map(item => ({value: item.id, label: item.label}))}/>
-        </div>
+        {transcriber !== 'muscriptor-large' && <div className="wb-field wb-opt-sub">
+          <span className="wb-label">Dettato 主旋律来源</span>
+          <CustomSelect label="Dettato 主旋律来源" value={dettatoInput} onChange={setDettatoInput}
+            options={Object.entries(DETTATO_INPUTS).map(([value, label]) => ({value, label}))}/>
+          {dettatoInput === 'vocal' && <small>从分离人声提取主旋律，用原曲混音核对漏音、编配低音和间奏。</small>}
+          {dettatoInput === 'mix-refined' && <small>直接从原曲混音跟踪主唱音高，核对 Dettato 的旋律和时值。</small>}
+          {dettatoInput === 'vocal-refined' && <small>用 Demucs 分离人声做高精度音高与音节精修，融合伴奏音频识别借用与转调和弦，并保留真实人声节奏精度。</small>}
+        </div>}
       </div>
-      {needsKey && <label className="wb-field wb-key">
-        <span className="wb-label">中转站密钥</span>
-        <input type="password" autoComplete="off" value={relayKey} onChange={event => setRelayKey(event.target.value)} placeholder="只用于这一次任务，不会保存"/>
-        <small>本机 .env 里没有 {model?.key_env || 'WORKBENCH_RELAY_KEY'}。留空也可以开始，加花会改用规则结果并在结果里注明。</small>
-      </label>}
     </div>
 
-    <div className="wb-opt-notes">
-      {chosen.id === 'gpu' && chosen.available && <p><CloudArrowUp size={17} weight="duotone"/>音频会经局域网传到那台电脑转录，转好的音符和 MIDI 自动传回本机的任务文件夹。</p>}
-      {chosen.id === 'gcp' && chosen.available && <p><CloudArrowUp size={17} weight="duotone"/>Google Cloud 按实际运行时间计费。双模型分别转录，已有相同音频的转录时会复用。</p>}
-      {chosen.id === 'cloud' && chosen.available && <p><CloudArrowUp size={17} weight="duotone"/>音频会经加密的 SSH 隧道上传到云服务器转录，转好的音符和 MIDI 自动传回本机的任务文件夹；云服务器按开机时间计费，用完记得关机。</p>}
-      <p><Info size={17} weight="duotone"/>加花模型只接收音符、和弦和加花候选。{transcriber !== 'dettato' && 'MuScriptor 权重为 CC BY-NC 4.0，仅限非商业用途。'}请只转换你有权使用的音乐。</p>
+    <div className="wb-nb-row">
+      <h3 className="wb-nb-label"><b>3</b>选设备</h3>
+      <div className="wb-nb-body">
+        <div className="wb-field-row">
+          <div className="wb-field">
+            <span className="wb-label"><Cpu size={15}/>转录设备</span>
+            <CustomSelect label="转录设备" value={chosen.id} onChange={setDevice}
+              options={devices.map(item => ({value: item.id, label: !item.available ? `${item.label} · 未连接` : supports(item) ? item.label : `${item.label} · 缺少所选模型`, disabled: !item.available || !supports(item)}))}/>
+            {chosen.detail && <small className={`wb-device-detail${chosen.available ? '' : ' is-off'}`}>{chosen.detail}</small>}
+          </div>
+          <div className="wb-field">
+            <span className="wb-label" id="wb-arranger-label"><Sparkle size={15}/>加花模型</span>
+            <CustomSelect label="加花模型" value={arranger} onChange={setArranger} options={arrangers.map(item => ({value: item.id, label: item.label}))}/>
+          </div>
+        </div>
+        {needsKey && <label className="wb-field wb-key">
+          <span className="wb-label">中转站密钥</span>
+          <input type="password" autoComplete="off" value={relayKey} onChange={event => setRelayKey(event.target.value)} placeholder="只用于这一次任务，不会保存"/>
+          <small>本机 .env 里没有 {model?.key_env || 'WORKBENCH_RELAY_KEY'}。留空也可以开始，加花会改用规则结果并在结果里注明。</small>
+        </label>}
+      </div>
     </div>
 
-    <div className="wb-opt-actions">
-      <ul className="wb-opt-summary" aria-label="已选设置">{summary.map(text => <li key={text}>{text}</li>)}</ul>
-      <button type="button" className="coral-button wb-start" onClick={onStart} disabled={!canStart}>{starting ? <CircleNotch size={18} className="wb-spin"/> : <Sparkle size={18} weight="fill"/>}开始转换</button>
-    </div>
+    <footer className="wb-nb-foot">
+      <aside className="wb-nb-tip" aria-label="转换须知">
+        <h4>小提示 <Heart size={14}/></h4>
+        {chosen.id === 'gpu' && chosen.available && <p>音频会经局域网传到那台电脑转录，转好的音符和 MIDI 自动传回本机的任务文件夹。</p>}
+        {chosen.id === 'gcp' && chosen.available && <p>Google Cloud 按实际运行时间计费。双模型分别转录，已有相同音频的转录时会复用。</p>}
+        {chosen.id === 'cloud' && chosen.available && <p>音频会经加密的 SSH 隧道上传到云服务器转录，转好的音符和 MIDI 自动传回本机的任务文件夹；云服务器按开机时间计费，用完记得关机。</p>}
+        <p>加花模型只接收音符、和弦和加花候选。{transcriber !== 'dettato' && 'MuScriptor 权重为 CC BY-NC 4.0，仅限非商业用途。'}请只转换你有权使用的音乐。</p>
+      </aside>
+      <div className="wb-nb-ticket">
+        <div className="wb-nb-picked">
+          <span>本次转谱</span>
+          <ul aria-label="已选设置">{summary.map(text => <li key={text}>{text}</li>)}</ul>
+        </div>
+        <button type="button" className="wb-nb-stamp" onClick={onStart} disabled={!canStart}>
+          {starting ? <CircleNotch size={22} className="wb-spin"/> : <Sparkle size={22} weight="fill"/>}<span>开始<br/>转换</span></button>
+      </div>
+    </footer>
   </section>;
 }
 
