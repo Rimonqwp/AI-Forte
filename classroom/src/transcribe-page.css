@@ -26,8 +26,10 @@
 .tp-error { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 7px 12px; border: 1px solid #f1b9a5; border-radius: 12px; background: #fff1ea; color: #b34431; font-size: 12px; line-height: 1.55; }
 .tp-error svg { flex-shrink: 0; margin-top: 2px; }
 
-/* Below the hero: one shared-width panel, like the score results panel. */
-.tp-content { margin-top: 4px; }
+/* Below the hero: one shared-width panel, like the score results panel. It starts where the home page's
+   learning cards start (the end of the intro area) while the full artwork keeps painting behind it. */
+.tp-hero { height: calc(var(--hero-intro-height) + 12px); }
+.tp-content { position: relative; z-index: 1; margin-top: 4px; }
 .tp-guide { padding: var(--panel-inset); display: flex; flex-direction: column; gap: 14px; }
 .tp-guide > .section-heading { padding: 0; min-height: 36px; justify-content: space-between; }
 .tp-guide > .section-heading h2 { display: flex; align-items: center; gap: 9px; }
