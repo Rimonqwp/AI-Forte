@@ -420,7 +420,7 @@ const messages = {
   '在这里你将学会：':['Here you will learn:','在這裡你將學會：'], '认识五线谱与简谱':['Read staff and number notation','認識五線譜與簡譜'],
   '掌握节奏与拍子':['Understand rhythm and beats','掌握節奏與拍子'], '和弦弹唱 / 尤克里里演奏':['Play chords and ukulele','和弦彈唱 / 烏克麗麗演奏'], '边学边练一首完整作品':['Learn a complete song','邊學邊練一首完整作品'],
   'AI 识谱':['AI Music Reading','AI 識譜'], '识谱入门':['Read music','識譜入門'], '节奏训练':['Rhythm','節奏訓練'], '跟弹跟唱':['Play along','跟彈跟唱'], '音乐比赛':['Contests','音樂比賽'], '作品社区':['Performances','作品社區'],
-  '认识音符、节拍、调号':['Notes, beats and keys','認識音符、節拍、調號'], '培养节奏感，打好基础':['Build your sense of rhythm','培養節奏感，打好基礎'],
+  '认识音符、节拍、调号':['Notes, beats and keys','認識音符、節拍、調號'], '上传歌曲，AI 转成吉他谱':['Upload a song, get a guitar tab','上傳歌曲，AI 轉成吉他譜'], '培养节奏感，打好基础':['Build your sense of rhythm','培養節奏感，打好基礎'],
   '边看边弹，轻松上手':['Follow the score and play','邊看邊彈，輕鬆上手'], '参与线上比赛，展示你的作品':['Share your music in contests','參與線上比賽，展示你的作品'], '发布演奏作品，收听他人分享':['Share and discover performances','發布演奏作品，收聽他人分享'],
   '热门乐谱 · 发现想弹的曲子':['Popular scores · Find your next song','熱門樂譜 · 發現想彈的曲子'], '更多乐谱':['More scores','更多樂譜'],
   '五线谱':['Staff','五線譜'], '简谱':['Numbers','簡譜'], '和弦谱':['Chords','和弦譜'], '吉他谱':['Guitar','吉他譜'], '钢琴谱':['Piano','鋼琴譜'], '更多':['More','更多'],
