@@ -129,7 +129,7 @@ def fetch_synced_lrc(video_info, cache_dir=None, *, allow_network=True, timeout=
     vid = (video_info.get('video_id') or '').strip()
     sug = video_info.get('suggestion') or {}
     raw_title = sug.get('title') or video_info.get('title') or ''
-    raw_artist = sug.get('artist') or video_info.get('channel') or ''
+    raw_artist = sug.get('artist') or ''
     title = _clean_query_title(raw_title) or _clean_query_title(video_info.get('title') or '')
     artist = _clean_query_artist(raw_artist)
     duration = video_info.get('duration') or 0

@@ -341,6 +341,26 @@ def test_lyric_video_titles():
     assert (guess['title'], guess['artist']) == ('勇敢爱', 'Mi2')
     guess = media.suggest_song({'title': '周杰伦 Jay Chou【晴天 Sunny Day】Official MV', 'channel': 'x'})
     assert (guess['title'], guess['artist']) == ('晴天 Sunny Day', '周杰伦 Jay Chou')
+    guess = media.suggest_song({
+        'title': '趙雷 我記得 『我記得我們曾是戀人，後來戰爭爆發，直到收不到你的信。』♪【動態歌詞/PinyinLyrics】#youtube #赵雷 #动态歌词lyrics #单曲',
+        'channel': 'Dr.J Music Make',
+    })
+    assert (guess['title'], guess['artist']) == ('我記得', '趙雷')
+    guess = media.suggest_song({'title': '梁靜茹 情歌 歌詞', 'channel': '某音樂上傳頻道'})
+    assert (guess['title'], guess['artist']) == ('情歌', '梁靜茹')
+    guess = media.suggest_song({'title': '梁靜茹 Fish Leong 情歌 歌詞版', 'channel': '某音樂上傳頻道'})
+    assert (guess['title'], guess['artist']) == ('情歌', '梁靜茹 Fish Leong')
+    guess = media.suggest_song({'title': '梁靜茹 - 情歌「一整個宇宙 換一顆紅豆」【動態歌詞】', 'channel': 'Dr.J Music Make'})
+    assert (guess['title'], guess['artist']) == ('情歌', '梁靜茹')
+    guess = media.suggest_song({'title': '晴天 - 周杰伦', 'channel': '某上傳者'})
+    assert (guess['title'], guess['artist']) == ('晴天', '周杰伦')
+    guess = media.suggest_song({'title': '阿拉斯加海灣 - 藍心羽【動態歌詞】', 'channel': 'Dreamer Music'})
+    assert (guess['title'], guess['artist']) == ('阿拉斯加海灣', '藍心羽')
+    # Never fall back to a generic YouTube uploader channel when no singer is present.
+    guess = media.suggest_song({'title': '《情歌》【動態歌詞】', 'channel': 'Dr.J Music Make'})
+    assert (guess['title'], guess['artist']) == ('情歌', '')
+    guess = media.suggest_song({'title': '《情歌》', 'channel': '梁靜茹 - Topic'})
+    assert (guess['title'], guess['artist']) == ('情歌', '梁靜茹')
 
 
 def test_each_model_uses_its_own_relay_address(monkeypatch):

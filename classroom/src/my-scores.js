@@ -79,7 +79,7 @@ export function buildMyScores({ songs = [], versions = [], arrangements = [], pr
       song: {
         id: `workbench-${key}`,
         title: preferred.video?.suggestion?.title || preferred.video?.title || '未命名乐谱',
-        artist: preferred.video?.suggestion?.artist || preferred.video?.channel || '',
+        artist: preferred.video?.suggestion?.artist || '',
         cover: preferred.video?.thumbnail || '',
       },
       version: null,
