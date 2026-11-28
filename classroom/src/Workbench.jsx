@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowRight, ArrowSquareOut, CalendarBlank, CheckCircle, CheckSquare, Headphones, Heart, Clock, CloudArrowUp, DownloadSimple, Eye, FolderOpen, Guitar, Info, Link, MusicNotes, PencilSimple, PianoKeys, Receipt, SlidersHorizontal, Sparkle, Star, UserCircle, Warning, X, XCircle, CircleNotch, Robot, ListChecks, YoutubeLogo, UploadSimple, FileAudio, VinylRecord } from '@phosphor-icons/react';
+import { ArrowRight, ArrowSquareOut, CalendarBlank, CaretLeft, CaretRight, CheckCircle, CheckSquare, Headphones, Heart, Clock, CloudArrowUp, DownloadSimple, Eye, FolderOpen, Guitar, Info, Link, MusicNotes, PencilSimple, PianoKeys, Receipt, SlidersHorizontal, Sparkle, Star, UserCircle, Warning, X, XCircle, CircleNotch, Robot, ListChecks, YoutubeLogo, UploadSimple, FileAudio, VinylRecord } from '@phosphor-icons/react';
 import { ClassroomHeader } from './ClassroomHeader.jsx';
 import { PageHeader } from './PageLayout.jsx';
 import { ClassroomFooter } from './ClassroomFooter.jsx';
@@ -525,11 +525,18 @@ function ModelComparison({group, current, onSelect, busy, error, embellishment})
 
 const isActiveJob = job => job.state === 'running' || job.state === 'queued';
 
+const RECENT_PAGE = 6;
 function RecentJobs({jobs, current, currentSourceJob, onOpen}) {
+  const pages = Math.max(1, Math.ceil(jobs.length / RECENT_PAGE));
+  const openIndex = jobs.findIndex(job => job.id === current || (currentSourceJob && job.id === currentSourceJob));
+  const [page, setPage] = useState(() => Math.max(0, Math.floor(openIndex / RECENT_PAGE)));
+  // Opening another song shows the page it is on; the list shrinking never leaves an empty page.
+  useEffect(() => { if (openIndex >= 0) setPage(Math.floor(openIndex / RECENT_PAGE)); }, [current, currentSourceJob]);
+  const shownPage = Math.min(page, pages - 1);
   if (!jobs.length) return null;
   return <section className="wb-recent glass-panel" aria-labelledby="wb-recent-heading">
-    <h2 id="wb-recent-heading"><Clock size={22}/>最近的转换</h2>
-    <ul>{jobs.map(job => {
+    <h2 id="wb-recent-heading"><Clock size={22}/>最近的转换<small className="wb-recent-count">{jobs.length} 首</small></h2>
+    <ul>{jobs.slice(shownPage * RECENT_PAGE, shownPage * RECENT_PAGE + RECENT_PAGE).map(job => {
       const stateLabel = STATE_LABEL[job.state] || job.state;
       const modelLabel = transcriberName(job);
       const mode = versionInfo(job) ? `${modelLabel} · ${versionInfo(job).name}` : modelLabel;
@@ -545,6 +552,11 @@ function RecentJobs({jobs, current, currentSourceJob, onOpen}) {
         </span>
       </button></li>;
     })}</ul>
+    {pages > 1 && <nav className="wb-recent-pager" aria-label="最近的转换分页">
+      <button type="button" onClick={() => setPage(shownPage - 1)} disabled={shownPage === 0} aria-label="上一页"><CaretLeft size={14} weight="bold"/></button>
+      <span aria-live="polite">第 {shownPage + 1} / {pages} 页</span>
+      <button type="button" onClick={() => setPage(shownPage + 1)} disabled={shownPage >= pages - 1} aria-label="下一页"><CaretRight size={14} weight="bold"/></button>
+    </nav>}
   </section>;
 }
 
@@ -886,6 +898,7 @@ export default function Workbench({hash}) {
             {video && !jobId && <OptionsCard health={health} instrument={instrument} setInstrument={setInstrument} device={device} setDevice={setDevice} transcriber={transcriber} setTranscriber={setTranscriber} dettatoInput={dettatoInput} setDettatoInput={setDettatoInput} arranger={arranger} setArranger={setArranger}
               relayKey={relayKey} setRelayKey={setRelayKey} onStart={start} starting={starting} disabled={!video.allowed || !!offline}/>}
             {!result && job && <Progress job={job} onCancel={cancel}/>}
+            {result && <Summary key={`summary-${result.job.id}`} result={{...result, ...shown, tab: editedTab}}/>}
             {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { activeId.current = null; listening.current = {}; readyScores.current.clear(); setGroup(null); setJob(null); setJobId(null); setHashQuietly(isUpload(video) ? 'upload=' + video.upload_id : 'url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
             {!video && !jobId && !videoState.busy && <section className="wb-start-panel glass-panel" aria-labelledby="wb-start-title">
               <div className="section-heading wb-start-head"><h2 id="wb-start-title"><Guitar size={28} weight="duotone"/>从一首喜欢的歌开始</h2>
@@ -901,7 +914,7 @@ export default function Workbench({hash}) {
               </div>
             </section>}
           </div>
-          <aside className="wb-side"><RecentJobs jobs={[...recent].filter(item => !item.dettato_source_job).sort((a, b) => Number(isActiveJob(b)) - Number(isActiveJob(a))).slice(0, 8)} current={jobId} currentSourceJob={job?.dettato_source_job} onOpen={openJob}/></aside>
+          <aside className="wb-side"><RecentJobs jobs={[...recent].filter(item => !item.dettato_source_job).sort((a, b) => Number(isActiveJob(b)) - Number(isActiveJob(a)))} current={jobId} currentSourceJob={job?.dettato_source_job} onOpen={openJob}/></aside>
         </div>
         {!result && group && <section className="wb-tab glass-panel"><h2><Guitar size={24}/>吉他谱对比</h2>{comparison}</section>}
         {!result && <VersionSwitcher job={job} jobs={recent} onOpen={openJob}/>}
@@ -922,7 +935,6 @@ export default function Workbench({hash}) {
               initialListening={listening.current} onListeningChange={rememberListening}/>
           </section>
           <VersionSwitcher job={job} jobs={result.versions || recent} onOpen={openJob}/>
-          <Summary result={{...result, ...shown, tab: editedTab}}/>
           <Downloads job={result.job} files={result.files}/>
         </div>}
       </div>
