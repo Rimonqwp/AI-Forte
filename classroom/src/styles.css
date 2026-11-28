@@ -206,3 +206,22 @@ html::-webkit-scrollbar-corner{background:#fff1e4}
 
 /* Give the score filters and results breathing room below the banner. */
 .score-search-page .results-shell{margin-top:4px}
+
+/* Top-right toast below the navigation bar, styled by importance. */
+.toast{position:fixed;top:66px;right:max(var(--page-gutter),calc((100% - var(--page-max-width)) / 2));bottom:auto;left:auto;transform:none;z-index:100;max-width:min(380px,calc(100vw - 2 * var(--page-gutter)));padding:12px 16px;border-radius:14px;border:1px solid #ebc6ad;border-left-width:4px;background:#fffcf6;color:#57271d;box-shadow:0 8px 26px #79452524;display:flex;align-items:center;gap:10px;font-size:13px;line-height:1.5;white-space:normal}
+.toast svg{flex-shrink:0;color:#c97b5d}
+.toast--success{background:#f3f7ee;border-color:#bfd2ac;border-left-color:#68894c;color:#364b25}
+.toast--success svg{color:#5d8141}
+.toast--warning{background:#fff7e6;border-color:#e8c47a;border-left-color:#d4882a;color:#694312}
+.toast--warning svg{color:#c9791a}
+.toast--error{background:#fff1ee;border-color:#e6a194;border-left-color:#d14d3b;color:#7a2519}
+.toast--error svg{color:#cf4332}
+:root[data-theme=dark] .toast{background:#343035;border-color:#655249;border-left-color:#c97b5d;color:#eedbca;box-shadow:0 10px 28px #0000004d}
+:root[data-theme=dark] .toast--success{background:#2d372a;border-color:#566d4a;border-left-color:#88b068;color:#dcead0}
+:root[data-theme=dark] .toast--success svg{color:#98c477}
+:root[data-theme=dark] .toast--warning{background:#3b3224;border-color:#7d6234;border-left-color:#e0a243;color:#f4dfc0}
+:root[data-theme=dark] .toast--warning svg{color:#ebb254}
+:root[data-theme=dark] .toast--error{background:#3d2927;border-color:#81473f;border-left-color:#e56b5b;color:#f7d9d4}
+:root[data-theme=dark] .toast--error svg{color:#ef7b6c}
+@media(max-width:900px){.toast{top:82px}}
+@media(max-width:600px){.toast{top:80px;right:var(--page-gutter);max-width:calc(100vw - 2 * var(--page-gutter));padding:11px 14px;font-size:12px}}

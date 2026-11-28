@@ -38,14 +38,21 @@ export function App({ userName = '音乐同学', managedRoute = false }) {
   const [query,setQuery]=useState(''); const [search,setSearch]=useState(''); const [filter,setFilter]=useState('全部');
   const [tab,setTab]=useState('推荐'); const [saved,setSaved]=useCloudState('favorites',[]); const [liked,setLiked]=useCloudState('likes',[]);
   const [modal,setModal]=useState(null); const [menu,setMenu]=useState(null); const [checkins,setCheckins]=useCloudState('checkins',[]); const checkedIn=checkins.includes(localDay()); const setCheckedIn=()=>setCheckins(days=>[...new Set([...days,localDay()])].slice(-1000));
-  const [toast,setToast]=useState(''); const [completed,setCompleted]=useCloudState('completed',[]);
+  const [toast,setToast]=useState(null); const [completed,setCompleted]=useCloudState('completed',[]);
   const [playing,setPlaying]=useState(false); const [tempo,setTempo]=useState(80); const [progress,setProgress]=useState(0);
   const dialog=useRef(null); const audio=useRef(null); const audioNodes=useRef([]); const timer=useRef(null); const toastTimer=useRef(null);
   const [mobileNav,setMobileNav]=useState(false);
   const modalPresence = useMotionPresence(!!modal);
   useEffect(()=>modalPresence.present ? lockPageScroll() : undefined,[modalPresence.present]);
-  const notify=(message)=>{setToast(tr(message));clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),3000);};
-  useEffect(()=>{let last=0;const failed=()=>{if(Date.now()-last>10000){last=Date.now();notify('云端暂不可用，改动保留在本机，联网后重试。');}};window.addEventListener('puyadao:sync-error',failed);return()=>window.removeEventListener('puyadao:sync-error',failed);},[]);
+  const [pageHash,setPageHash]=useState(window.location.hash);
+  useEffect(()=>{if(managedRoute)return;const update=()=>{setPageHash(window.location.hash);window.scrollTo({top:0});};window.addEventListener('hashchange',update);return()=>window.removeEventListener('hashchange',update);},[managedRoute]);
+  const isSearchPage=pageHash.startsWith('#scores');
+  const resultTerm=new URLSearchParams(pageHash.split('?')[1]||'').get('q')||'';
+  const showResults=(text='周杰伦')=>{setMenu(null);setMobileNav(false);window.location.hash='scores?q='+encodeURIComponent(text);if(!managedRoute)window.scrollTo({top:0});};
+  const showHome=()=>{window.location.hash='';window.scrollTo({top:0,behavior:'smooth'});};
+  const allSongs=[...songs,...searchSongs.filter(song=>!songs.some(item=>item.id===song.id))];
+  const notify=(message,tone='info')=>{setToast({message:tr(message),tone});clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(null),3000);};
+  useEffect(()=>{let last=0;const failed=()=>{if(Date.now()-last>10000){last=Date.now();notify('云端暂不可用，改动保留在本机，联网后重试。','warning');}};window.addEventListener('puyadao:sync-error',failed);return()=>window.removeEventListener('puyadao:sync-error',failed);},[]);
   const stopAudio=()=>{audioNodes.current.forEach(n=>{try{n.stop();}catch{}});audioNodes.current=[];clearInterval(timer.current);setPlaying(false);setProgress(0);};
   const closeModal=()=>{stopAudio();setModal(null);};
   const open=(value)=>{
@@ -64,15 +71,15 @@ export function App({ userName = '音乐同学', managedRoute = false }) {
   };
   useEffect(()=>{ const handle=e=>{if(e.key==='Escape'){closeModal();setMenu(null);}}; window.addEventListener('keydown',handle);return()=>{window.removeEventListener('keydown',handle);clearInterval(timer.current);clearTimeout(toastTimer.current);audio.current?.close();};},[]);
   useEffect(()=>{if(!modal)return; const previous=document.activeElement, closingRoot=dialog.current;dialog.current?.focus();const trap=e=>{if(e.key!=='Tab')return;const controls=[...dialog.current.querySelectorAll('button,a[href],input,textarea,select,[tabindex="0"]')].filter(el=>!el.disabled&&el.offsetParent!==null);const first=controls[0],last=controls.at(-1);if(e.shiftKey&&(document.activeElement===first||document.activeElement===dialog.current)){e.preventDefault();last?.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus();}};document.addEventListener('keydown',trap);return()=>{document.removeEventListener('keydown',trap);restoreOverlayFocus(previous,closingRoot);};},[modal]);
-  const scrollTo=(id)=>{document.getElementById(id)?.scrollIntoView({behavior:'smooth',block:'start'});setMenu(null);setMobileNav(false);};
-  const find=(text)=>{if(!text.trim())setSearchReset(value=>value+1);setQuery(text);setSearch(text.trim());setFilter('全部');window.location.hash='scores?q='+encodeURIComponent(text.trim());};
+  const scrollTo=(id)=>{document.getElementById(isSearchPage&&id==='community'?'search-community':id)?.scrollIntoView({behavior:'smooth',block:'start'});setMenu(null);setMobileNav(false);};
+  const find=(text)=>{if(!text.trim())setSearchReset(value=>value+1);setQuery(text);setSearch(text.trim());setFilter('全部');showResults(text.trim());};
   useEffect(() => {
     const navigate = ({ detail: { action, value } }) => {
       if (action === 'scores') { find(value ?? '周杰伦'); return; }
       window.location.hash = '';
       if (action === 'home') { setSearch(''); setQuery(''); setFilter('全部'); window.scrollTo({top:0}); }
       else if (action === 'open') open(value);
-      else if (action === 'checkin') { setCheckedIn(true); notify(checkedIn ? '今天已经打卡啦，明天继续！' : '打卡成功！今天也离音乐更近了一步。'); }
+      else if (action === 'checkin') { setCheckedIn(true); notify(checkedIn ? '今天已经打卡啦，明天继续！' : '打卡成功！今天也离音乐更近了一步。', checkedIn ? 'info' : 'success'); }
       else if (action === 'community') requestAnimationFrame(() => document.getElementById('community')?.scrollIntoView({behavior:'smooth',block:'start'}));
     };
     window.addEventListener('classroom:login-navigation', navigate);
@@ -109,10 +116,10 @@ export function App({ userName = '音乐同学', managedRoute = false }) {
       onHome={()=>{window.location.hash='';window.scrollTo({top:0,behavior:'smooth'});setSearch('');setQuery('');setFilter('全部');}}
       onResults={text=>find(text??'周杰伦')} onCommunity={()=>scrollTo('community')} onOpen={open}
       checkedIn={checkedIn} savedCount={saved.length}
-      onCheckIn={()=>{setCheckedIn(true);notify(checkedIn?'今天已经打卡啦，明天继续！':'打卡成功！今天也离音乐更近了一步。');}}/>
+      onCheckIn={()=>{setCheckedIn(true);notify(checkedIn?'今天已经打卡啦，明天继续！':'打卡成功！今天也离音乐更近了一步。',checkedIn?'info':'success');}}/>
     </PageHeader>
     {!managedRoute&&window.location.hash.startsWith('#scores')&&<SearchBanner term={query} locationHash={window.location.hash} songs={songs} onSearch={find} onLink={openWorkbench}/>}
-    <main>
+    {isSearchPage?<SearchResults term={resultTerm} onSearch={showResults} saved={saved} onSave={toggleSaved} onOpen={open} liked={liked} onLike={id=>setLiked(previous=>previous.includes(id)?previous.filter(item=>item!==id):[...previous,id])} extraSongs={songs}/>:<main>
       <section className="hero" aria-label={tr("音乐学习与乐谱搜索")}>
         <div className="hero-art-frame"><img className="hero-art" src={assets+'hero-classroom-v3.png'} alt={tr("阳光洒进音乐教室，戴耳机的女孩抱着尤克里里，身旁的小猫安静地睡着")}/></div>
         <div className="hero-content">
@@ -132,9 +139,9 @@ export function App({ userName = '音乐同学', managedRoute = false }) {
         </section>
         <HomeCommunity category={tab} onCategoryChange={setTab} onOpen={open} dialogOpen={!!modal}/>
       </div>
-    </main>
+    </main>}
     <ClassroomFooter onOpen={open} onScores={()=>scrollTo('scores')} onCommunity={category=>{scrollTo('community');if(category)setTab(category);}}/>
-    {toast&&<div className="toast" role="status"><CheckCircle size={22} weight="duotone"/>{toast}</div>}
+    {toast&&<div className={`toast toast--${toast.tone||'info'}`} role={toast.tone==='error'||toast.tone==='warning'?'alert':'status'}><CheckCircle size={20} weight="duotone"/>{toast.message}</div>}
     <MotionPresence show={!!modal} preset="dialog">{modal&&<MotionSwap motionKey={modal.type} preset="dialog" onReady={()=>dialog.current?.focus({preventScroll:true})}><div className="modal-backdrop" onClick={e=>{if(e.target===e.currentTarget)closeModal();}}><section className={'modal modal-'+modal.type} ref={dialog} tabIndex={-1} role="dialog" aria-modal="true" aria-labelledby="modal-title"><button className="close-modal icon-button" aria-label={tr("关闭弹窗")} onClick={closeModal}><X size={24}/></button>
       {['preview','practice','post'].includes(modal.type)&&<><span className="eyebrow"><MusicNotes size={17}/>{tr(" PUYA ISLAND · 一起享受音乐")}</span><h2 id="modal-title">{modal.type==='post'?modal.post.title:modal.song.title}<small>{modal.type==='practice'?'跟着乐谱，慢慢弹好每一个音':modal.type==='post'?'作品欣赏 · 练习伴奏试听':'乐谱预览'}</small></h2><img className="practice-score" src={assets+`score-${modal.song.id}.png`} alt={`${modal.song.title}乐谱预览`}/><div className="practice-info"><span><Instrument name={modal.song.instrument} size={18}/>{tr(modal.song.instrument)}</span><span>{modal.song.key}</span><Rating level={modal.song.level}/></div><label className="tempo-label">{tr("练习速度 ")}<b>{tempo} BPM</b><input type="range" min="40" max="160" value={tempo} onChange={e=>{stopAudio();setTempo(Number(e.target.value));}}/></label><progress max="100" value={progress} aria-label={tr("试听进度")}/><div className="modal-actions"><button className="outline-button" onClick={()=>{toggleSaved(modal.song.id);}}><Heart size={18} weight={saved.includes(modal.song.id)?'fill':'regular'}/>{saved.includes(modal.song.id)?'已收藏':'收藏乐谱'}</button><button className="coral-button" onClick={play}>{playing?<Pause size={19} weight="fill"/>:<Play size={19} weight="fill"/>}{playing?'暂停试听':modal.song.id==='star'?'播放小星星旋律':'播放练习音阶'}</button>{modal.type==='preview'&&<button className="outline-button" onClick={()=>open({...modal,type:'practice'})}>{tr("开始练习")}<CaretRight size={16}/></button>}</div><p className="modal-footnote">{modal.song.id==='star'?'用熟悉的旋律练习识谱，按自己的节奏来。':'插画乐谱为设计演示素材，音阶试听用于练习节拍。'}</p></>}
       {modal.type==='lesson'&&<><span className="eyebrow"><GraduationCap size={19}/>{tr(" 每一点进步，都值得被听见")}</span><h2 id="modal-title">{tr(lessonTitle)}</h2><p className="modal-intro">{tr("从一个音符开始，让今天成为你的音乐第一天。")}</p><div className="lesson-list">{lessonSteps.map((step,i)=><button key={step} className={completed.includes(step)?'complete':''} onClick={()=>setCompleted(s=>s.includes(step)?s.filter(x=>x!==step):[...s,step])}><span className="lesson-number">{completed.includes(step)?<Check size={22}/>:String(i+1).padStart(2,'0')}</span><span><strong>{tr(step)}</strong><small>{tr(i===0?'认识基础知识 · 5 分钟':i===1?'动手试一试 · 8 分钟':'完成一次小练习 · 10 分钟')}</small></span><CheckCircle size={23} weight={completed.includes(step)?'fill':'regular'}/></button>)}</div><button className="coral-button wide-button" onClick={()=>open({type:'practice',song:songs[0]})}><Play size={18}/>{tr("用《小星星》开始练习")}</button></>}
