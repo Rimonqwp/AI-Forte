@@ -95,7 +95,7 @@ export function ClassroomApp() {
       <div className="classroom-route" inert={overlayPresence.present?true:undefined}>{content}</div>
     </MotionSwap>
     <MotionPresence show={!!overlayId}>{overlayId&&<SongDetail key={`overlay-${overlayId.id}-${overlayId.versionId || 'list'}`} song={songCatalog.find(song=>song.id===overlayId.id)||songCatalog[0]} modal initialVersionId={overlayId.versionId} returnLabel={routeKey==='home'?'返回首页':'返回搜索结果'} onClose={()=>setOverlayId(null)}/>}</MotionPresence>
-    {toast&&<div className={`toast toast--${toast.tone||'info'}`} role={toast.tone==='error'||toast.tone==='warning'?'alert':'status'}>{toast.tone==='error'||toast.tone==='warning'?<Warning size={20} weight="duotone"/>:<CheckCircle size={20} weight="duotone"/>}{toast.message}</div>}
+    <MotionPresence show={!!toast} preset="toast">{toast&&<div className={`toast toast--${toast.tone||'info'}`} role={toast.tone==='error'||toast.tone==='warning'?'alert':'status'}>{toast.tone==='error'||toast.tone==='warning'?<Warning size={20} weight="duotone"/>:<CheckCircle size={20} weight="duotone"/>}{toast.message}</div>}</MotionPresence>
   </PageLayout>;
 }
 

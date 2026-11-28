@@ -41,9 +41,9 @@ export function useMotionSurface(preset) {
   return surfaceProps(useContext(MotionContext) || 'enter', preset);
 }
 
-export function MotionPresence({ show, preset = 'menu', children }) {
+export function MotionPresence({ show, preset = 'menu', duration, children }) {
   const parentPhase = useContext(MotionContext);
-  const { present, phase: ownPhase } = useMotionPresence(!!show);
+  const { present, phase: ownPhase } = useMotionPresence(!!show, duration ?? (preset === 'toast' ? 220 : 160));
   const phase = parentPhase === 'exit' ? 'exit' : ownPhase;
   const last = useRef(children);
   useLayoutEffect(() => { if (show) last.current = children; }, [show, children]);
