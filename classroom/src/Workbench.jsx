@@ -546,16 +546,35 @@ const isActiveJob = job => job.state === 'running' || job.state === 'queued';
 
 const RECENT_PAGE = 6;
 function RecentJobs({jobs, current, currentSourceJob, onOpen}) {
-  const pages = Math.max(1, Math.ceil(jobs.length / RECENT_PAGE));
+  const list = useRef(null);
+  // On desktop the panel matches the main column's height, so each page holds exactly the rows that fit:
+  // no half-hidden entries and no empty gap above the pager. Stacked layouts keep the fixed page size.
+  const [pageSize, setPageSize] = useState(RECENT_PAGE);
+  useEffect(() => {
+    const element = list.current;
+    if (!element || typeof ResizeObserver === 'undefined') return undefined;
+    const measure = () => {
+      const style = getComputedStyle(element);
+      const row = element.firstElementChild?.getBoundingClientRect().height;
+      if (style.overflowY !== 'auto' || !row) { setPageSize(RECENT_PAGE); return; }
+      const gap = parseFloat(style.rowGap) || 0;
+      setPageSize(Math.max(1, Math.floor((element.clientHeight + gap) / (row + gap))));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [jobs.length > 0]);
+  const pages = Math.max(1, Math.ceil(jobs.length / pageSize));
   const openIndex = jobs.findIndex(job => job.id === current || (currentSourceJob && job.id === currentSourceJob));
-  const [page, setPage] = useState(() => Math.max(0, Math.floor(openIndex / RECENT_PAGE)));
-  // Opening another song shows the page it is on; the list shrinking never leaves an empty page.
-  useEffect(() => { if (openIndex >= 0) setPage(Math.floor(openIndex / RECENT_PAGE)); }, [current, currentSourceJob]);
+  const [page, setPage] = useState(() => Math.max(0, Math.floor(openIndex / pageSize)));
+  // Opening another song (or a resize changing the page size) shows the page it is on; the list shrinking never leaves an empty page.
+  useEffect(() => { if (openIndex >= 0) setPage(Math.floor(openIndex / pageSize)); }, [current, currentSourceJob, pageSize]);
   const shownPage = Math.min(page, pages - 1);
   if (!jobs.length) return null;
   return <section className="wb-recent glass-panel" aria-labelledby="wb-recent-heading">
     <h2 id="wb-recent-heading"><Clock size={22}/>最近的转换<small className="wb-recent-count">{jobs.length} 首</small></h2>
-    <ul>{jobs.slice(shownPage * RECENT_PAGE, shownPage * RECENT_PAGE + RECENT_PAGE).map(job => {
+    <ul ref={list}>{jobs.slice(shownPage * pageSize, shownPage * pageSize + pageSize).map(job => {
       const stateLabel = STATE_LABEL[job.state] || job.state;
       const modelLabel = transcriberName(job);
       const mode = versionInfo(job) ? `${modelLabel} · ${versionInfo(job).name}` : modelLabel;

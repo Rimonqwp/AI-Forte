@@ -286,7 +286,8 @@
 
 /* ---- Recent conversions: six per page, newest first, with a small pager ---- */
 .wb-shell .wb-recent > h2 small.wb-recent-count { margin-left: auto; padding: 1px 9px; border-radius: 999px; background: #fbeee4; color: #a3806f; font-size: 11px; font-weight: 600; }
-.wb-recent-pager { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; min-height: 0; padding-top: 10px; border-top: 1px dashed #efd3c1; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+/* flex/height reset: the site-wide header `nav` rule (flex: 1; height: 100%) must not stretch this pager. */
+.wb-recent-pager { flex: none; height: auto; display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 10px; min-height: 0; padding-top: 10px; border-top: 1px dashed #efd3c1; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .wb-recent-pager button { display: grid; place-items: center; width: 28px; height: 28px; border: 1px solid #efd3c1; border-radius: 50%; background: #fffefb; color: #a5513b; transition: background .15s, border-color .15s; }
 .wb-recent-pager button:hover:not(:disabled) { background: #fff0e6; border-color: #e99d7f; }
 .wb-recent-pager button:disabled { opacity: .4; cursor: not-allowed; }
