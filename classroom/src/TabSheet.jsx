@@ -65,7 +65,30 @@ export function tabClock(tab) {
   return {time, step};
 }
 
-export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishment, editor}) {
+// The score pane scrolls by whole rows. `glide` eases scrollTop with one animation frame per paint,
+// so following the playhead reads as one continuous movement instead of a jump.
+const glides = new WeakMap();
+function glide(pane, top) {
+  cancelAnimationFrame(glides.get(pane));
+  const from = pane.scrollTop, to = Math.max(0, Math.min(top, pane.scrollHeight - pane.clientHeight));
+  if (Math.abs(to - from) < 1) return;
+  if (window.matchMedia('(prefers-reduced-motion: reduce)').matches || document.documentElement.dataset.reducedMotion === 'true') { pane.scrollTop = to; return; }
+  const duration = Math.min(520, 260 + Math.abs(to - from) * 0.4), started = performance.now();
+  const ease = t => t < .5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+  const frame = now => {
+    const t = Math.min(1, (now - started) / duration);
+    pane.scrollTop = from + (to - from) * ease(t);
+    if (t < 1) glides.set(pane, requestAnimationFrame(frame));
+  };
+  glides.set(pane, requestAnimationFrame(frame));
+}
+const rowTops = pane => {
+  const rows = [...pane.querySelectorAll(':scope > .tab-row')];
+  const first = rows[0]?.offsetTop || 0;
+  return rows.map(row => ({row, top: row.offsetTop - first, height: row.offsetHeight}));
+};
+
+export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishment, editor, visibleRows}) {
   const host = useRef(null);
   const perRow = useBarsPerRow(host);
   const [playing, setPlaying] = useState(false);
@@ -316,6 +339,19 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
     if (!inside) setRange(null);
     cueAt(bar, inside ? endBar : null);
   };
+  // A double click moves the playhead to the beat under the pointer instead of the start of the bar.
+  const clickTimer = useRef(null);
+  useEffect(() => () => clearTimeout(clickTimer.current), []);
+  const seekWithin = (event, bar) => {
+    const box = event.currentTarget.getBoundingClientRect();
+    const offset = Math.max(0, Math.min(15, Math.floor((event.clientX - box.left) / box.width * 16)));
+    const step = bar * 16 + offset;
+    const inside = range && bar >= rangeStart && bar <= endBar;
+    if (!inside) setRange(null);
+    setCue(bar);
+    if (playback.current) playFrom(step, inside ? endBar : null);
+    else { setCursor(step); setPlayError(''); }
+  };
   const togglePlayback = () => {
     if (playback.current) stop();
     else if (!pending) playFrom(cursor ?? startBar * 16, endBar);
@@ -337,10 +373,42 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
       + (cueBar === first ? '' : ` · 从第 ${cueBar + 1} 小节播放`);
   const cursorBar = cursor === null ? -1 : Math.floor(cursor / 16);
   const dragging = !!draft;
+  // While playing, the current row stays within the first three visible rows: reaching the fourth glides
+  // the score up one row so it becomes the third. Seeking above the view brings that row to the top.
   useEffect(() => {
     if (!playing || dragging || cursorBar < 0) return;
-    host.current?.querySelector(`[data-bar="${cursorBar}"]`)?.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+    const pane = host.current?.querySelector('.tab-rows');
+    const bar = pane?.querySelector(`[data-bar="${cursorBar}"]`);
+    if (!pane || !bar) return;
+    if (pane.scrollHeight <= pane.clientHeight + 1) {
+      bar.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+      return;
+    }
+    const tops = rowTops(pane), current = tops.findIndex(item => item.row.contains(bar));
+    if (current < 0) return;
+    const shown = Math.max(0, tops.findIndex(item => item.top + item.height / 2 > pane.scrollTop));
+    if (current > shown + 2) glide(pane, tops[Math.max(0, current - 2)].top);
+    else if (current < shown) glide(pane, tops[current].top);
   }, [cursorBar, playing, dragging]);
+  // A fixed number of whole rows fits the pane; it is measured, since lyrics and chords change row heights.
+  useEffect(() => {
+    const pane = host.current?.querySelector('.tab-rows');
+    if (!visibleRows || !pane) return undefined;
+    const fit = () => {
+      const tops = rowTops(pane);
+      if (tops.length <= visibleRows) { pane.style.maxHeight = ''; pane.style.overflowY = ''; return; }
+      const style = getComputedStyle(pane);
+      const last = tops[visibleRows - 1];
+      const height = last.top + last.height + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom) + parseFloat(style.borderTopWidth) + parseFloat(style.borderBottomWidth);
+      pane.style.maxHeight = `${Math.round(Math.min(height, window.innerHeight - 96))}px`;
+      pane.style.overflowY = 'auto';
+    };
+    fit();
+    const observer = new ResizeObserver(fit);
+    observer.observe(pane);
+    window.addEventListener('resize', fit);
+    return () => { observer.disconnect(); window.removeEventListener('resize', fit); };
+  }, [visibleRows, perRow, tab]);
 
   const canEdit = !!editor && !singalong;
   const editable = editing && canEdit;
@@ -558,7 +626,15 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
           className={`tab-bar${playing && bar === cursorBar ? ' is-playing' : ''}${bar === cueBar ? ' is-start' : ''}`}
           {...(editable ? {role: 'group', onClick: event => pickInBar(event, bar)} : {
             type: 'button', 'aria-pressed': inRange, 'data-in-range': inRange || undefined,
-            onClick: event => event.shiftKey ? selectRange(Math.min(startBar, bar), Math.max(startBar, bar)) : moveToBar(bar),
+            onClick: event => {
+              if (event.shiftKey) { selectRange(Math.min(startBar, bar), Math.max(startBar, bar)); return; }
+              if (event.detail > 1) return;
+              clearTimeout(clickTimer.current);
+              // While playing, wait briefly so a double click does not first restart the bar.
+              if (playback.current && event.detail === 1) clickTimer.current = setTimeout(() => moveToBar(bar), 220);
+              else moveToBar(bar);
+            },
+            onDoubleClick: event => { clearTimeout(clickTimer.current); seekWithin(event, bar); },
           })}
           aria-current={bar === cueBar ? 'step' : undefined}
           aria-label={`第 ${bar + 1} 小节，和弦 ${chordNames[bar * 2] || ''} ${chordNames[bar * 2 + 1] || ''} ${(sectionsByBar.get(bar) || []).map(sectionLabel).join('、')}`.trim()}>
