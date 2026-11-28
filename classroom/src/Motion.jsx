@@ -61,7 +61,7 @@ export function MotionSwap({ motionKey, motionOrder = 0, preset = 'page', childr
   const incoming = React.Children.only(elements.length === 1 ? elements[0] : children);
   const parentPhase = useContext(MotionContext);
   const reduced = useReducedMotion();
-  const [displayed, setDisplayed] = useState({ key: motionKey, order: motionOrder, direction: 1 });
+  const [displayed, setDisplayed] = useState({ key: motionKey, order: motionOrder, direction: 1, from: null });
   const last = useRef(incoming);
   const readyKey = useRef(Symbol());
   const exitingKey = useRef(null);
@@ -76,11 +76,11 @@ export function MotionSwap({ motionKey, motionOrder = 0, preset = 'page', childr
   }, [changing, displayed.key]);
   useLayoutEffect(() => {
     if (!changing) return;
-    const next = { key: motionKey, order: motionOrder, direction };
+    const next = { key: motionKey, order: motionOrder, direction, from: displayed.key };
     if (reduced) { setDisplayed(next); return; }
     const timer = window.setTimeout(() => setDisplayed(next), exitDuration);
     return () => window.clearTimeout(timer);
-  }, [changing, motionKey, motionOrder, direction, reduced, exitDuration]);
+  }, [changing, displayed.key, motionKey, motionOrder, direction, reduced, exitDuration]);
   useLayoutEffect(() => {
     if (!changing) {
       last.current = incoming;
@@ -89,9 +89,13 @@ export function MotionSwap({ motionKey, motionOrder = 0, preset = 'page', childr
   }, [changing, children, motionKey, onReady]);
   const child = changing ? last.current : incoming;
   const phase = parentPhase === 'exit' || changing ? 'exit' : 'enter';
+  const routeFrom = changing ? displayed.key : displayed.from;
+  const routeTo = changing ? motionKey : displayed.key;
+  const heroSwap = (routeFrom === 'transcribe' || routeTo === 'transcribe') && routeFrom !== routeTo;
   const routeProps = preset === 'route' ? {
     'data-route-direction': direction === 1 ? 'forward' : 'backward',
     'data-route-cancelled': cancelled ? 'true' : undefined,
+    'data-hero-swap': heroSwap ? 'true' : undefined,
     style: { ...child.props.style, '--route-direction': direction },
   } : {};
   return <MotionContext.Provider value={phase}>{React.cloneElement(child, { ...surfaceProps(phase, preset), ...routeProps, key: displayed.key })}</MotionContext.Provider>;
