@@ -1,4 +1,4 @@
-.tab-sheet { --tab-top: 38px; --tab-gap: 15px; --tab-lyrics: 0px; --tab-paper: #fffdf8; --tab-line: #d9bfae; --tab-hover: #fff3e9; --tab-selection: #fff0e6; --tab-selection-edge: #e7b8a1; --tab-playing: #f5c5ae; --tab-playing-line: #bd8f79; color: var(--ink); }
+.tab-sheet { --tab-top: 38px; --tab-gap: 15px; --tab-lyrics: 0px; --tab-paper: #fffdf8; --tab-line: #d9bfae; --tab-hover: #fff3e9; --tab-selection: #fff0e6; --tab-selection-edge: #e7b8a1; --tab-playing: #fde4d7; --tab-playing-line: #d6b09d; color: var(--ink); }
 .tab-sheet.has-lyrics { --tab-lyrics: 24px; }
 .tab-sheet.has-strums { --tab-top: 50px; }
 .tab-sheet.has-sections { --tab-top: 58px; }
@@ -84,7 +84,7 @@
   .tab-note { font-size: 11px; }
 }
 
-[data-theme=dark] .tab-sheet { --tab-paper: #2b2629; --tab-line: #6b5548; --tab-hover: #3a3033; --tab-selection: #534541; --tab-selection-edge: #8d6d60; --tab-playing: #5a3025; --tab-playing-line: #94705e; }
+[data-theme=dark] .tab-sheet { --tab-paper: #2b2629; --tab-line: #6b5548; --tab-hover: #3a3033; --tab-selection: #534541; --tab-selection-edge: #8d6d60; --tab-playing: #48322d; --tab-playing-line: #84675a; }
 [data-theme=dark] .tab-rows { border-color: #4d3e37; }
 [data-theme=dark] .tab-legend, [data-theme=dark] .tab-tool, [data-theme=dark] .tab-source { background: #2b2629; border-color: #5a4840; color: #e6cdb8; }
 [data-theme=dark] .role-melody { color: #f6dcc6; }
