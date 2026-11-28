@@ -75,7 +75,7 @@ export function ClassroomApp() {
   const [overlayId,setOverlayId]=useState(null);
   const [toast,setToast]=useState(null);
   const toastTimer=useRef(null);
-  useEffect(()=>{const update=()=>{setHash(window.location.hash);setOverlayId(null);};const open=event=>setOverlayId({id:event.detail.id,versionId:event.detail.versionId});const showToast=event=>{const message=event.detail?.message;if(!message)return;setToast({message,tone:event.detail?.tone||'status'});clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(null),3000);};window.addEventListener('hashchange',update);window.addEventListener('classroom:open-song',open);window.addEventListener('classroom:toast',showToast);return()=>{window.removeEventListener('hashchange',update);window.removeEventListener('classroom:open-song',open);window.removeEventListener('classroom:toast',showToast);clearTimeout(toastTimer.current);};},[]);
+  useEffect(()=>{const update=()=>{setHash(window.location.hash);setOverlayId(null);};const open=event=>setOverlayId({id:event.detail.id,versionId:event.detail.versionId});const showToast=event=>{const message=event.detail?.message;if(!message)return;setToast({message,tone:event.detail?.tone||'info'});clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(null),3000);};window.addEventListener('hashchange',update);window.addEventListener('classroom:open-song',open);window.addEventListener('classroom:toast',showToast);return()=>{window.removeEventListener('hashchange',update);window.removeEventListener('classroom:open-song',open);window.removeEventListener('classroom:toast',showToast);clearTimeout(toastTimer.current);};},[]);
   const isDetail=hash.startsWith('#song?');
   const params=new URLSearchParams(hash.split('?')[1]);
   const isWorkbench=hash.startsWith('#workbench');
@@ -95,6 +95,7 @@ export function ClassroomApp() {
       <div className="classroom-route" inert={overlayPresence.present?true:undefined}>{content}</div>
     </MotionSwap>
     <MotionPresence show={!!overlayId}>{overlayId&&<SongDetail key={`overlay-${overlayId.id}-${overlayId.versionId || 'list'}`} song={songCatalog.find(song=>song.id===overlayId.id)||songCatalog[0]} modal initialVersionId={overlayId.versionId} returnLabel={routeKey==='home'?'返回首页':'返回搜索结果'} onClose={()=>setOverlayId(null)}/>}</MotionPresence>
+    {toast&&<div className={`toast toast--${toast.tone||'info'}`} role={toast.tone==='error'||toast.tone==='warning'?'alert':'status'}>{toast.tone==='error'||toast.tone==='warning'?<Warning size={20} weight="duotone"/>:<CheckCircle size={20} weight="duotone"/>}{toast.message}</div>}
   </PageLayout>;
 }
 

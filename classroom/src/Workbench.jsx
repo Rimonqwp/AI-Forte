@@ -532,7 +532,7 @@ export default function Workbench({hash}) {
       } catch (error) {
         if (!stopped) {
           if (error.status === 404) {
-            window.dispatchEvent(new CustomEvent('classroom:toast', {detail: {message: error.message || '任务不存在。', tone: 'warning'}}));
+            window.dispatchEvent(new CustomEvent('classroom:toast', {detail: {message: error.message || '任务不存在。', tone: 'error'}}));
             window.location.hash = '';
             return;
           }
