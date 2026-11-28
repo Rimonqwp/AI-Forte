@@ -9,5 +9,5 @@ export function useNotifications(user) {
   const uid = user && !user.isAnonymous ? user.uid : null;
   const store = uid ? notificationCenter.forUser(uid) : idle;
   const snapshot = useSyncExternalStore(store.subscribe, store.getSnapshot, store.getSnapshot);
-  return { ...snapshot, markRead: id => store.markRead?.(id), markAllRead: () => store.markAllRead?.(), dismiss: id => store.dismiss?.(id) };
+  return { ...snapshot, markRead: id => store.markRead?.(id), markAllRead: () => store.markAllRead?.(), dismiss: id => store.dismiss?.(id), dismissAll: () => store.dismissAll?.() };
 }

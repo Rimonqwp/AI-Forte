@@ -46,6 +46,19 @@ test('read and dismissed state is isolated per account and persisted', () => {
   assert.match(data.get('puyadao.notifications.alice'), /welcome/);
 });
 
+test('dismissAll clears all visible notifications while preserving future scheduled ones', () => {
+  const { center, data } = fixture([entry('welcome'), entry('future', { publishedAt: at + 60000 })]);
+  const alice = center.forUser('alice');
+  alice.push(entry('job-1', { publishedAt: at + 10 }));
+  assert.deepEqual(alice.getSnapshot().items.map(item => item.id), ['job-1', 'welcome']);
+  alice.dismissAll();
+  assert.equal(alice.getSnapshot().items.length, 0);
+  assert.equal(alice.getSnapshot().unread, 0);
+  assert.match(data.get('puyadao.notifications.alice'), /job-1/);
+  assert.match(data.get('puyadao.notifications.alice'), /welcome/);
+  assert.equal(center.forUser('bob').getSnapshot().items.length, 1);
+});
+
 test('pushed notifications dedupe by id, sort newest first and are capped', () => {
   const { center } = fixture([entry('welcome')], at + 100000);
   const alice = center.forUser('alice');
