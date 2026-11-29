@@ -1,6 +1,8 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
+  ArrowLeft,
+  ArrowRight,
   ArrowSquareOut,
   BookOpen,
   CheckCircle,
@@ -20,6 +22,7 @@ import {
   Prohibit,
   ShieldCheck,
   Sparkle,
+  TerminalWindow,
   Trash,
   UserCircle,
   Warning,
@@ -27,7 +30,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { lockPageScroll } from './overlay-lifecycle.js';
-import { deleteAdminJob, deleteAdminUser, updateAdminUser } from './admin-api.js';
+import { deleteAdminJob, deleteAdminUser, fetchAdminJobDetail, updateAdminUser } from './admin-api.js';
 import { cloudStoreFor } from './cloud-stores.js';
 import { cacheKey } from './account-data.js';
 import { loginHistory } from './login-history-store.js';
@@ -129,21 +132,21 @@ function jobThumbnail(job, fullJob, pubSong) {
   return '';
 }
 
-function Thumb({ src, FallbackIcon = MusicNotes }) {
+function Thumb({ src, FallbackIcon = MusicNotes, className = 'aum-thumb' }) {
   const [broken, setBroken] = useState(false);
   useEffect(() => {
     setBroken(false);
   }, [src]);
   if (!src || broken) {
     return (
-      <span className="aum-thumb is-blank" aria-hidden="true">
-        <FallbackIcon size={16} />
+      <span className={`${className} is-blank`} aria-hidden="true">
+        <FallbackIcon size={18} />
       </span>
     );
   }
   return (
     <img
-      className="aum-thumb"
+      className={className}
       src={src}
       alt=""
       onError={event => {
@@ -189,6 +192,13 @@ export function AdminUserDetailModal({
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [confirmDeleteJobId, setConfirmDeleteJobId] = useState('');
 
+  // Job card detail inspector state
+  const [selectedJobGroupKey, setSelectedJobGroupKey] = useState('');
+  const [selectedRunId, setSelectedRunId] = useState('');
+  const [runDetail, setRunDetail] = useState(null);
+  const [runDetailLoading, setRunDetailLoading] = useState(false);
+  const [runDetailError, setRunDetailError] = useState('');
+
   const isCurrentUser = Boolean(currentUid && user.uid === currentUid);
   const isProtected = Boolean(user.built_in_admin || isCurrentUser);
 
@@ -212,7 +222,35 @@ export function AdminUserDetailModal({
     setConfirmDeleteAccount(false);
     setDeleteConfirmText('');
     setConfirmDeleteJobId('');
+    setSelectedJobGroupKey('');
+    setSelectedRunId('');
+    setRunDetail(null);
+    setRunDetailError('');
   }, [user.uid]);
+
+  useEffect(() => {
+    if (!selectedRunId) {
+      setRunDetail(null);
+      setRunDetailError('');
+      return undefined;
+    }
+    let cancelled = false;
+    setRunDetailLoading(true);
+    setRunDetailError('');
+    fetchAdminJobDetail(selectedRunId)
+      .then(res => {
+        if (!cancelled) setRunDetail(res);
+      })
+      .catch(err => {
+        if (!cancelled) setRunDetailError(err.message || '加载任务详情失败。');
+      })
+      .finally(() => {
+        if (!cancelled) setRunDetailLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedRunId]);
 
   useEffect(() => {
     const unlock = lockPageScroll();
@@ -390,6 +428,39 @@ export function AdminUserDetailModal({
     };
   }, [user.songs, user.jobs, userActivity.savedArrangements, userActivity.practiced, songMap, versionMap, fullJobMap]);
 
+  const groupedJobCards = useMemo(() => {
+    const groups = new Map();
+    for (const item of unifiedScores.jobs) {
+      const fullJob = fullJobMap.get(item.jobId);
+      const videoId = fullJob?.video?.video_id || fullJob?.comparison_parent || item.jobId;
+      const groupKey = videoId || item.jobId;
+      const existing = groups.get(groupKey);
+      if (existing) {
+        existing.runs.push(item);
+      } else {
+        groups.set(groupKey, { groupKey, runs: [item] });
+      }
+    }
+    const rank = item => (item.published ? 4 : item.state === 'done' ? 3 : item.state === 'running' ? 2 : item.state === 'queued' ? 1 : 0);
+    return [...groups.values()].map(({ groupKey, runs }) => {
+      const sorted = [...runs].sort((a, b) => rank(b) - rank(a) || String(b.time).localeCompare(String(a.time)));
+      const primary = sorted[0];
+      const latestTime = sorted.reduce((acc, r) => (String(r.time) > String(acc) ? r.time : acc), primary.time);
+      return {
+        groupKey,
+        primary,
+        runs: sorted,
+        published: sorted.some(r => r.published),
+        latestTime,
+      };
+    });
+  }, [unifiedScores.jobs, fullJobMap]);
+
+  const activeJobGroup = useMemo(
+    () => groupedJobCards.find(g => g.groupKey === selectedJobGroupKey) || null,
+    [groupedJobCards, selectedJobGroupKey],
+  );
+
   const totalFavoritesCount =
     userActivity.scoreFavorites.length +
     userActivity.videoFavs.length +
@@ -486,6 +557,14 @@ export function AdminUserDetailModal({
     try {
       await deleteAdminJob(jobId);
       setConfirmDeleteJobId('');
+      if (selectedRunId === jobId) {
+        const remaining = activeJobGroup?.runs.filter(r => r.jobId !== jobId) || [];
+        if (remaining.length) setSelectedRunId(remaining[0].jobId);
+        else {
+          setSelectedJobGroupKey('');
+          setSelectedRunId('');
+        }
+      }
       await onRefresh(true);
       showMessage('ok', `已删除转换任务 ${jobId}。`);
     } catch (err) {
@@ -1230,88 +1309,339 @@ export function AdminUserDetailModal({
 
                 {(scoreFilter === 'all' || scoreFilter === 'jobs' || scoreFilter === 'drafts') && (
                   <div className="aum-card">
-                    <div className="aum-card-head">
-                      <h4>
-                        <Waveform size={16} weight="duotone" />
-                        {scoreFilter === 'drafts'
-                          ? `未发布的工作台制作（${unifiedScores.drafts.length}）`
-                          : `工作台制作任务（${unifiedScores.jobs.length}）`}
-                      </h4>
-                    </div>
-                    {(scoreFilter === 'drafts' ? unifiedScores.drafts : unifiedScores.jobs).length ? (
-                      <div className="aum-list">
-                        {(scoreFilter === 'drafts' ? unifiedScores.drafts : unifiedScores.jobs).map(item => (
-                          <div key={item.key} className="aum-row-wrap">
-                            <div className="aum-row">
-                              <div className="aum-media-row">
-                                <Thumb src={item.cover} FallbackIcon={Waveform} />
-                                <div className="aum-row-main">
-                                  <div className="admin-chip-row">
-                                    <strong>{item.title}</strong>
-                                    <span className={`admin-badge ${item.published ? 'sage' : 'sand'}`}>
-                                      {item.published ? '已发布' : '未发布'}
-                                    </span>
-                                    <StateBadge state={item.state} />
-                                  </div>
-                                  <small>
-                                    {[item.artist, item.meta, item.bpm ? `${Math.round(item.bpm)} BPM` : '', item.keyName, formatDateTime(item.time)]
-                                      .filter(Boolean)
-                                      .join(' · ')}
-                                  </small>
+                    {activeJobGroup ? (
+                      <div className="aum-job-detail">
+                        <div className="aum-detail-topbar">
+                          <button
+                            type="button"
+                            className="admin-btn compact"
+                            onClick={() => {
+                              setSelectedJobGroupKey('');
+                              setSelectedRunId('');
+                              setConfirmDeleteJobId('');
+                            }}
+                          >
+                            <ArrowLeft size={14} />
+                            返回制作列表
+                          </button>
+
+                          <div className="aum-detail-title">
+                            <strong>{activeJobGroup.primary.title}</strong>
+                            {activeJobGroup.primary.artist && <small>{activeJobGroup.primary.artist}</small>}
+                          </div>
+
+                          <div className="admin-chip-row">
+                            {activeJobGroup.runs.find(r => r.songHash)?.songHash && (
+                              <button
+                                type="button"
+                                className="admin-btn compact"
+                                onClick={() => navigateAndClose(activeJobGroup.runs.find(r => r.songHash).songHash)}
+                              >
+                                <ArrowSquareOut size={13} />
+                                歌曲页
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="admin-btn primary compact"
+                              onClick={() => navigateAndClose(`workbench?job=${encodeURIComponent(selectedRunId || activeJobGroup.primary.jobId)}`)}
+                            >
+                              打开工作台
+                              <ArrowRight size={13} />
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="aum-run-tabs" role="tablist" aria-label="选择任务与模型版本">
+                          {activeJobGroup.runs.map(run => {
+                            const active = run.jobId === selectedRunId;
+                            return (
+                              <button
+                                key={run.jobId}
+                                type="button"
+                                role="tab"
+                                aria-selected={active}
+                                className={`aum-run-tab ${active ? 'is-active' : ''}`}
+                                onClick={() => {
+                                  setSelectedRunId(run.jobId);
+                                  setConfirmDeleteJobId('');
+                                }}
+                              >
+                                <span className={`aum-run-dot state-${run.state}`} aria-hidden="true" />
+                                <span>{run.meta || run.jobId}</span>
+                                <StateBadge state={run.state} />
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {(() => {
+                          const currentRun = activeJobGroup.runs.find(r => r.jobId === selectedRunId) || activeJobGroup.primary;
+                          const jobInfo = runDetail?.job;
+                          const embRuns = runDetail?.embellishments || [];
+                          return (
+                            <div className="aum-detail-body">
+                              <div className="aum-detail-actions-bar">
+                                <div className="admin-chip-row">
+                                  <span className="admin-mono">任务 ID: {currentRun.jobId}</span>
+                                  <span className={`admin-badge ${currentRun.published ? 'sage' : 'sand'}`}>
+                                    {currentRun.published ? '已发布到曲库' : '未发布'}
+                                  </span>
+                                  <StateBadge state={currentRun.state} />
                                 </div>
-                              </div>
-                              <div className="admin-chip-row">
-                                {item.songHash && (
-                                  <button type="button" className="admin-btn compact" onClick={() => navigateAndClose(item.songHash)}>
-                                    <ArrowSquareOut size={13} />
-                                    歌曲页
-                                  </button>
-                                )}
-                                <button type="button" className="admin-btn compact" onClick={() => navigateAndClose(item.navHash)}>
-                                  <ArrowSquareOut size={13} />
-                                  工作台
-                                </button>
                                 <button
                                   type="button"
-                                  className="aum-icon-btn is-danger"
-                                  title="删除此制作任务（按住 Shift 点击可直接删除）"
-                                  aria-label={`删除任务 ${item.title}`}
-                                  disabled={['running', 'queued'].includes(item.state) || busyAction === `del-job:${item.jobId}`}
+                                  className="admin-btn compact danger"
+                                  title="删除此任务（按住 Shift 点击可直接删除）"
+                                  disabled={['running', 'queued'].includes(currentRun.state) || busyAction === `del-job:${currentRun.jobId}`}
                                   onClick={event => {
                                     if (event.shiftKey) {
-                                      void handleDeleteJob(item.jobId);
+                                      void handleDeleteJob(currentRun.jobId);
                                       return;
                                     }
-                                    setConfirmDeleteJobId(confirmDeleteJobId === item.jobId ? '' : item.jobId);
+                                    setConfirmDeleteJobId(confirmDeleteJobId === currentRun.jobId ? '' : currentRun.jobId);
                                   }}
                                 >
-                                  <Trash size={14} />
+                                  <Trash size={13} />
+                                  删除任务
                                 </button>
                               </div>
-                            </div>
-                            {confirmDeleteJobId === item.jobId && (
-                              <div className="aum-inline-confirm">
-                                <span>确认删除工作台任务「{item.title}」（{item.jobId}）及本地产物文件？</span>
-                                <div className="admin-chip-row">
-                                  <button type="button" className="admin-btn compact" onClick={() => setConfirmDeleteJobId('')}>
-                                    取消
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="admin-btn compact danger"
-                                    disabled={busyAction === `del-job:${item.jobId}`}
-                                    onClick={() => handleDeleteJob(item.jobId)}
-                                  >
-                                    {busyAction === `del-job:${item.jobId}` ? '删除中…' : '确认删除'}
-                                  </button>
+
+                              {confirmDeleteJobId === currentRun.jobId && (
+                                <div className="aum-inline-confirm">
+                                  <span>确认删除工作台任务「{currentRun.title}」（{currentRun.jobId}）及本地产物文件？</span>
+                                  <div className="admin-chip-row">
+                                    <button type="button" className="admin-btn compact" onClick={() => setConfirmDeleteJobId('')}>
+                                      取消
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="admin-btn compact danger"
+                                      disabled={busyAction === `del-job:${currentRun.jobId}`}
+                                      onClick={() => handleDeleteJob(currentRun.jobId)}
+                                    >
+                                      {busyAction === `del-job:${currentRun.jobId}` ? '删除中…' : '确认删除'}
+                                    </button>
+                                  </div>
                                 </div>
-                              </div>
-                            )}
-                          </div>
-                        ))}
+                              )}
+
+                              {runDetailLoading && <p className="aum-muted-note">正在加载任务与加花模型详情…</p>}
+                              {runDetailError && (
+                                <div className="aum-feedback is-error" style={{ margin: 0 }}>
+                                  <Warning size={15} weight="fill" />
+                                  <span>{runDetailError}</span>
+                                </div>
+                              )}
+
+                              {jobInfo && (
+                                <>
+                                  <div className="aum-detail-facts">
+                                    <div>
+                                      <span>转录模型</span>
+                                      <strong>
+                                        {jobInfo.transcriber_label}
+                                        {jobInfo.dettato_input_label ? ` · ${jobInfo.dettato_input_label}` : ''}
+                                      </strong>
+                                    </div>
+                                    <div>
+                                      <span>加花模型</span>
+                                      <strong>{jobInfo.arranger_label || '—'}</strong>
+                                    </div>
+                                    <div>
+                                      <span>执行设备</span>
+                                      <strong>{jobInfo.remote_device || jobInfo.device_label || '—'}</strong>
+                                    </div>
+                                    <div>
+                                      <span>处理耗时</span>
+                                      <strong>{jobInfo.elapsed_seconds != null ? `${jobInfo.elapsed_seconds} 秒` : '—'}</strong>
+                                    </div>
+                                    <div>
+                                      <span>乐理信息</span>
+                                      <strong>
+                                        {[
+                                          jobInfo.analysis?.bpm ? `${Math.round(jobInfo.analysis.bpm)} BPM` : '',
+                                          jobInfo.analysis?.key,
+                                          jobInfo.check?.capo ? `Capo ${jobInfo.check.capo}` : '',
+                                        ]
+                                          .filter(Boolean)
+                                          .join(' · ') || '—'}
+                                      </strong>
+                                    </div>
+                                    <div>
+                                      <span>音符与谱面</span>
+                                      <strong>
+                                        音符 {jobInfo.analysis?.raw_notes ?? '—'} · 事件 {jobInfo.check?.events ?? '—'} · 告警{' '}
+                                        {jobInfo.check?.problems_count ?? 0}
+                                      </strong>
+                                    </div>
+                                  </div>
+
+                                  {jobInfo.error && (
+                                    <div className="aum-inline-confirm is-strong">
+                                      <strong>失败原因</strong>
+                                      <p>{jobInfo.error}</p>
+                                    </div>
+                                  )}
+
+                                  {jobInfo.steps?.length > 0 && (
+                                    <div className="aum-detail-section">
+                                      <h5>处理步骤</h5>
+                                      <div className="aum-steps-grid">
+                                        {jobInfo.steps.map(step => (
+                                          <div key={step.id} className="aum-step-item">
+                                            <span>{step.label}</span>
+                                            <StateBadge state={step.state} />
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
+
+                                  <div className="aum-detail-section">
+                                    <h5>
+                                      <Sparkle size={14} weight="duotone" />
+                                      加花模型详情（{embRuns.length}）
+                                    </h5>
+                                    {embRuns.length ? (
+                                      <div className="aum-emb-list">
+                                        {embRuns.map(emb => (
+                                          <div key={emb.id} className="aum-emb-card">
+                                            <div className="aum-emb-head">
+                                              <div className="admin-chip-row">
+                                                <span className="admin-badge purple">{emb.model_label}</span>
+                                                <span className="admin-badge sand">版本：{emb.variant}</span>
+                                                <span className="admin-badge orange">
+                                                  保留 {emb.kept_count}/{emb.candidate_count ?? '—'}
+                                                  {emb.keep_ratio != null ? ` (${Math.round(emb.keep_ratio * 100)}%)` : ''}
+                                                </span>
+                                              </div>
+                                              {emb.usage?.total_tokens > 0 && (
+                                                <span className="admin-mono">
+                                                  {emb.usage.total_tokens.toLocaleString('zh-CN')} tokens（输入 {emb.usage.prompt_tokens} / 输出{' '}
+                                                  {emb.usage.completion_tokens}）
+                                                </span>
+                                              )}
+                                            </div>
+                                            {emb.summary && <p className="aum-emb-summary">{emb.summary}</p>}
+                                            {emb.error && <p className="aum-emb-err">错误：{emb.error}</p>}
+                                            {emb.sections?.length > 0 && (
+                                              <ul className="aum-emb-sections">
+                                                {emb.sections.map((sec, idx) => (
+                                                  <li key={idx}>
+                                                    <b>
+                                                      第 {sec.bars?.[0]}–{sec.bars?.[1]} 小节
+                                                    </b>
+                                                    <span>{sec.note}</span>
+                                                  </li>
+                                                ))}
+                                              </ul>
+                                            )}
+                                          </div>
+                                        ))}
+                                      </div>
+                                    ) : (
+                                      <p className="aum-muted-note">该任务暂无加花模型运行记录。</p>
+                                    )}
+                                  </div>
+
+                                  {runDetail?.log && (
+                                    <details className="aum-log-details">
+                                      <summary>
+                                        <TerminalWindow size={14} />
+                                        查看运行日志（最近 120 行）
+                                      </summary>
+                                      <pre className="aum-log-pre">{runDetail.log}</pre>
+                                    </details>
+                                  )}
+                                </>
+                              )}
+                            </div>
+                          );
+                        })()}
                       </div>
                     ) : (
-                      <p className="aum-muted-note">暂无符合条件的工作台制作记录。</p>
+                      <>
+                        <div className="aum-card-head">
+                          <h4>
+                            <Waveform size={16} weight="duotone" />
+                            {scoreFilter === 'drafts'
+                              ? `未发布的工作台制作（${groupedJobCards.filter(g => !g.published).length} 首 · ${unifiedScores.drafts.length} 项任务）`
+                              : `工作台制作任务（${groupedJobCards.length} 首 · ${unifiedScores.jobs.length} 项任务）`}
+                          </h4>
+                        </div>
+                        {(() => {
+                          const visibleGroups =
+                            scoreFilter === 'drafts' ? groupedJobCards.filter(g => !g.published) : groupedJobCards;
+                          if (!visibleGroups.length) {
+                            return <p className="aum-muted-note">暂无符合条件的工作台制作记录。</p>;
+                          }
+                          return (
+                            <div className="aum-score-grid">
+                              {visibleGroups.map(group => {
+                                const { primary, runs, published, latestTime, groupKey } = group;
+                                return (
+                                  <article
+                                    key={groupKey}
+                                    className="aum-score-card"
+                                    role="button"
+                                    tabIndex={0}
+                                    aria-label={`查看《${primary.title}》任务与加花模型详情`}
+                                    onClick={() => {
+                                      setSelectedJobGroupKey(groupKey);
+                                      setSelectedRunId(primary.jobId);
+                                      setConfirmDeleteJobId('');
+                                    }}
+                                    onKeyDown={event => {
+                                      if (event.key === 'Enter' || event.key === ' ') {
+                                        event.preventDefault();
+                                        setSelectedJobGroupKey(groupKey);
+                                        setSelectedRunId(primary.jobId);
+                                        setConfirmDeleteJobId('');
+                                      }
+                                    }}
+                                  >
+                                    <div className="aum-score-cover">
+                                      <Thumb src={primary.cover} FallbackIcon={Waveform} className="aum-score-cover-img" />
+                                      <div className="aum-score-badges">
+                                        <span className={`aum-cover-pill ${published ? 'is-pub' : ''}`}>
+                                          {published ? '已发布' : '未发布'}
+                                        </span>
+                                        {runs.length > 1 ? (
+                                          <span className="aum-cover-pill is-count">{runs.length} 个任务</span>
+                                        ) : (
+                                          <StateBadge state={primary.state} />
+                                        )}
+                                      </div>
+                                    </div>
+                                    <div className="aum-score-body">
+                                      <strong title={primary.title}>{primary.title}</strong>
+                                      <small title={primary.artist || '未知歌手'}>{primary.artist || '未知歌手'}</small>
+                                    </div>
+                                    <div className="aum-score-foot">
+                                      <span className="aum-score-time">
+                                        <Clock size={12} />
+                                        {formatShortDate(latestTime)}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="aum-score-action"
+                                        onClick={event => {
+                                          event.stopPropagation();
+                                          navigateAndClose(primary.navHash);
+                                        }}
+                                      >
+                                        打开工作台
+                                        <ArrowRight size={13} weight="bold" />
+                                      </button>
+                                    </div>
+                                  </article>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
+                      </>
                     )}
                   </div>
                 )}
