@@ -1,0 +1,438 @@
+"""Local workbench API: paste a YouTube link or upload a song file, transcribe here with MuScriptor, arrange, review.
+
+Run: python -m uvicorn workbench.main:app --host 127.0.0.1 --port 8010
+Listens on this machine only. Each embellishment model has its own relay key in .env (WORKBENCH_OPUS_KEY,
+WORKBENCH_GEMINI_KEY; WORKBENCH_RELAY_KEY is the fallback for both), or the page sends one for one job.
+Keys are never written to disk by this service or returned by it.
+"""
+import hashlib
+import importlib.util
+import os
+import uuid
+from contextlib import asynccontextmanager
+from pathlib import Path
+from typing import Literal
+
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, ConfigDict, Field
+from starlette.concurrency import run_in_threadpool
+
+from . import admin, jobs, media, remote
+from .embellish import MODEL, MODELS, EmbellishError
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+ENV = ROOT/'.env'
+
+
+def read_env(path=None):
+    """{name: value} from the plain KEY=VALUE lines of .env."""
+    try:
+        lines = (path or ENV).read_text(encoding='utf-8').splitlines()
+    except OSError:
+        return {}
+    pairs = (line.strip().partition('=') for line in lines)
+    return {name.strip(): value.strip().strip('"\'') for name, sep, value in pairs if sep and name and not name.startswith('#')}
+
+
+def load_env(path=None):
+    """Existing environment variables win."""
+    for name, value in read_env(path).items():
+        os.environ.setdefault(name, value)
+
+
+def relay_keys():
+    """{model: key or None}: the model's own key, else the shared WORKBENCH_RELAY_KEY. Read from .env at
+    every use, so a key saved there works without restarting; .env wins over the process environment."""
+    env = {**os.environ, **read_env()}
+    shared = env.get('WORKBENCH_RELAY_KEY') or env.get('HAPPYAPI_KEY') or None
+    return {model: env.get(info['key_env']) or shared for model, info in MODELS.items()}
+
+
+@asynccontextmanager
+async def lifespan(app):
+    load_env()
+    app.state.store = jobs.Store()
+    app.state.runner = jobs.Runner(app.state.store, relay_keys)
+    app.state.runner.recover()
+    yield
+
+
+app = FastAPI(title='谱芽岛转谱工作台', lifespan=lifespan)
+
+
+@app.middleware('http')
+async def private(request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault('Cache-Control', 'no-store')
+    return response
+
+
+@app.get('/api/workbench/health')
+def health():
+    keys = relay_keys()
+    return {'ok': True, 'weights': jobs.WEIGHTS.exists(), 'relay_key': any(keys.values()),
+            'arrangers': [{'id': k, 'label': v, 'default': k == MODEL, 'key': bool(keys.get(k)), 'key_env': MODELS.get(k, {}).get('key_env')}
+                          for k, v in jobs.ARRANGERS.items()],
+            'instruments': [{'id': k, 'label': v} for k, v in jobs.INSTRUMENTS.items()],
+            'transcriber': 'muscriptor-large', 'transcribers': jobs.TRANSCRIBERS, 'devices': devices()}
+
+
+def devices():
+    local_models = (['muscriptor-large'] if jobs.WEIGHTS.exists() else []) + (['dettato'] if importlib.util.find_spec('dettato') else [])
+    items = [{'id': 'mac', 'label': jobs.DEVICES['mac'], 'available': bool(local_models), 'default': True,
+              'transcribers': local_models, 'detail': 'MuScriptor 使用 Apple MPS，Dettato 使用 CPU'}]
+    for target in remote.TARGETS:
+        found = remote.find(target, wait=False)
+        if target in ('cloud', 'gcp') and not remote.config(target):
+            continue  # Offered only once WORKBENCH_CLOUD_SSH / WORKBENCH_GCP_JOB is set.
+        items.append({'id': target, 'label': jobs.DEVICES[target], 'available': found['available'], 'default': False,
+                      'detail': found['detail'], 'device': (found.get('device') or {}).get('name'),
+                      'transcribers': found.get('transcribers', ['muscriptor-large'])})
+    return items
+
+
+@app.get('/api/workbench/video')
+def video(url: str = Query(max_length=500)):
+    try:
+        info = media.fetch_info(url)
+    except media.MediaError as exc:
+        raise HTTPException(400, str(exc)) from None
+    info.pop('description', None)
+    return info
+
+
+@app.post('/api/workbench/uploads', status_code=201)
+async def upload(request: Request, filename: str = Query(min_length=1, max_length=255)):
+    """The raw file is the request body (no multipart), streamed to disk and hashed on the way."""
+    try:
+        media.check_upload_name(filename)
+    except media.MediaError as exc:
+        raise HTTPException(415, str(exc)) from None
+    declared = int(request.headers.get('content-length') or 0)
+    if declared > media.MAX_UPLOAD_BYTES:
+        raise HTTPException(413, f'文件超过 {media.MAX_UPLOAD_BYTES//1024//1024} MB。')
+    media.UPLOADS.mkdir(parents=True, exist_ok=True)
+    partial = media.UPLOADS/f'incoming-{uuid.uuid4().hex}.part'
+    digest, size = hashlib.sha256(), 0
+    try:
+        with partial.open('wb') as handle:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > media.MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, f'文件超过 {media.MAX_UPLOAD_BYTES//1024//1024} MB。')
+                digest.update(chunk)
+                handle.write(chunk)
+        if not size:
+            raise HTTPException(400, '上传的文件是空的。')
+        info = await run_in_threadpool(media.save_upload, partial, filename, digest.hexdigest(), size)
+    except media.MediaError as exc:
+        raise HTTPException(422, str(exc)) from None
+    finally:
+        partial.unlink(missing_ok=True)
+    info.pop('description', None)
+    return info
+
+
+@app.get('/api/workbench/uploads/{upload_id}')
+def read_upload(upload_id: str):
+    try:
+        info = media.upload_info(upload_id)
+    except media.MediaError as exc:
+        raise HTTPException(404, str(exc)) from None
+    info.pop('description', None)
+    return info
+
+
+@app.get('/api/workbench/uploads/{upload_id}/cover')
+def upload_cover(upload_id: str):
+    try:
+        path = media.upload_folder(upload_id)/'cover.jpg'
+    except media.MediaError:
+        raise HTTPException(404, '没有封面。') from None
+    if not path.is_file():
+        raise HTTPException(404, '没有封面。')
+    return FileResponse(path, media_type='image/jpeg')
+
+
+class JobRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    url: str | None = Field(default=None, max_length=500)
+    upload_id: str | None = Field(default=None, max_length=40)
+    instrument: str = 'guitar'
+    arranger: str = MODEL
+    device: str = 'mac'
+    model_review: bool = True
+    transcriber: Literal['muscriptor-large', 'dettato', 'both'] = 'muscriptor-large'
+    dettato_input: Literal['vocal', 'mix', 'mix-refined', 'vocal-refined'] = 'vocal'
+    relay_key: str | None = Field(default=None, max_length=300)
+    owner_uid: str | None = Field(default=None, max_length=128)
+    owner_name: str | None = Field(default=None, max_length=120)
+
+
+@app.post('/api/workbench/jobs', status_code=201)
+def create(body: JobRequest):
+    if body.instrument not in jobs.INSTRUMENTS:
+        raise HTTPException(422, '暂时只支持吉他指弹六线谱。')
+    if body.arranger not in jobs.ARRANGERS:
+        raise HTTPException(422, '不支持的加花模型。')
+    if body.device not in jobs.DEVICES:
+        raise HTTPException(422, '不支持的转录设备。')
+    selected = list(jobs.TRANSCRIBERS) if body.transcriber == 'both' else [body.transcriber]
+    if body.device in remote.TARGETS:
+        found = remote.find(body.device, max_age=0)
+        if not found['available']:
+            raise HTTPException(422, f"{remote.LABELS[body.device]}不可用：{found['detail']}")
+        if any(m not in found.get('transcribers', ['muscriptor-large']) for m in selected):
+            raise HTTPException(422, '所选设备未安装所需的转录模型。')
+    if not body.url and not body.upload_id:
+        raise HTTPException(422, '请先粘贴 YouTube 链接或上传音频文件。')
+    try:
+        info = media.upload_info(body.upload_id) if body.upload_id else media.fetch_info(body.url)
+    except media.MediaError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if not info['allowed']:
+        raise HTTPException(422, info['reason'] or '这个视频不能转换。')
+    job = jobs.new_job(app.state.store, info, {'instrument': body.instrument, 'arranger': body.arranger,
+                                               'transcriber': selected[0], 'device': body.device,
+                                               'model_review': body.model_review, 'dettato_input': body.dettato_input},
+                       owner_uid=body.owner_uid or None, owner_name=body.owner_name or None)
+    app.state.runner.submit(job['id'], body.relay_key)
+    if len(selected) == 2:
+        jobs.queue_model(app.state.runner, job, selected[1], body.relay_key)
+    if 'dettato' in selected:
+        for mode in jobs.DETTATO_INPUTS:
+            if mode != body.dettato_input:
+                jobs.queue_model(app.state.runner, job, 'dettato', body.relay_key, input_mode=mode)
+    return job
+
+
+@app.get('/api/workbench/jobs')
+def list_jobs(limit: int = Query(12, ge=1, le=200), owner_uid: str | None = Query(default=None, max_length=128)):
+    return {'items': app.state.store.list(limit, owner_uid=owner_uid)}
+
+
+def get_job(job_id):
+    try:
+        return app.state.store.get(job_id)
+    except KeyError:
+        raise HTTPException(404, '任务不存在。') from None
+
+
+@app.get('/api/workbench/jobs/{job_id}')
+def read(job_id: str):
+    job = get_job(job_id)
+    return dict(job, comparison=jobs.comparison(app.state.store, job))
+
+
+@app.get('/api/workbench/jobs/{job_id}/models')
+def model_states(job_id: str):
+    return jobs.comparison(app.state.store, get_job(job_id))
+
+
+@app.post('/api/workbench/jobs/{job_id}/models/{model}')
+def start_model(job_id: str, model: Literal['muscriptor-large', 'dettato']):
+    return jobs.queue_model(app.state.runner, get_job(job_id), model)
+
+
+@app.post('/api/workbench/jobs/{job_id}/dettato/{mode}')
+def dettato_edition(job_id: str, mode: Literal['vocal', 'mix', 'mix-refined', 'vocal-refined']):
+    return jobs.queue_model(app.state.runner, get_job(job_id), 'dettato', input_mode=mode)
+
+
+@app.get('/api/workbench/jobs/{job_id}/result')
+def read_result(job_id: str):
+    job = get_job(job_id)
+    if job['state'] != 'done':
+        raise HTTPException(409, '任务还没有完成。')
+    out = jobs.result(app.state.store, job_id)
+    out['embellishments'] = jobs.embellishment_options(app.state.store.folder(job_id), relay_keys())
+    return out
+
+
+@app.get('/api/workbench/jobs/{job_id}/embellishments/{variant}')
+def read_embellishment(job_id: str, variant: str):
+    if get_job(job_id)['state'] != 'done':
+        raise HTTPException(409, '任务还没有完成。')
+    out = jobs.embellishment_version(app.state.store.folder(job_id), variant)
+    if out is None:
+        raise HTTPException(404, '这个加花版本还没有生成。')
+    return out
+
+
+@app.post('/api/workbench/jobs/{job_id}/embellishments/{model}')
+def make_embellishment(job_id: str, model: str):
+    """Ask another arranging model to choose embellishments for this finished tab (one relay call, then cached)."""
+    job = get_job(job_id)
+    if job['state'] != 'done':
+        raise HTTPException(409, '任务还没有完成。')
+    if model not in MODELS:
+        raise HTTPException(404, '没有这个加花模型。')
+    try:
+        return jobs.embellish_with_model(app.state.store, job, model, relay_keys())
+    except jobs.EmbellishmentUnavailable as exc:
+        raise HTTPException(409, str(exc)) from None
+    except EmbellishError as exc:
+        raise HTTPException(502, str(exc)) from None
+
+
+@app.get('/api/workbench/jobs/{job_id}/accompaniment')
+def read_accompaniment(job_id: str, style: Literal['auto', 'strum', 'arpeggio'] = 'auto'):
+    if get_job(job_id)['state'] != 'done':
+        raise HTTPException(409, '任务还没有完成。')
+    tab = jobs.accompaniment_tab(app.state.store.folder(job_id), style)
+    if tab is None:
+        raise HTTPException(404, '找不到这份任务的六线谱。')
+    return tab
+
+
+class EditedNote(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    step: int = Field(ge=0, le=200_000)
+    string: int = Field(ge=1, le=6)
+    fret: int = Field(ge=0, le=24)
+    steps: int = Field(ge=1, le=64)
+    pitch: int | None = Field(default=None, ge=0, le=127)
+    role: Literal['melody', 'bass', 'fill', 'ornament']
+    source: str | None = Field(default=None, max_length=40)
+    tech: Literal['hammer', 'pull', 'slide', 'harmonic'] | None = None
+    vibrato: bool = False
+    strum: Literal['down', 'up'] | None = None
+    strum_order: int | None = Field(default=None, ge=0, le=5)
+    strum_steps: float | None = Field(default=None, gt=0, le=4)
+    manual: bool = True
+
+
+class TabEdits(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    remove: list[str] = Field(default_factory=list, max_length=20_000)
+    add: list[EditedNote] = Field(default_factory=list, max_length=20_000)
+
+
+def edit_folder(job_id, variant):
+    if get_job(job_id)['state'] != 'done':
+        raise HTTPException(409, '任务还没有完成。')
+    if not jobs.edit_variant_ok(variant):
+        raise HTTPException(404, '没有这个加花版本。')
+    return app.state.store.folder(job_id)
+
+
+@app.get('/api/workbench/jobs/{job_id}/edits/{variant}')
+def read_edits(job_id: str, variant: str):
+    return jobs.read_edits(edit_folder(job_id, variant), variant)
+
+
+@app.put('/api/workbench/jobs/{job_id}/edits/{variant}')
+def save_edits(job_id: str, variant: str, body: TabEdits):
+    folder = edit_folder(job_id, variant)
+    slots = [slot for slot in body.remove if slot.count(':') == 1 and all(part.isdigit() for part in slot.split(':'))]
+    if len(slots) != len(body.remove):
+        raise HTTPException(422, '删除的音符位置格式不对。')
+    taken = set()
+    for note in body.add:
+        if (note.step, note.string) in taken:
+            raise HTTPException(422, f'第 {note.step // 16 + 1} 小节同一根弦的同一位置有两个音。')
+        taken.add((note.step, note.string))
+    edits = {'remove': sorted(set(slots)), 'add': [note.model_dump() for note in sorted(body.add, key=lambda n: (n.step, n.string))]}
+    return jobs.save_edits(folder, variant, edits)
+
+
+@app.post('/api/workbench/jobs/{job_id}/cancel')
+def cancel(job_id: str):
+    job = get_job(job_id)
+    if job['state'] not in ('queued', 'running'):
+        raise HTTPException(409, '任务已经结束。')
+    app.state.runner.cancel(job_id)
+    return {'cancelling': True}
+
+
+class Published(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    song_id: str = Field(max_length=100)
+    arrangement_id: str = Field(max_length=100)
+
+
+@app.post('/api/workbench/jobs/{job_id}/published')
+def mark_published(job_id: str, body: Published):
+    get_job(job_id)
+    return app.state.store.update(job_id, lambda j: j.update(published=body.model_dump()))
+
+
+@app.get('/api/workbench/jobs/{job_id}/files/{name}')
+def file(job_id: str, name: str):
+    job = get_job(job_id)
+    if name not in jobs.FILES:
+        raise HTTPException(404, '文件不存在。')
+    path = app.state.store.folder(job_id)/jobs.FILES[name]
+    if not path.exists():
+        raise HTTPException(404, '文件还没有生成。')
+    filename = None if name in ('audio', 'thumbnail') else f'{jobs.transcriber(job)}-{job_id}-{path.name}'
+    return FileResponse(path, filename=filename)
+
+
+class AdminRoleRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    admin: bool
+
+
+class AdminUserUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    display_name: str | None = None
+    email: str | None = None
+    email_verified: bool | None = None
+    phone_number: str | None = None
+    photo_url: str | None = None
+    password: str | None = None
+    delete_password: bool | None = None
+    delete_provider: str | None = None
+    disabled: bool | None = None
+    level: int | None = None
+
+
+@app.get('/api/workbench/admin/me')
+def admin_me(request: Request):
+    claims = admin.verify_bearer(request)
+    email = (claims.get('email') or '').strip()
+    return {
+        'is_admin': admin.is_admin_claims(claims),
+        'uid': claims.get('uid') or claims.get('sub') or '',
+        'email': email,
+        'name': claims.get('name') or '',
+        'built_in_admin': email.lower() in admin.BUILT_IN_ADMINS,
+    }
+
+
+@app.get('/api/workbench/admin/overview')
+def admin_overview(refresh: bool = False, _claims: dict = Depends(admin.require_admin)):
+    return admin.build_overview(app.state.store, relay_keys, devices, force=refresh)
+
+
+@app.get('/api/workbench/admin/jobs/{job_id}/detail')
+def admin_job_detail(job_id: str, _claims: dict = Depends(admin.require_admin)):
+    return admin.read_job_detail(app.state.store, job_id)
+
+
+@app.delete('/api/workbench/admin/jobs/{job_id}')
+def admin_delete_job(job_id: str, _claims: dict = Depends(admin.require_admin)):
+    return admin.delete_workbench_job(app.state.store, job_id)
+
+
+@app.post('/api/workbench/admin/users/{uid}/role')
+def admin_set_role(uid: str, body: AdminRoleRequest, claims: dict = Depends(admin.require_admin)):
+    actor_uid = claims.get('uid') or claims.get('sub') or ''
+    return admin.set_user_admin_role(uid, body.admin, actor_uid)
+
+
+@app.patch('/api/workbench/admin/users/{uid}')
+def admin_update_user(uid: str, body: AdminUserUpdateRequest, claims: dict = Depends(admin.require_admin)):
+    actor_uid = claims.get('uid') or claims.get('sub') or ''
+    updates = body.model_dump(exclude_unset=True)
+    return admin.update_user_account(uid, updates, actor_uid)
+
+
+@app.delete('/api/workbench/admin/users/{uid}')
+def admin_delete_user(uid: str, claims: dict = Depends(admin.require_admin)):
+    actor_uid = claims.get('uid') or claims.get('sub') or ''
+    return admin.delete_user_account(uid, actor_uid)

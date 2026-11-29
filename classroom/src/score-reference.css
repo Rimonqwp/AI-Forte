@@ -1,10 +1,5 @@
 /* Reference artwork is kept in individual files. These overrides are scoped to
    the score library so the existing classroom home retains its own design. */
-@font-face {
-  font-family: ScoreBrush;
-  src: url('../public/assets/ma-shan-zheng.ttf') format('truetype');
-  font-display: swap;
-}
 .score-search-page {
   --search-ink: #63291e;
   --search-coral: #ff735e;
@@ -37,7 +32,7 @@
 .score-search-page .results-hero-content { top: 26px; }
 .score-search-page .results-title-row { margin-bottom: 12px; gap: 20px; }
 .score-search-page .results-title-row h1 {
-  font-family: ScoreBrush, 'Songti SC', serif;
+  font-family: var(--font-brush), 'Songti SC', serif;
   font-size: 39px;
   letter-spacing: 4px;
   line-height: 43px;
@@ -192,7 +187,9 @@
 
 /* The library now follows the original home introduction. Learning cards remain on home. */
 .score-search-page > .results-hero { display: none; }
-.library-home-hero { --classroom-art-height: 480px; height: var(--classroom-art-height); overflow: visible; }
+.library-home-hero { --classroom-art-height: 480px; height: calc(var(--hero-intro-height) + 12px); overflow: visible; isolation: auto; }
+.library-home-hero:has(.search-suggestions) { z-index: auto; }
+.library-home-hero .hero-content:has(.search-suggestions) { z-index: 5; }
 .library-home-hero .hero-art-frame { height: var(--classroom-art-height); }
 .library-home-hero .hero-art { height: calc(var(--classroom-art-height) + 16px); }
 @media (max-width: 900px) { .library-home-hero { --classroom-art-height: 520px; } }
@@ -208,14 +205,8 @@
   .score-search-page .sort-select { grid-column: 2; }
 }
 
-/* Keep only the requested sidebar filters, with star-only difficulty choices. */
-.score-search-page .results-sidebar { min-height: 0; }
-.score-search-page .filter-instrument,
-.score-search-page .filter-sort { display: none; }
-.score-search-page .filter-level .filter-options > button:not(:first-child) { font-size: 0; gap: 0; }
-.score-search-page .filter-key { border-bottom: 0; padding-bottom: 0; }
-@media (max-width: 760px) {
-  .score-search-page .filter-level { grid-column: 1 / -1; }
-}
+/* Remove the filter sidebar and give the score results the full content width. */
+.score-search-page .results-sidebar { display: none; }
+.score-search-page .results-shell { grid-template-columns: minmax(0, 1fr); }
 
 .score-search-page .results-community { display: none; }

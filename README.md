@@ -1,5 +1,32 @@
 # 弦迹 · YouTube 旋律转吉他谱
 
+## 谱芽岛转谱工作台（本机 MuScriptor + Claude Opus 5.5）
+
+在网站首页或曲库搜索框粘贴 YouTube 链接，会打开 `#workbench` 工作台：先显示视频信息，选择乐器（目前只有吉他指弹六线谱）和加花模型（默认 Claude Opus 5.5），然后在本机运行：
+
+1. yt-dlp 下载音频，转成 44.1 kHz WAV；
+2. MuScriptor large 在本机转录全部乐器（Apple MPS，约 3–10 分钟一首；首次会把 `models/muscriptor-large` 权重复制到本机硬盘缓存）；
+3. 从转录音符估计速度、小节起点和调性，按顺阶和弦编出旋律 + 低音 + 内声部，规则放入泛音、击勾滑、揉弦和乐句间装饰音；
+4. 把这些加花候选（只有音符、和弦和候选编号，不含音频或链接）经中转站 `https://happyapi.org/v1/chat/completions` 发给 `claude-opus-5-5` 挑选；模型只能保留或去掉候选，不能改音；
+5. 重新做可弹性检查，导出 GP5、MIDI（整体 / 旋律 / 伴奏）和文字谱，在页面上显示六线谱，可与原曲对照试听。
+
+检查无误后填写歌名、原唱、作词、作曲等信息并发布：歌曲、来源视频、编配作者、模型和完整六线谱写入曲库数据库，封面使用视频缩略图，之后可以在曲库搜索并在歌曲页面练习。发布需要登录正式账号。
+
+```sh
+./scripts/start_workbench.sh          # 首次运行会在 ~/Library/Caches/puyadao-workbench/venv 建立环境
+cd classroom && npm run dev            # Vite 把 /api/workbench 转到 127.0.0.1:8010
+```
+
+- 加花模型可选 Claude Opus 5.5（默认，`https://happyapi.org`）或 Gemini 4 Argon（`https://cn.happyapi.org`），两者用同一份提示和候选，结果可直接对比；地址可用 `.env` 的 `WORKBENCH_OPUS_ENDPOINT`、`WORKBENCH_GEMINI_ENDPOINT` 修改。不同密钥开通的模型不同，没开通时会注明并改用规则加花。
+- 转录设备可选本机 Mac 或局域网里的 RTX 4060 Ti 电脑。在那台 Windows 电脑上双击 `scripts\start_gpu_worker.bat`（可直接从共享文件夹 `\\192.168.50.4\...\FYP\scripts` 运行）：第一次会在 `%LOCALAPPDATA%\puyadao-workbench` 建立 CUDA 版 torch 环境（需 Python 3.11–3.14，推荐 3.12；显卡驱动需支持 CUDA 13.2）并把权重复制到本机硬盘，之后在 8011 端口启动转录服务，把地址和令牌写进 `.runtime/gpu-worker.json`，Mac 工作台从共享文件夹读到后就会显示这个选项。Windows 防火墙第一次询问时要允许 Python 在专用网络通信。若 Mac 读不到这个文件，把窗口里显示的 `WORKBENCH_GPU_URL`、`WORKBENCH_GPU_TOKEN` 写进 Mac 的 `.env`。选 4060 Ti 时音频经局域网上传，转好的音符、MIDI 和日志自动传回本机任务文件夹（另记 `transcription/remote.json`），那台电脑也在 `%LOCALAPPDATA%\puyadao-workbench\jobs` 留一份。
+- 也可以用租来的云 GPU（已在 AutoDL 的 RTX 5090 上配置）。服务器上的文件在系统盘的 `/root/puyadao`（AutoDL 保存镜像时只带系统盘，这样把镜像复制到新实例后代码、环境和权重都还在；第一台服务器用的是数据盘 `/root/autodl-tmp/puyadao`，也兼容）：`install.sh` 建立 CUDA 版 torch 环境，`start.sh` 在后台启动转录服务（只监听服务器自己的 127.0.0.1:8011，停了会自动重启），`autodl.sh` 复制为 `/etc/autodl.sh` 后，实例每次开机都自动运行 `start.sh`；脚本原件在 `scripts/cloud_worker/`。Mac 的 `.env` 写 `WORKBENCH_CLOUD_SSH=root@主机:端口`（多台服务器用逗号分隔，工作台用第一台连得上的）和 `WORKBENCH_CLOUD_KEY=~/.ssh/puyadao_cloud` 后，工作台会出现“云 GPU 服务器”选项：它自己用这把 SSH 钥匙打开隧道，经隧道读取服务器上的令牌，不对公网开放端口，令牌也不存在 Mac 上。云服务器按开机时间计费，用完请在控制台关机。
+- 也可以用 Google Cloud Run 的 RTX PRO 6000（按需启动，转完自动关机）。`scripts/deploy_muscriptor_gpu.py 项目ID --write-env`（默认新加坡 `asia-southeast1`）建立私有存储桶（权重放在 `models/`，每首歌的文件在 `jobs/` 下、7 天后自动删除）、只能访问这个桶的服务账号、镜像和 Cloud Run 任务 `muscriptor-gpu`（20 vCPU / 80 GiB / 1 张 RTX PRO 6000，不选跨可用区冗余），并在 `.env` 写入 `WORKBENCH_GCP_JOB`、`WORKBENCH_GCP_BUCKET`。工作台选“Google Cloud RTX PRO 6000”时，把音频上传到桶里，再为这首歌启动一次任务执行：GPU 实例只为它开机（等待分配和拉取镜像一般 1–4 分钟，容器启动前不计费），从桶里复制 float16 权重（2.7 GB，Cloud Run 读桶约 50 MB/s，约 1 分钟）、转录、把结果写回桶里后退出，计费随之停止；20 秒片段实测计费约 95 秒（约 0.1 美元），音符与 float32 权重完全相同；Mac 用 gcloud 当前登录的账号调用 Google 的接口，不另存密钥。新加坡每小时约 3.82 美元（GPU 1.58 + CPU 1.56 + 内存 0.69），爱荷华和荷兰约 3.19 美元，但从这里上传下载慢约一倍。容器代码在 `workbench/cloud_job.py` 和 `cloud/muscriptor_gpu/`。
+- 中转站密钥：每个加花模型各用一把，写在 `.env` 的 `WORKBENCH_OPUS_KEY=...`（Claude Opus 5.5）和 `WORKBENCH_GEMINI_KEY=...`（Gemini 4 Argon），改完重启工作台；`WORKBENCH_RELAY_KEY` 仍可作为两者共用的备选。某个模型没有密钥时，页面会让你只为这一次任务输入；密钥不写入任务记录，也不会经接口返回。没有密钥时保留全部规则加花，并在结果中注明。
+- 人声第二遍：伴奏和人声音区重叠时，MuScriptor 常把歌声标成钢琴、长笛或吉他（《你，好不好？》2,615 个音里只有 34 个人声，指弹主旋律几乎都取自钢琴伴奏）。所以整曲转完后再用 Demucs（htdemucs）分离人声，用同一个模型限定只输出人声转第二遍；这些音取代第一遍的人声，第一遍里与之同音高、起音相差 80 毫秒内的其它乐器音视为标错的歌声删除（`workbench/vocals.py`）。不限定乐器时模型在分离后的人声上也会把最后的副歌改叫吉他，所以必须限定。那首歌的六线谱主旋律由 29 个人声音、577 个钢琴音变为 413 个人声音、115 个钢琴音（钢琴只补没人唱的间奏）。Google Cloud 上多约 30 秒（分离 7 秒）；没装 Demucs 的环境跳过这一步并在 notes.json 里注明，`MUSCRIPTOR_VOCAL_PASS=0` 可关闭。之前转过的歌在没有人声第二遍时会重新转录一次。
+- 全部中间文件保存在 `.runtime/workbench/<任务ID>/`：原始音频、WAV、封面、MuScriptor 音符和 MIDI、节拍调性分析、规则全加花版、不加花版、最终版、模型请求与选择结果。同一视频再次转换会沿用已下载的音频和转录。
+- 曲库新表 `catalog_song_sources`、`catalog_scores` 需在部署数据服务前由管理员执行 `scripts/prepare_content_database.py --grant-role <服务账号角色>` 建立。本机试发布可运行 `scripts/dev_content_service.py`（SQLite，测试账号），再用 `PUYADAO_CONTENT_PROXY=http://127.0.0.1:8020 npm run dev`。
+- MuScriptor 权重为 CC BY-NC 4.0，仅限非商业用途；只转换你有权使用的音乐。速度、调性、和弦和旋律都是自动估计，可弹性检查是经验规则，未经真人试弹。
+
 ## 整曲分轨与指弹工作台（v2 试用）
 
 打开 [整曲工作台](http://127.0.0.1:8000/v2)。支持最长 10 分钟的整曲或 5–600 秒片段。四声部 `htdemucs_ft` 与六声部 `htdemucs_6s` 分别识别，人声、器乐和贝斯保留独立音符及来源；鼓仅用于节奏参考。按 30 秒核心区间、两侧各 3 秒上下文处理，检查点保存在私有 Cloud Storage。

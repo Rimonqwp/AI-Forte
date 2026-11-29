@@ -1,0 +1,53 @@
+.account-bindings{margin-top:20px}
+.binding-row{display:flex;gap:16px;align-items:center;padding:20px 0;border-top:1px solid #e5d2c2;font-size:15px;min-width:0}
+.binding-row>svg{color:#a9775b;flex-shrink:0;align-self:flex-start;margin-top:3px}
+.binding-row-main{display:grid;grid-template-columns:auto 1fr;gap:7px 20px;flex:1;min-width:0;align-items:center}
+.binding-row-main>strong{font-size:16px;font-weight:600}
+.binding-row-main>span{display:flex;align-items:center;gap:12px;flex-wrap:wrap;overflow-wrap:anywhere;min-width:0}
+.binding-row-main>small{grid-column:1/-1;font-size:12px;line-height:1.8;color:#85624e}
+.binding-muted{color:#85624e}.binding-verified{display:inline-flex;align-items:center;gap:4px;color:#61794e;font-size:12px}
+.binding-row-actions{display:flex;align-items:center;gap:16px;flex-shrink:0}
+.binding-outline{border:1px solid #b58d73;border-radius:7px;padding:8px 16px;min-height:42px;color:#854a31;font-size:14px;white-space:nowrap}
+.binding-outline:hover:not(:disabled){background:#f8eee3}
+.binding-link{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;color:#a45135;font-size:13px;text-underline-offset:3px}
+.binding-link:hover{text-decoration:underline}.binding-outline:disabled,.binding-link:disabled{opacity:.55;cursor:default}
+.binding-panel{border:0;background:#f8f0e6;padding:20px 24px;margin:0 0 18px 39px;border-radius:8px;min-width:0}
+.binding-panel>label{display:block;font-size:14px;font-weight:500;margin-bottom:10px}
+.binding-input-action{display:flex;gap:12px;min-width:0;align-items:center}
+.binding-input-action input{min-width:0;flex:1;width:100%;border:1px solid #b58d73;border-radius:7px;min-height:44px;padding:10px 12px;font:inherit;font-size:16px;color:#603d30;background:#fffcf7;box-sizing:border-box}
+.binding-input-action>button{border:1px solid #b58d73;border-radius:7px;padding:9px 16px;min-height:44px;color:#854a31;flex-shrink:0;font-size:13px;white-space:nowrap}
+.binding-input-action>button.binding-primary{background:#b96340;color:#fffaf4;border-color:#b96340}
+.binding-input-action button:disabled{opacity:.55;cursor:default}
+.binding-panel>p{font-size:12px;line-height:1.8;color:#85624e;margin:10px 0 0}
+.binding-panel-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:8px;flex-wrap:wrap}
+.binding-cancel{margin-top:8px}.binding-recaptcha:empty{display:none}.binding-recaptcha{margin:16px 0;min-height:78px}
+.binding-notice{color:#536a42;font-size:13px;line-height:1.8;margin:6px 0 12px 39px;overflow-wrap:anywhere}.binding-notice.is-error{color:#a33e2b}.binding-notice>button{display:block}
+@media(max-width:600px){.binding-row{gap:10px;flex-wrap:wrap;padding:18px 0}.binding-row-main{grid-template-columns:1fr;gap:5px}.binding-row-main>strong{font-size:15px}.binding-row-main>span{font-size:13px;gap:6px}.binding-row-main>small{font-size:11px}.binding-row-actions{gap:10px}.binding-outline{font-size:12px;padding:8px 10px;min-height:44px}.binding-row>.binding-outline,.binding-row-actions{margin-left:33px}.binding-panel{margin-left:0;padding:16px 12px}.binding-input-action{flex-wrap:wrap;gap:10px}.binding-input-action input{flex-basis:100%}.binding-input-action>button{margin-left:auto}.binding-panel>p{font-size:11px}.binding-notice{margin-left:0}.binding-recaptcha{max-width:100%;overflow:auto}}
+@media(max-width:600px){.binding-row{display:grid;grid-template-columns:23px minmax(0,1fr)}.binding-row>svg{grid-column:1}.binding-row-main{grid-column:2}.binding-row>.binding-outline,.binding-row>.binding-link,.binding-row-actions{grid-column:2;justify-self:end;margin-left:0}.settings-profile-content .profile-provider-line strong{flex:initial;min-width:0}}
+
+.binding-modal{box-sizing:border-box;width:min(560px,calc(100% - 32px));max-height:calc(100dvh - 40px);margin:auto;padding:0;border:1px solid #e5d2c2;border-radius:16px;background:#fffcf7;color:#603d30;box-shadow:0 24px 80px #57321e38;font-family:'PingFang SC','Microsoft YaHei',sans-serif;overflow:auto;overscroll-behavior:contain;text-align:left}
+.binding-modal::backdrop{background:#4d302b66}
+.binding-modal-header{position:sticky;top:0;z-index:1;display:flex;align-items:flex-start;justify-content:space-between;gap:20px;padding:24px 28px 20px;border-bottom:1px solid #e5d2c2;background:#fffcf7}
+.binding-modal-header h3{margin:0 0 8px;font:600 26px/1.4 'Songti SC','STSong',serif;letter-spacing:.5px}
+.binding-modal-header p{margin:0;color:#85624e;font-size:13px;line-height:1.8}
+.binding-modal-close{display:grid;place-items:center;flex-shrink:0;min-width:40px;min-height:40px;border:0;border-radius:8px;background:transparent;color:#85624e;cursor:pointer}
+.binding-modal-close:hover:not(:disabled){background:#f8eee3}
+.binding-modal .binding-panel{margin:0;padding:24px 28px 20px;background:transparent;border:0;border-radius:0;min-width:0}
+.binding-modal .binding-notice{margin:0;padding:0 28px 24px}
+.binding-modal .binding-cancel{min-height:44px;margin-top:14px}
+.binding-modal button{font-family:inherit;cursor:pointer}
+.binding-modal button:disabled{cursor:default}
+.binding-modal :is(button,input):focus-visible{outline:2px solid #ad5538;outline-offset:3px}
+@media(max-width:600px){.binding-modal{width:calc(100% - 24px);max-height:calc(100dvh - 24px);border-radius:13px}.binding-modal-header{padding:20px 20px 16px;gap:12px}.binding-modal-header h3{font-size:24px}.binding-modal .binding-panel{padding:20px}.binding-modal .binding-notice{padding:0 20px 20px}.binding-modal .binding-recaptcha{max-width:100%;overflow:auto}}
+
+.password-fields>input{display:block;box-sizing:border-box;width:100%;min-height:46px;border:1px solid #b58d73;border-radius:7px;padding:10px 12px;background:#fffcf7;color:#603d30;font:inherit;font-size:16px;margin-bottom:16px}
+.password-fields>label:not(.password-visibility){margin-top:16px}
+.password-fields>label:first-child{margin-top:0}
+.password-fields>.password-visibility{display:flex;align-items:center;gap:8px;font-size:13px;margin:16px 0;cursor:pointer}
+.password-visibility input{width:17px;height:17px;accent-color:#b96340}
+.password-fields>.password-error{color:#a33e2b;margin:12px 0}
+.password-submit{display:flex;align-items:center;justify-content:flex-end;gap:20px;margin-top:20px}
+.password-submit>.binding-primary{min-height:44px;border:1px solid #b96340;border-radius:8px;padding:10px 22px;background:#b96340;color:#fffaf4;font-size:14px}
+.password-submit>.binding-primary:disabled{opacity:.6}
+.password-reset{border-top:1px solid #e5d2c2;margin-top:24px;padding-top:16px}
+.password-reset p{font-size:12px;line-height:1.8;margin:0;color:#85624e}

@@ -1,3 +1,5 @@
+import { MotionPresence } from './Motion.jsx';
+import { useContentSearch } from './useContentSearch.js';
 import { tr, useLanguage } from './language.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { MagnifyingGlass, Fire, ClockCounterClockwise, MusicNotes, CaretRight, Trash, X, Link } from '@phosphor-icons/react';
@@ -36,7 +38,8 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
   const composing = useRef(false);
   const term = query.trim();
   const isLink = /^https?:\/\//i.test(term);
-  const results = isLink ? [] : songs.filter(song => matchesSong(song, term));
+  const search = useContentSearch(term, '全部', '综合推荐', 8, !!term && !isLink);
+  const results = !term || isLink ? [] : search.items;
 
   useEffect(() => {
     try { localStorage.setItem(historyKey, JSON.stringify(history)); } catch { /* Search still works when browser storage is unavailable. */ }
@@ -84,13 +87,13 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
 
   const submit = value => {
     const next = value.trim();
-    if (!next) {
-      setExpanded(true);
-      input.current?.focus();
-      return;
-    }
     setExpanded(false);
     setActiveIndex(-1);
+    if (!next) {
+      onQueryChange('');
+      onSearch('');
+      return;
+    }
     if (/^https?:\/\//i.test(next)) {
       onLink(next);
       return;
@@ -132,14 +135,14 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
           onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
           placeholder={tr("搜索歌曲、歌手、谱子，或粘贴音乐 URL...")} autoComplete="off" spellCheck={false}
           aria-label={tr("搜索歌曲或乐谱")} role="combobox" aria-autocomplete="list" aria-expanded={expanded}
-          aria-controls={expanded ? 'music-search-results' : undefined} aria-activedescendant={expanded && activeIndex >= 0 ? `music-search-option-${activeIndex}` : undefined}/>
+          aria-controls={expanded && term ? 'music-search-results' : undefined} aria-activedescendant={expanded && activeIndex >= 0 ? `music-search-option-${activeIndex}` : undefined}/>
         {query && <button type="button" className="search-clear" aria-label={tr("清空搜索内容")} onClick={() => {
           onQueryChange('');
           input.current?.focus();
         }}><X size={15}/></button>}
         <button className="coral-button" type="submit">{tr("搜索")}</button>
       </form>
-      {expanded && <div className="search-suggestions" aria-label={tr("搜索建议")}>
+      <MotionPresence show={expanded}>{expanded && <div className="search-suggestions" aria-label={tr("搜索建议")}>
         <section className="suggestion-section" aria-labelledby="popular-search-heading">
           <div className="suggestion-heading"><h3 id="popular-search-heading"><Fire size={17} weight="duotone"/>{tr("热门搜索")}</h3><button className="suggestion-close" aria-label={tr("关闭搜索建议")} onClick={() => setExpanded(false)}><X size={17}/></button></div>
           <div className="suggestion-chips popular-chips">{popularSearches.map((text, index) => <button key={text} onClick={() => submit(text)}><span>{index + 1}</span>{text}</button>)}</div>
@@ -154,8 +157,8 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
             input.current?.focus();
           }}><X size={12}/></button></span>)}</div> : <p className="search-history-empty">{tr("还没有搜索记录，搜一首喜欢的歌吧")}</p>}
         </section>
-        <section className="suggestion-section matching-section" aria-labelledby="matching-search-heading">
-          <div className="suggestion-heading"><h3 id="matching-search-heading"><MusicNotes size={17}/>{tr(term ? '匹配乐谱' : '推荐乐谱')}</h3><span className="match-count" role="status">{isLink ? tr('音乐链接') : `${results.length} ${tr('首乐谱')}`}</span></div>
+        {term && <section className="suggestion-section matching-section" aria-labelledby="matching-search-heading">
+          <div className="suggestion-heading"><h3 id="matching-search-heading"><MusicNotes size={17}/>{tr('匹配乐谱')}</h3><span className="match-count" role="status">{isLink ? tr('音乐链接') : search.loading ? tr('搜索中…') : `${search.total} ${tr('首乐谱')}`}</span></div>
           <div id="music-search-results" role="listbox" aria-labelledby="matching-search-heading">
             {results.map((song, index) => <button key={song.id} id={`music-search-option-${index}`} type="button" role="option" aria-selected={activeIndex === index}
               className={`search-result${activeIndex === index ? ' is-active' : ''}`} onClick={() => submit(song.title)}>
@@ -164,9 +167,10 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
               <CaretRight size={14}/>
             </button>)}
           </div>
-          {isLink ? <button className="search-link-action" onClick={() => submit(term)}><Link size={19}/><span>{tr("已识别音乐链接")}<small>{tr("继续前往旋律转谱工作台")}</small></span><CaretRight size={16}/></button> : !results.length && <p className="search-no-results" role="status">{tr("没有找到相关乐谱，试试其他歌曲名、歌手或乐器")}</p>}
-        </section>
-      </div>}
+          {isLink ? <button className="search-link-action" onClick={() => submit(term)}><Link size={19}/><span>{tr("已识别音乐链接")}<small>{tr("继续前往旋律转谱工作台")}</small></span><CaretRight size={16}/></button> : !search.loading && !search.error && !results.length && <p className="search-no-results" role="status">{tr("没有找到相关乐谱，试试其他歌曲名、歌手或乐器")}</p>}
+          {search.error && <p role="alert">{search.error}<button type="button" onClick={search.retry}>重试</button></p>}
+        </section>}
+      </div>}</MotionPresence>
     </div>
     <p className="search-help">{tr("支持歌曲名、歌手、乐器或粘贴音乐链接（如 YouTube / Bilibili 等）")}</p>
   </div>;

@@ -11,6 +11,18 @@ export function cacheKey(uid, key) { return `puyadao.cloud.${uid}.${key}`; }
 
 export function authErrorMessage(error) {
   const messages = {
+    'auth/email-already-in-use': '此邮箱已注册，请直接登录或找回密码。',
+    'auth/credential-already-in-use': '此邮箱已注册，请直接登录或找回密码。',
+    'auth/weak-password': '密码至少需要 6 位，请使用更安全的密码。',
+    'auth/password-does-not-meet-requirements': '密码不符合账号安全要求，请增加长度或加入大小写字母、数字和符号。',
+    'auth/session-changed': '账号状态已改变，请刷新页面后重试。',
+    'auth/already-signed-in': '你已登录，请先退出当前账号再注册新账号。',
+    'auth/invalid-credential': '邮箱或密码不正确，请检查后重试。',
+    'auth/wrong-password': '邮箱或密码不正确，请检查后重试。',
+    'auth/user-not-found': '邮箱或密码不正确，请检查后重试。',
+    'auth/invalid-email': '请输入有效的邮箱地址。',
+    'auth/too-many-requests': '操作次数过多，请稍后再试。',
+
     'auth/popup-closed-by-user': '登录窗口已关闭，你可以重新选择登录。',
     'auth/cancelled-popup-request': '请在已打开的登录窗口中继续。',
     'auth/popup-blocked': '浏览器阻止了登录窗口，请允许此网站弹出窗口后重试。',
