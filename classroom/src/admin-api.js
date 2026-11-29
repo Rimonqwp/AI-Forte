@@ -67,6 +67,25 @@ export async function setUserAdminRole(uid, isAdmin) {
   });
 }
 
+export async function updateAdminUser(uid, patch) {
+  return adminRequest(`/users/${encodeURIComponent(uid)}`, {
+    method: 'PATCH',
+    body: JSON.stringify(patch),
+  });
+}
+
+export async function deleteAdminUser(uid) {
+  return adminRequest(`/users/${encodeURIComponent(uid)}`, {
+    method: 'DELETE',
+  });
+}
+
+export async function deleteAdminJob(jobId) {
+  return adminRequest(`/jobs/${encodeURIComponent(jobId)}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function cancelWorkbenchJob(jobId) {
   const response = await fetch(`${workbenchBase}/jobs/${encodeURIComponent(jobId)}/cancel`, {
     method: 'POST',
