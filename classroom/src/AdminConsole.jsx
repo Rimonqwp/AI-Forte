@@ -1,5 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
 import {
   ArrowLeft,
   ArrowSquareOut,
@@ -32,14 +31,14 @@ import {
   Warning,
   WarningCircle,
   Waveform,
-  X,
   XCircle,
 } from '@phosphor-icons/react';
 import { ClassroomHeader } from './ClassroomHeader.jsx';
 import { PageHeader } from './PageLayout.jsx';
 import { useAccount } from './account-context.js';
 import { useCloudState, localDay } from './useCloudState.js';
-import { lockPageScroll } from './overlay-lifecycle.js';
+import { useCatalog } from './useCatalog.js';
+import { AdminUserDetailModal } from './AdminUserDetailModal.jsx';
 import {
   cancelWorkbenchJob,
   checkAdminAccess,
@@ -189,6 +188,7 @@ function notifyToast(message, tone = 'info') {
 
 export default function AdminConsole() {
   const account = useAccount();
+  const catalog = useCatalog();
   const [saved] = useCloudState('favorites', []);
   const [checkins, setCheckins] = useCloudState('checkins', []);
   const signedIn = Boolean(account.user && !account.user.isAnonymous);
@@ -238,18 +238,16 @@ export default function AdminConsole() {
     [data?.users, selectedUserUid],
   );
 
-  useEffect(() => {
-    if (!selectedUser) return undefined;
-    const unlock = lockPageScroll();
-    const onKeyDown = event => {
-      if (event.key === 'Escape') setSelectedUserUid(null);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => {
-      unlock();
-      window.removeEventListener('keydown', onKeyDown);
-    };
-  }, [selectedUser]);
+  const mergedCatalogSongs = useMemo(() => {
+    const map = new Map();
+    for (const s of catalog.songs || []) {
+      if (s?.id) map.set(s.id, s);
+    }
+    for (const s of data?.catalog?.songs || []) {
+      if (s?.id && !map.has(s.id)) map.set(s.id, s);
+    }
+    return [...map.values()];
+  }, [catalog.songs, data?.catalog?.songs]);
 
   const loadOverview = useCallback(async (force = false) => {
     setLoading(true);
@@ -996,6 +994,7 @@ export default function AdminConsole() {
                           <div className="admin-user-name-block">
                             <div className="admin-user-name-row">
                               <strong>{u.display_name || (u.is_anonymous ? '匿名访客' : '未设置昵称')}</strong>
+                              <span className="aum-level-pill is-sm">Lv.{u.level ?? 6}</span>
                               {u.is_admin && <span className="admin-badge coral">管理员</span>}
                               {u.built_in_admin && <span className="admin-badge purple">主管理员</span>}
                               {u.is_anonymous && <span className="admin-badge sand">匿名</span>}
@@ -1694,256 +1693,24 @@ export default function AdminConsole() {
           )}
         </div>
       </main>
-      {selectedUser &&
-        createPortal(
-          <div
-            className="admin-modal-backdrop"
-            role="presentation"
-            onPointerDown={event => {
-              if (event.target === event.currentTarget) setSelectedUserUid(null);
-            }}
-          >
-            <div className="admin-user-modal" role="dialog" aria-modal="true" aria-labelledby="admin-user-modal-title">
-              <div className="admin-user-modal-head">
-                <div className="admin-user-id">
-                  {selectedUser.photo_url ? (
-                    <img
-                      className="admin-avatar is-lg"
-                      src={selectedUser.photo_url}
-                      alt={`${selectedUser.display_name || selectedUser.email || selectedUser.uid} 头像`}
-                    />
-                  ) : (
-                    <div className="admin-avatar-fallback is-lg" aria-hidden="true">
-                      {(selectedUser.display_name || selectedUser.email || '访').slice(0, 1).toUpperCase()}
-                    </div>
-                  )}
-                  <div className="admin-user-name-block">
-                    <div className="admin-user-name-row">
-                      <h2 id="admin-user-modal-title">
-                        {selectedUser.display_name || (selectedUser.is_anonymous ? '匿名访客' : '未设置昵称')}
-                      </h2>
-                      {selectedUser.is_admin && <span className="admin-badge coral">管理员</span>}
-                      {selectedUser.built_in_admin && <span className="admin-badge purple">主管理员</span>}
-                      {selectedUser.is_anonymous && <span className="admin-badge sand">匿名</span>}
-                      {selectedUser.disabled && <span className="admin-badge danger">已禁用</span>}
-                    </div>
-                    <div className="admin-chip-row">
-                      <span className="admin-mono">UID: {selectedUser.uid}</span>
-                      <button
-                        type="button"
-                        className="admin-btn compact"
-                        onClick={() => copyText(selectedUser.uid)}
-                        title="复制 UID"
-                      >
-                        <Copy size={12} />
-                        复制
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="admin-user-modal-head-actions">
-                  {!selectedUser.is_anonymous && (
-                    <button
-                      type="button"
-                      className={`admin-btn compact ${selectedUser.is_admin ? 'danger' : 'primary'}`}
-                      disabled={
-                        roleBusyUid === selectedUser.uid ||
-                        (selectedUser.is_admin && (selectedUser.built_in_admin || selectedUser.uid === account.user?.uid))
-                      }
-                      title={
-                        selectedUser.is_admin && (selectedUser.built_in_admin || selectedUser.uid === account.user?.uid)
-                          ? '主管理员或当前登录管理员不可取消权限'
-                          : undefined
-                      }
-                      onClick={() => void handleToggleRole(selectedUser)}
-                    >
-                      <ShieldCheck size={14} />
-                      {roleBusyUid === selectedUser.uid
-                        ? '处理中…'
-                        : selectedUser.is_admin
-                          ? '取消管理员'
-                          : '设为管理员'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className="admin-modal-close"
-                    aria-label="关闭用户详情"
-                    onClick={() => setSelectedUserUid(null)}
-                  >
-                    <X size={18} />
-                  </button>
-                </div>
-              </div>
-
-              <div className="admin-user-modal-body">
-                <div className="admin-user-grid is-modal">
-                  <div className="admin-field">
-                    <span className="admin-field-label">
-                      <Envelope size={13} />
-                      邮箱与手机
-                    </span>
-                    <div className="admin-field-value">
-                      {selectedUser.email ? (
-                        <>
-                          <div>{selectedUser.email}</div>
-                          <div className="admin-chip-row" style={{ marginTop: 4 }}>
-                            <span className={`admin-badge ${selectedUser.email_verified ? 'sage' : 'sand'}`}>
-                              {selectedUser.email_verified ? '邮箱已验证' : '未验证'}
-                            </span>
-                          </div>
-                        </>
-                      ) : (
-                        <span>未绑定邮箱</span>
-                      )}
-                      {selectedUser.phone_number && (
-                        <div style={{ marginTop: 4, display: 'flex', alignItems: 'center', gap: 4 }}>
-                          <Phone size={12} />
-                          {selectedUser.phone_number}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="admin-field">
-                    <span className="admin-field-label">
-                      <LinkSimple size={13} />
-                      绑定方式
-                    </span>
-                    <div className="admin-chip-row">
-                      {selectedUser.providers?.length ? (
-                        selectedUser.providers.map((p, idx) => (
-                          <span key={`${p.provider_id}-${idx}`} className="admin-badge teal" title={p.raw_id || p.email}>
-                            {p.label}
-                          </span>
-                        ))
-                      ) : (
-                        <span className="admin-badge sand">{selectedUser.is_anonymous ? '匿名会话' : '无绑定方式'}</span>
-                      )}
-                    </div>
-                    {selectedUser.photo_url && (
-                      <div className="admin-mono" style={{ marginTop: 4 }} title={selectedUser.photo_url}>
-                        头像链接已关联
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="admin-field">
-                    <span className="admin-field-label">
-                      <Key size={13} />
-                      密码状态
-                    </span>
-                    <div className="admin-field-value">
-                      <span className={`admin-badge ${selectedUser.password?.has_password ? 'sage' : 'sand'}`}>
-                        {selectedUser.password?.has_password ? '已设置密码' : '未设置密码'}
-                      </span>
-                      <div style={{ marginTop: 4, fontSize: 11, color: 'var(--a-muted)' }}>
-                        {selectedUser.password?.label}
-                      </div>
-                      {selectedUser.password?.hash_preview && (
-                        <div className="admin-mono" style={{ marginTop: 2 }}>
-                          摘要：{selectedUser.password.hash_preview}
-                        </div>
-                      )}
-                    </div>
-                  </div>
-
-                  <div className="admin-field">
-                    <span className="admin-field-label">
-                      <Clock size={13} />
-                      账号活动与歌曲数
-                    </span>
-                    <div className="admin-field-value">
-                      <div>注册：{formatDateTime(selectedUser.created_at)}</div>
-                      <div>最近登录：{formatDateTime(selectedUser.last_login_at)}</div>
-                      <div className="admin-chip-row" style={{ marginTop: 4 }}>
-                        <span className="admin-badge orange">发布歌曲 {selectedUser.song_count}</span>
-                        <span className="admin-badge purple">转换任务 {selectedUser.job_count}</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="admin-user-expand">
-                  <div className="admin-sublist">
-                    <div className="admin-sublist-title">
-                      <MusicNotes size={14} />
-                      该用户关联歌曲（{selectedUser.song_count}）
-                    </div>
-                    {selectedUser.songs?.length ? (
-                      selectedUser.songs.map(song => (
-                        <div key={song.id} className="admin-subrow">
-                          <div>
-                            <strong>{song.title}</strong>
-                            <span style={{ marginLeft: 8, color: 'var(--a-muted)' }}>
-                              {song.artist} · {song.instrument || '吉他'} {song.key ? `· ${song.key}` : ''}
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            className="admin-btn compact"
-                            onClick={() => {
-                              setSelectedUserUid(null);
-                              openHash(`song?id=${encodeURIComponent(song.id)}`);
-                            }}
-                          >
-                            <ArrowSquareOut size={13} />
-                            查看曲谱
-                          </button>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="admin-subrow" style={{ color: 'var(--a-muted)' }}>
-                        暂无已发布到曲库的歌曲记录。
-                      </div>
-                    )}
-                  </div>
-
-                  <div className="admin-sublist">
-                    <div className="admin-sublist-title">
-                      <Waveform size={14} />
-                      该用户的转换任务（{selectedUser.job_count}）
-                    </div>
-                    {selectedUser.jobs?.length ? (
-                      selectedUser.jobs.map(job => (
-                        <div key={job.id} className="admin-subrow">
-                          <div>
-                            <strong>{job.title}</strong>
-                            <span style={{ marginLeft: 8, color: 'var(--a-muted)' }}>
-                              {job.transcriber}
-                              {job.dettato_input ? ` / ${job.dettato_input}` : ''} · {job.arranger} ·{' '}
-                              {formatDateTime(job.created_at)}
-                            </span>
-                          </div>
-                          <div className="admin-chip-row">
-                            <StateBadge state={job.state} />
-                            <button
-                              type="button"
-                              className="admin-btn compact"
-                              onClick={() => {
-                                setSelectedUserUid(null);
-                                openHash(`workbench?job=${job.id}`);
-                              }}
-                            >
-                              <ArrowSquareOut size={13} />
-                              打开工作台
-                            </button>
-                          </div>
-                        </div>
-                      ))
-                    ) : (
-                      <div className="admin-subrow" style={{ color: 'var(--a-muted)' }}>
-                        暂无关联的转谱工作台任务。
-                      </div>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
+      {selectedUser && (
+        <AdminUserDetailModal
+          user={selectedUser}
+          currentUid={account.user?.uid}
+          catalogSongs={mergedCatalogSongs}
+          catalogVersions={catalog.versions || []}
+          roleBusyUid={roleBusyUid}
+          StateBadge={StateBadge}
+          onClose={() => setSelectedUserUid(null)}
+          onCopy={copyText}
+          onToggleRole={handleToggleRole}
+          onOpenHash={openHash}
+          onRefresh={loadOverview}
+          onNotify={(message, tone) =>
+            window.dispatchEvent(new CustomEvent('classroom:toast', { detail: { message, tone: tone || 'info' } }))
+          }
+        />
+      )}
     </>
   );
 }

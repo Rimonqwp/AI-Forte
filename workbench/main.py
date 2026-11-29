@@ -377,6 +377,20 @@ class AdminRoleRequest(BaseModel):
     admin: bool
 
 
+class AdminUserUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    display_name: str | None = None
+    email: str | None = None
+    email_verified: bool | None = None
+    phone_number: str | None = None
+    photo_url: str | None = None
+    password: str | None = None
+    delete_password: bool | None = None
+    delete_provider: str | None = None
+    disabled: bool | None = None
+    level: int | None = None
+
+
 @app.get('/api/workbench/admin/me')
 def admin_me(request: Request):
     claims = admin.verify_bearer(request)
@@ -400,7 +414,25 @@ def admin_job_detail(job_id: str, _claims: dict = Depends(admin.require_admin)):
     return admin.read_job_detail(app.state.store, job_id)
 
 
+@app.delete('/api/workbench/admin/jobs/{job_id}')
+def admin_delete_job(job_id: str, _claims: dict = Depends(admin.require_admin)):
+    return admin.delete_workbench_job(app.state.store, job_id)
+
+
 @app.post('/api/workbench/admin/users/{uid}/role')
 def admin_set_role(uid: str, body: AdminRoleRequest, claims: dict = Depends(admin.require_admin)):
     actor_uid = claims.get('uid') or claims.get('sub') or ''
     return admin.set_user_admin_role(uid, body.admin, actor_uid)
+
+
+@app.patch('/api/workbench/admin/users/{uid}')
+def admin_update_user(uid: str, body: AdminUserUpdateRequest, claims: dict = Depends(admin.require_admin)):
+    actor_uid = claims.get('uid') or claims.get('sub') or ''
+    updates = body.model_dump(exclude_unset=True)
+    return admin.update_user_account(uid, updates, actor_uid)
+
+
+@app.delete('/api/workbench/admin/users/{uid}')
+def admin_delete_user(uid: str, claims: dict = Depends(admin.require_admin)):
+    actor_uid = claims.get('uid') or claims.get('sub') or ''
+    return admin.delete_user_account(uid, actor_uid)

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 import time
 from pathlib import Path
@@ -177,6 +178,9 @@ def _format_user(raw: dict[str, Any]) -> dict[str, Any]:
 
     built_in = email.lower() in BUILT_IN_ADMINS if email else False
     is_admin = (not is_anonymous) and (custom_claims.get('admin') is True or (email.lower() in admin_emails() if email else False))
+    raw_level = custom_claims.get('level')
+    level_custom = isinstance(raw_level, int) and not isinstance(raw_level, bool) and 1 <= raw_level <= 99
+    level = raw_level if level_custom else 6
 
     return {
         'uid': uid,
@@ -189,6 +193,8 @@ def _format_user(raw: dict[str, Any]) -> dict[str, Any]:
         'is_anonymous': is_anonymous,
         'is_admin': is_admin,
         'built_in_admin': built_in,
+        'level': level,
+        'level_custom': level_custom,
         'custom_claims': custom_claims,
         'providers': providers,
         'password': {
@@ -270,6 +276,156 @@ def set_user_admin_role(uid: str, make_admin: bool, actor_uid: str) -> dict[str,
     refreshed = _identity_call('POST', 'accounts:lookup', payload={'localId': [uid]})
     updated = (refreshed.get('users') or [target])[0]
     return _format_user(updated)
+
+
+def update_user_account(uid: str, updates: dict[str, Any], actor_uid: str) -> dict[str, Any]:
+    data = _identity_call('POST', 'accounts:lookup', payload={'localId': [uid]})
+    users = data.get('users') or []
+    if not users:
+        raise HTTPException(404, '找不到该用户。')
+    target = users[0]
+    current_email = (target.get('email') or '').strip().lower()
+    is_built_in = current_email in BUILT_IN_ADMINS
+    is_self = uid == actor_uid
+
+    payload: dict[str, Any] = {'localId': uid}
+    delete_attributes: list[str] = []
+    delete_providers: list[str] = []
+
+    if 'display_name' in updates and updates['display_name'] is not None:
+        name = str(updates['display_name']).strip()
+        if len(name) > 100:
+            raise HTTPException(422, '显示名称最多 100 个字符。')
+        if name:
+            payload['displayName'] = name
+        else:
+            delete_attributes.append('DISPLAY_NAME')
+
+    if 'photo_url' in updates and updates['photo_url'] is not None:
+        photo = str(updates['photo_url']).strip()
+        if len(photo) > 2000:
+            raise HTTPException(422, '头像链接过长。')
+        if photo:
+            if not photo.startswith(('https://', 'http://', '/')):
+                raise HTTPException(422, '头像链接需以 http://、https:// 或 / 开头。')
+            payload['photoUrl'] = photo
+        else:
+            delete_attributes.append('PHOTO_URL')
+
+    if 'email' in updates and updates['email'] is not None:
+        new_email = str(updates['email']).strip()
+        if not new_email:
+            raise HTTPException(422, '邮箱地址不能为空。')
+        if '@' not in new_email or '.' not in new_email.split('@')[-1]:
+            raise HTTPException(422, '请输入有效的邮箱地址。')
+        if is_built_in and new_email.lower() != current_email:
+            raise HTTPException(400, '内置主管理员邮箱不可直接修改，避免失去主管理权限。')
+        payload['email'] = new_email
+
+    if 'email_verified' in updates and updates['email_verified'] is not None:
+        payload['emailVerified'] = bool(updates['email_verified'])
+
+    if 'phone_number' in updates and updates['phone_number'] is not None:
+        phone = str(updates['phone_number']).strip()
+        if phone:
+            if not phone.startswith('+') or len(phone) < 8 or len(phone) > 20:
+                raise HTTPException(422, '手机号需使用国际区号格式（如 +85212345678）。')
+            payload['phoneNumber'] = phone
+        else:
+            delete_providers.append('phone')
+
+    if 'password' in updates and updates['password'] is not None:
+        pw = str(updates['password'])
+        if len(pw) < 6:
+            raise HTTPException(422, '新密码至少需要 6 位字符。')
+        if len(pw) > 128:
+            raise HTTPException(422, '新密码长度不能超过 128 位。')
+        payload['password'] = pw
+
+    if updates.get('delete_password'):
+        delete_providers.append('password')
+
+    if updates.get('delete_provider'):
+        pid = str(updates['delete_provider']).strip()
+        if pid:
+            delete_providers.append(pid)
+
+    if 'disabled' in updates and updates['disabled'] is not None:
+        disable = bool(updates['disabled'])
+        if disable and (is_built_in or is_self):
+            raise HTTPException(400, '不能禁用内置主管理员或当前登录的管理员账号。')
+        payload['disableUser'] = disable
+
+    if 'level' in updates and updates['level'] is not None:
+        try:
+            lvl = int(updates['level'])
+        except (TypeError, ValueError):
+            raise HTTPException(422, '等级必须是 1 到 99 之间的整数。') from None
+        if not 1 <= lvl <= 99:
+            raise HTTPException(422, '等级必须是 1 到 99 之间的整数。')
+        claims: dict[str, Any] = {}
+        if target.get('customAttributes'):
+            try:
+                parsed = json.loads(target['customAttributes'])
+                if isinstance(parsed, dict):
+                    claims = parsed
+            except ValueError:
+                claims = {}
+        claims['level'] = lvl
+        payload['customAttributes'] = json.dumps(claims)
+
+    if delete_attributes:
+        payload['deleteAttribute'] = list(dict.fromkeys(delete_attributes))
+    if delete_providers:
+        payload['deleteProvider'] = list(dict.fromkeys(delete_providers))
+
+    if len(payload) <= 1:
+        raise HTTPException(422, '没有需要修改的字段。')
+
+    try:
+        _identity_call('POST', 'accounts:update', payload=payload)
+    except RuntimeError as exc:
+        raise HTTPException(400, str(exc)) from None
+
+    with _users_lock:
+        _users_cache['at'] = 0.0
+    refreshed = _identity_call('POST', 'accounts:lookup', payload={'localId': [uid]})
+    updated = (refreshed.get('users') or [target])[0]
+    return _format_user(updated)
+
+
+def delete_user_account(uid: str, actor_uid: str) -> dict[str, Any]:
+    data = _identity_call('POST', 'accounts:lookup', payload={'localId': [uid]})
+    users = data.get('users') or []
+    if not users:
+        raise HTTPException(404, '找不到该用户。')
+    target = users[0]
+    email = (target.get('email') or '').strip().lower()
+    if email in BUILT_IN_ADMINS:
+        raise HTTPException(400, '内置主管理员账号不能删除。')
+    if uid == actor_uid:
+        raise HTTPException(400, '不能删除当前正在登录的管理员账号。')
+    try:
+        _identity_call('POST', 'accounts:delete', payload={'localId': uid})
+    except RuntimeError as exc:
+        raise HTTPException(400, str(exc)) from None
+    with _users_lock:
+        _users_cache['at'] = 0.0
+    return {'ok': True, 'uid': uid}
+
+
+def delete_workbench_job(store: jobs.Store, job_id: str) -> dict[str, Any]:
+    try:
+        job = store.get(job_id)
+    except KeyError:
+        raise HTTPException(404, '任务不存在。') from None
+    if job.get('state') in ('queued', 'running'):
+        raise HTTPException(409, '请先取消正在运行或排队中的任务，再执行删除。')
+    folder = store.folder(job_id)
+    with store.lock:
+        if folder.exists():
+            shutil.rmtree(folder)
+    return {'ok': True, 'job_id': job_id}
 
 
 def fetch_catalog(force: bool = False) -> tuple[dict[str, Any], str | None]:
@@ -503,7 +659,14 @@ def build_overview(store: jobs.Store, relay_keys_fn, devices_fn, force: bool = F
                 'dettato_input': j['dettato_input_label'],
                 'arranger': j['arranger_label'],
                 'created_at': j['created_at'],
+                'updated_at': j.get('updated_at'),
                 'published': j['published'],
+                'source': j['video'].get('source') or 'youtube',
+                'thumbnail': j['video'].get('thumbnail') or '',
+                'duration': j['video'].get('duration'),
+                'bpm': j['analysis'].get('bpm'),
+                'key': j['analysis'].get('key'),
+                'instrument': j.get('instrument_label') or '吉他',
             })
 
     songs_by_uid: dict[str, list[dict[str, Any]]] = {}
