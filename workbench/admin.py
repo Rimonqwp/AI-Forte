@@ -646,9 +646,12 @@ def build_overview(store: jobs.Store, relay_keys_fn, devices_fn, force: bool = F
     catalog_versions = catalog.get('versions') or []
 
     # Map jobs and catalog songs onto each user.
+    # Unbound local jobs (owner_uid is None) are also shown in the primary admin's "My Scores"
+    # via Store.list(owner_uid=...), so surface them on the built-in primary admin here too.
+    primary_admin_uid = next((u['uid'] for u in users if u.get('built_in_admin')), '')
     jobs_by_uid: dict[str, list[dict[str, Any]]] = {}
     for j in enriched_jobs:
-        uid = j.get('owner_uid')
+        uid = j.get('owner_uid') or primary_admin_uid
         if uid:
             jobs_by_uid.setdefault(uid, []).append({
                 'id': j['id'],
@@ -661,6 +664,7 @@ def build_overview(store: jobs.Store, relay_keys_fn, devices_fn, force: bool = F
                 'created_at': j['created_at'],
                 'updated_at': j.get('updated_at'),
                 'published': j['published'],
+                'legacy_local': not bool(j.get('owner_uid')),
                 'source': j['video'].get('source') or 'youtube',
                 'video_id': j['video'].get('video_id') or '',
                 'upload_id': j['video'].get('upload_id') or '',
