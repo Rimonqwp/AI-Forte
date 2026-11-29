@@ -804,8 +804,15 @@ export function AdminUserDetailModal({
                       <button
                         type="button"
                         className="admin-btn compact danger"
+                        title="删除密码（按住 Shift 点击可直接删除）"
                         disabled={busyAction === 'password-del'}
-                        onClick={() => setConfirmDeletePassword(v => !v)}
+                        onClick={event => {
+                          if (event.shiftKey) {
+                            void handleDeletePassword();
+                            return;
+                          }
+                          setConfirmDeletePassword(v => !v);
+                        }}
                       >
                         <Trash size={13} />
                         删除密码
@@ -1267,10 +1274,16 @@ export function AdminUserDetailModal({
                                 <button
                                   type="button"
                                   className="aum-icon-btn is-danger"
-                                  title="删除此制作任务"
+                                  title="删除此制作任务（按住 Shift 点击可直接删除）"
                                   aria-label={`删除任务 ${item.title}`}
-                                  disabled={['running', 'queued'].includes(item.state)}
-                                  onClick={() => setConfirmDeleteJobId(confirmDeleteJobId === item.jobId ? '' : item.jobId)}
+                                  disabled={['running', 'queued'].includes(item.state) || busyAction === `del-job:${item.jobId}`}
+                                  onClick={event => {
+                                    if (event.shiftKey) {
+                                      void handleDeleteJob(item.jobId);
+                                      return;
+                                    }
+                                    setConfirmDeleteJobId(confirmDeleteJobId === item.jobId ? '' : item.jobId);
+                                  }}
                                 >
                                   <Trash size={14} />
                                 </button>
