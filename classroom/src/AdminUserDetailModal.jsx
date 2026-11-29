@@ -32,8 +32,8 @@ import { cloudStoreFor } from './cloud-stores.js';
 import { cacheKey } from './account-data.js';
 import { loginHistory } from './login-history-store.js';
 import { clearPreviewTime, summarizePreviewTime } from './recent-preview-stats.js';
-import { songCover } from './song-cover.js';
-import { workbenchFile } from './workbench-api.js';
+import { remoteCoverFallback, songCover } from './song-cover.js';
+import { videoCover, workbenchFile } from './workbench-api.js';
 
 const PROVIDER_NAMES = {
   'google.com': 'Google 账号',
@@ -118,9 +118,39 @@ function formatShortDate(value) {
   });
 }
 
-function jobThumbnail(job) {
-  if (job.source === 'upload') return workbenchFile(job.id, 'thumbnail');
-  return job.thumbnail || '';
+function jobThumbnail(job, fullJob, pubSong) {
+  const video = fullJob?.video || job;
+  const cover = videoCover(video);
+  if (cover) return cover;
+  if ((video?.source || job.source) === 'upload') return workbenchFile(job.id, 'thumbnail');
+  const videoId = video?.video_id || job.video_id;
+  if (videoId) return `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`;
+  if (pubSong) return songCover(pubSong);
+  return '';
+}
+
+function Thumb({ src, FallbackIcon = MusicNotes }) {
+  const [broken, setBroken] = useState(false);
+  useEffect(() => {
+    setBroken(false);
+  }, [src]);
+  if (!src || broken) {
+    return (
+      <span className="aum-thumb is-blank" aria-hidden="true">
+        <FallbackIcon size={16} />
+      </span>
+    );
+  }
+  return (
+    <img
+      className="aum-thumb"
+      src={src}
+      alt=""
+      onError={event => {
+        if (!remoteCoverFallback(event)) setBroken(true);
+      }}
+    />
+  );
 }
 
 export function AdminUserDetailModal({
@@ -128,6 +158,7 @@ export function AdminUserDetailModal({
   currentUid,
   catalogSongs = [],
   catalogVersions = [],
+  allJobs = [],
   roleBusyUid,
   StateBadge,
   onClose,
@@ -212,6 +243,14 @@ export function AdminUserDetailModal({
     return map;
   }, [catalogVersions]);
 
+  const fullJobMap = useMemo(() => {
+    const map = new Map();
+    for (const j of allJobs) {
+      if (j?.id) map.set(j.id, j);
+    }
+    return map;
+  }, [allJobs]);
+
   // Read UID-isolated local / cloud-cached activity data
   const userActivity = useMemo(() => {
     void localRev;
@@ -279,6 +318,8 @@ export function AdminUserDetailModal({
     const jobList = (user.jobs || []).map(job => {
       const pubSongId = job.published?.song_id || '';
       const isPub = Boolean(pubSongId);
+      const fullJob = fullJobMap.get(job.id);
+      const pubSong = pubSongId ? songMap.get(pubSongId) : null;
       return {
         key: `job:${job.id}`,
         kind: isPub ? 'published-job' : 'draft',
@@ -290,7 +331,7 @@ export function AdminUserDetailModal({
         instrument: job.instrument || '吉他',
         keyName: job.key || '',
         bpm: job.bpm || null,
-        cover: jobThumbnail(job),
+        cover: jobThumbnail(job, fullJob, pubSong),
         state: job.state,
         meta: [job.transcriber, job.dettato_input, job.arranger].filter(Boolean).join(' · '),
         time: job.created_at || '',
@@ -347,7 +388,7 @@ export function AdminUserDetailModal({
       practiced: practicedList,
       allCount: publishedList.length + jobList.length + savedList.length + practicedList.length,
     };
-  }, [user.songs, user.jobs, userActivity.savedArrangements, userActivity.practiced, songMap, versionMap]);
+  }, [user.songs, user.jobs, userActivity.savedArrangements, userActivity.practiced, songMap, versionMap, fullJobMap]);
 
   const totalFavoritesCount =
     userActivity.scoreFavorites.length +
@@ -1008,13 +1049,7 @@ export function AdminUserDetailModal({
                         return (
                           <div key={songId} className="aum-row">
                             <div className="aum-media-row">
-                              {song && songCover(song) ? (
-                                <img className="aum-thumb" src={songCover(song)} alt="" />
-                              ) : (
-                                <span className="aum-thumb is-blank" aria-hidden="true">
-                                  <MusicNotes size={16} />
-                                </span>
-                              )}
+                              <Thumb src={song ? songCover(song) : ''} FallbackIcon={MusicNotes} />
                               <div className="aum-row-main">
                                 <strong>{song?.title || songId}</strong>
                                 <small>
@@ -1160,13 +1195,7 @@ export function AdminUserDetailModal({
                         {unifiedScores.published.map(item => (
                           <div key={item.key} className="aum-row">
                             <div className="aum-media-row">
-                              {item.cover ? (
-                                <img className="aum-thumb" src={item.cover} alt="" />
-                              ) : (
-                                <span className="aum-thumb is-blank" aria-hidden="true">
-                                  <MusicNotes size={16} />
-                                </span>
-                              )}
+                              <Thumb src={item.cover} FallbackIcon={MusicNotes} />
                               <div className="aum-row-main">
                                 <div className="admin-chip-row">
                                   <strong>{item.title}</strong>
@@ -1208,13 +1237,7 @@ export function AdminUserDetailModal({
                           <div key={item.key} className="aum-row-wrap">
                             <div className="aum-row">
                               <div className="aum-media-row">
-                                {item.cover ? (
-                                  <img className="aum-thumb" src={item.cover} alt="" />
-                                ) : (
-                                  <span className="aum-thumb is-blank" aria-hidden="true">
-                                    <Waveform size={16} />
-                                  </span>
-                                )}
+                                <Thumb src={item.cover} FallbackIcon={Waveform} />
                                 <div className="aum-row-main">
                                   <div className="admin-chip-row">
                                     <strong>{item.title}</strong>
@@ -1292,9 +1315,12 @@ export function AdminUserDetailModal({
                       <div className="aum-list">
                         {unifiedScores.saved.map(item => (
                           <div key={item.key} className="aum-row">
-                            <div className="aum-row-main">
-                              <strong>{item.title}</strong>
-                              <small>{[item.artist, item.instrument, item.meta].filter(Boolean).join(' · ')}</small>
+                            <div className="aum-media-row">
+                              <Thumb src={item.cover} FallbackIcon={BookOpen} />
+                              <div className="aum-row-main">
+                                <strong>{item.title}</strong>
+                                <small>{[item.artist, item.instrument, item.meta].filter(Boolean).join(' · ')}</small>
+                              </div>
                             </div>
                             <div className="admin-chip-row">
                               <button type="button" className="admin-btn compact" onClick={() => navigateAndClose(item.navHash)}>
@@ -1331,9 +1357,12 @@ export function AdminUserDetailModal({
                       <div className="aum-list">
                         {unifiedScores.practiced.map(item => (
                           <div key={item.key} className="aum-row">
-                            <div className="aum-row-main">
-                              <strong>{item.title}</strong>
-                              <small>{[item.artist, item.instrument, formatDateTime(item.time)].filter(Boolean).join(' · ')}</small>
+                            <div className="aum-media-row">
+                              <Thumb src={item.cover} FallbackIcon={Clock} />
+                              <div className="aum-row-main">
+                                <strong>{item.title}</strong>
+                                <small>{[item.artist, item.instrument, formatDateTime(item.time)].filter(Boolean).join(' · ')}</small>
+                              </div>
                             </div>
                             <div className="admin-chip-row">
                               <button type="button" className="admin-btn compact" onClick={() => navigateAndClose(item.navHash)}>
@@ -1431,13 +1460,7 @@ export function AdminUserDetailModal({
                         return (
                           <div key={entry.songId} className="aum-row">
                             <div className="aum-media-row">
-                              {song && songCover(song) ? (
-                                <img className="aum-thumb" src={songCover(song)} alt="" />
-                              ) : (
-                                <span className="aum-thumb is-blank" aria-hidden="true">
-                                  <MusicNotes size={16} />
-                                </span>
-                              )}
+                              <Thumb src={song ? songCover(song) : ''} FallbackIcon={MusicNotes} />
                               <div className="aum-row-main">
                                 <strong>{song?.title || entry.songId}</strong>
                                 <small>

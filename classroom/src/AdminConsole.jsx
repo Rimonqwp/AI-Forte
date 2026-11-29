@@ -1699,6 +1699,7 @@ export default function AdminConsole() {
           currentUid={account.user?.uid}
           catalogSongs={mergedCatalogSongs}
           catalogVersions={catalog.versions || []}
+          allJobs={data?.jobs || []}
           roleBusyUid={roleBusyUid}
           StateBadge={StateBadge}
           onClose={() => setSelectedUserUid(null)}
