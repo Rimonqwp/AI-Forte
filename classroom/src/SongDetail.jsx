@@ -8,7 +8,7 @@ import { useCloudState } from './useCloudState.js';
 import { formatPracticeTotal, songPracticeStats } from './song-practice-stats.js';
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ChatCircle, Check, CheckCircle, CheckSquare, FileText, Fire, GraduationCap, Guitar, Heart, Lightbulb, Microphone, MusicNote, MusicNotes, Pause, PianoKeys, Plant, Play, SpeakerHigh, Sparkle, Star, Target, Warning, X } from '@phosphor-icons/react';
+import { ArrowLeft, ChatCircle, Check, CheckCircle, CheckSquare, FileText, Fire, GraduationCap, Guitar, Heart, Lightbulb, Microphone, MusicNote, MusicNotes, Pause, PianoKeys, Plant, Play, Rows, SpeakerHigh, Sparkle, SquaresFour, Star, Target, Warning, X } from '@phosphor-icons/react';
 import { App } from './App.jsx';
 import { PageLayout, RouteFallbackHeader } from './PageLayout.jsx';
 import { DatabaseSearchPage } from './DatabaseSearchPage.jsx';
@@ -173,6 +173,14 @@ function SongDetail({song,onClose,initialVersionId,returnLabel='返回搜索结�
   const practiceStats=songPracticeStats(song);
   const [filters,setFilters]=useState(defaultFilters);
   const [sort,setSort]=useState('最热推荐');
+  const [viewMode,setViewMode]=useState(()=>{
+    try{return localStorage.getItem('classroom.detail.versionView')==='list'?'list':'card';}
+    catch{return 'card';}
+  });
+  const chooseViewMode=next=>{
+    setViewMode(next);
+    try{localStorage.setItem('classroom.detail.versionView',next);}catch{}
+  };
   const [practiceSaved,setPracticeSaved]=useCloudState('practice-favorites',[],'classroom.practice.saved');
   const saved=practiceSaved.filter(id=>id.startsWith(`${song.id}:`)).map(id=>id.slice(song.id.length+1));
   const setSaved=change=>setPracticeSaved(values=>{const current=values.filter(id=>id.startsWith(`${song.id}:`)).map(id=>id.slice(song.id.length+1));return [...values.filter(id=>!id.startsWith(`${song.id}:`)),...change(current).map(id=>`${song.id}:${id}`)];});
@@ -217,7 +225,7 @@ function SongDetail({song,onClose,initialVersionId,returnLabel='返回搜索结�
         <div className="detail-song-copy"><h2>《{song.title}》</h2><p className="detail-credits"><span><FileText size={14}/>原唱：{song.artist}</span>{song.source?<>{song.source.lyricist&&<span>作词：{song.source.lyricist}</span>}{song.source.composer&&<span>作曲：{song.source.composer}</span>}<span>来源：{song.source.platform==='upload'?'上传的音频':<a href={song.source.source_url} target="_blank" rel="noreferrer">{song.source.channel||'YouTube'}</a>}</span></>:<span>词曲：{song.artist}</span>}{song.date&&<span>发行：{song.date}</span>}</p><div className="detail-song-tags">{(song.tags||['流行','抒情','弹唱']).map(tag=><span key={tag}>{tag}</span>)}</div><p className="detail-song-facts"><span><MusicNotes size={17}/>原调：{song.key.replace(/\s*大调$/, '')} 调</span><span><Target size={16}/>常用调：C / G / D</span><span>难度：<Rating level={3}/><small>（中等）</small></span></p><SupportedInstruments versions={versions}/><div className="detail-song-stats"><span><Fire size={18} weight="fill"/>{formatPracticeTotal(practiceStats.total)}次练习</span><button onClick={()=>setSongSaved(!songSaved)} aria-pressed={songSaved} aria-label={`收藏${song.title}`}><Heart size={20} weight={songSaved?'fill':'regular'}/>{songSaved?'已收藏':'收藏歌曲'}</button><span><Star size={18} weight="fill"/>暂无评分</span></div></div>
         <aside className="detail-advice"><h3><Lightbulb size={24}/>选择建议 <small>· 不同版本适合不同的练习目标</small></h3><div className="detail-advice-cards">{[{Icon:Plant,title:'新手推荐',tone:'green',tips:['和弦简单、易上手','适合零基础入门']},{Icon:Microphone,title:'适合弹唱',tone:'pink',tips:['边弹边唱、氛围感强','适合自弹自唱练习']},{Icon:Target,title:'进阶提升',tone:'purple',tips:['指弹 / 独奏版本','提升演奏技巧与表现力']}].map(({Icon,title,tone,tips})=><div className={tone} key={title}><h4><Icon size={21}/>{title}</h4>{tips.map(tip=><p key={tip}><Check size={17}/>{tip}</p>)}</div>)}</div></aside>
       </section>
-      <section id="detail-versions" className="detail-versions" aria-labelledby="detail-version-heading"><div className="detail-version-heading"><h2 id="detail-version-heading"><MusicNotes size={27}/>玩家制作的乐谱版本 <span aria-live="polite">（共 {visible.length} 个）</span></h2><p>由社区创作者精心编配，选择最适合你的版本开始练习吧！</p></div>
+      <section id="detail-versions" className="detail-versions" aria-labelledby="detail-version-heading"><div className="detail-version-heading"><h2 id="detail-version-heading"><MusicNotes size={27}/>玩家制作的乐谱版本 <span aria-live="polite">（共 {visible.length} 个）</span></h2><p>由社区创作者精心编配，选择最适合你的版本开始练习吧！</p><div className="detail-view-switch" role="group" aria-label="乐谱版本展示方式"><button type="button" className={viewMode==='card'?'active':''} aria-pressed={viewMode==='card'} onClick={()=>chooseViewMode('card')} title="卡片展示"><SquaresFour size={15} weight={viewMode==='card'?'fill':'regular'}/><span>卡片</span></button><button type="button" className={viewMode==='list'?'active':''} aria-pressed={viewMode==='list'} onClick={()=>chooseViewMode('list')} title="列表展示"><Rows size={15} weight={viewMode==='list'?'fill':'regular'}/><span>列表</span></button></div></div>
         <div className="detail-singer-filter" role="group" aria-label="演唱歌手版本">
           <strong><Microphone size={17}/>歌手版本：</strong>
           <div className="detail-singer-options">
@@ -226,7 +234,41 @@ function SongDetail({song,onClose,initialVersionId,returnLabel='返回搜索结�
           </div>
         </div>
         <div className="detail-version-toolbar"><strong>筛选：</strong><div className="detail-version-filters">{[{name:'instrument',options:['全部乐器','钢琴','吉他','尤克里里']},{name:'level',options:['难度','1','2','3','4','5']},{name:'type',options:['谱子类型','五线谱','和弦谱','简谱','吉他谱']},{name:'key',options:['调性','C','G','D']}].map(({name,options})=><CustomSelect key={name} label={{instrument:'版本乐器',level:'版本难度',type:'谱子类型',key:'版本调性'}[name]} value={filters[name]} onChange={value=>change(name,value)} options={options.map(option=>({value:option,label:name==='level'&&option!=='难度'?`${option} 星`:name==='key'&&option!=='调性'?`${option} 调`:option}))}/>)}</div><span className="detail-toolbar-divider"/><div className="detail-version-sort"><strong>排序：</strong><div className="detail-sort-options">{['最热推荐','最新发布','评分最高','最适合新手'].map(value=><button key={value} className={sort===value?'active':''} aria-pressed={sort===value} onClick={()=>setSort(value)}>{value==='最热推荐'&&<Fire size={16} weight="fill"/>}{value}</button>)}</div></div></div>
-        <div className="detail-version-grid">{visible.map(version=><article className="detail-version-card" key={version.id} onClick={event=>{if(!event.target.closest('button')){stop();setSelected(version);}}}><VersionBadge label={version.badge}/><button className="detail-version-save" aria-label={`${saved.includes(version.id)?'取消收藏':'收藏'}${version.author}的${version.subtitle}`} aria-pressed={saved.includes(version.id)} onClick={()=>setSaved(previous=>previous.includes(version.id)?previous.filter(id=>id!==version.id):[...previous,version.id])}><Heart size={20} weight={saved.includes(version.id)?'fill':'regular'}/></button><div className="detail-author"><img src={detailAssets+`avatar-${version.avatar}.png`} alt={`${version.author}头像`}/><strong>{version.author}</strong><span>{version.certified?'认证作者':'编配作者'}</span></div><h3><button className="detail-version-open" onClick={()=>{stop();setSelected(version);}} aria-label={`打开《${song.title}》${version.subtitle}`}>《{song.title}》{version.subtitle}</button></h3><p className="detail-performer"><Microphone size={13}/>{performanceLabel(version)}</p><div className="detail-version-meta"><span className={version.instrument==='吉他'?'orange':'purple'}><Instrument name={version.instrument} size={17}/>{version.instrument}</span><span>难度：<Rating level={version.level}/></span><span>调性：{version.key} 调</span></div>{version.sheet==='workbench-tab'?<div className="detail-sheet-strip detail-real-tab" role="img" aria-label="完整六线谱，点击打开"><span>完整六线谱 · 可试听</span></div>:<div className="detail-sheet-strip" role="img" aria-label={`${version.instrument}编配谱面预览`}>{[0,1].map(row=><img key={row} className="detail-sheet-row" src={detailAssets+`sheet-${version.sheet}.png`} alt=""/>)}</div>}<p className="detail-version-description">{version.description}</p><div className="detail-version-stats"><span><SpeakerHigh size={16}/>{version.practiceCount??"—"}次练习</span><span><Star size={15} weight="fill"/>{version.rating??"暂无"}{version.rating?" 分":"评分"}</span><small>收录：{new Date(version.created_at).toLocaleDateString()}</small></div></article>)}</div>
+        {viewMode==='list'?(
+          <div className="detail-version-list">{visible.map(version=>(
+            <article className="detail-version-row" key={version.id} onClick={event=>{if(!event.target.closest('button')){stop();setSelected(version);}}}>
+              <div className="detail-row-main">
+                <img className="detail-row-avatar" src={detailAssets+`avatar-${version.avatar}.png`} alt={`${version.author}头像`}/>
+                <div className="detail-row-copy">
+                  <div className="detail-row-title">
+                    <button type="button" className="detail-version-open" onClick={()=>{stop();setSelected(version);}} aria-label={`打开《${song.title}》${version.subtitle}`}>《{song.title}》{version.subtitle}</button>
+                    <VersionBadge label={version.badge}/>
+                  </div>
+                  <div className="detail-row-sub">
+                    <strong>{version.author}</strong>
+                    <span className="detail-row-role">{version.certified?'认证作者':'编配作者'}</span>
+                    <span className="detail-row-performer"><Microphone size={12}/>{performanceLabel(version)}</span>
+                    {version.description&&<span className="detail-row-desc">{version.description}</span>}
+                  </div>
+                </div>
+              </div>
+              <div className="detail-row-meta">
+                <span className={`detail-row-instrument ${version.instrument==='吉他'?'orange':'purple'}`}><Instrument name={version.instrument} size={15}/>{version.instrument}</span>
+                {version.type&&<span className="detail-row-chip">{version.type}</span>}
+                <span className="detail-row-chip">{version.key} 调</span>
+                <span className="detail-row-level"><Rating level={version.level}/></span>
+              </div>
+              <div className="detail-row-stats">
+                <span><SpeakerHigh size={15}/>{version.practiceCount??"—"}次练习</span>
+                <span><Star size={14} weight="fill"/>{version.rating??"暂无"}{version.rating?" 分":"评分"}</span>
+                <small>收录：{new Date(version.created_at).toLocaleDateString()}</small>
+                <button type="button" className="detail-row-save" aria-label={`${saved.includes(version.id)?'取消收藏':'收藏'}${version.author}的${version.subtitle}`} aria-pressed={saved.includes(version.id)} onClick={()=>setSaved(previous=>previous.includes(version.id)?previous.filter(id=>id!==version.id):[...previous,version.id])}><Heart size={18} weight={saved.includes(version.id)?'fill':'regular'}/></button>
+              </div>
+            </article>
+          ))}</div>
+        ):(
+          <div className="detail-version-grid">{visible.map(version=><article className="detail-version-card" key={version.id} onClick={event=>{if(!event.target.closest('button')){stop();setSelected(version);}}}><VersionBadge label={version.badge}/><button className="detail-version-save" aria-label={`${saved.includes(version.id)?'取消收藏':'收藏'}${version.author}的${version.subtitle}`} aria-pressed={saved.includes(version.id)} onClick={()=>setSaved(previous=>previous.includes(version.id)?previous.filter(id=>id!==version.id):[...previous,version.id])}><Heart size={20} weight={saved.includes(version.id)?'fill':'regular'}/></button><div className="detail-author"><img src={detailAssets+`avatar-${version.avatar}.png`} alt={`${version.author}头像`}/><strong>{version.author}</strong><span>{version.certified?'认证作者':'编配作者'}</span></div><h3><button className="detail-version-open" onClick={()=>{stop();setSelected(version);}} aria-label={`打开《${song.title}》${version.subtitle}`}>《{song.title}》{version.subtitle}</button></h3><p className="detail-performer"><Microphone size={13}/>{performanceLabel(version)}</p><div className="detail-version-meta"><span className={version.instrument==='吉他'?'orange':'purple'}><Instrument name={version.instrument} size={17}/>{version.instrument}</span><span>难度：<Rating level={version.level}/></span><span>调性：{version.key} 调</span></div>{version.sheet==='workbench-tab'?<div className="detail-sheet-strip detail-real-tab" role="img" aria-label="完整六线谱，点击打开"><span>完整六线谱 · 可试听</span></div>:<div className="detail-sheet-strip" role="img" aria-label={`${version.instrument}编配谱面预览`}>{[0,1].map(row=><img key={row} className="detail-sheet-row" src={detailAssets+`sheet-${version.sheet}.png`} alt=""/>)}</div>}<p className="detail-version-description">{version.description}</p><div className="detail-version-stats"><span><SpeakerHigh size={16}/>{version.practiceCount??"—"}次练习</span><span><Star size={15} weight="fill"/>{version.rating??"暂无"}{version.rating?" 分":"评分"}</span><small>收录：{new Date(version.created_at).toLocaleDateString()}</small></div></article>)}</div>
+        )}
         {!visible.length&&<div className="detail-empty"><MusicNotes size={35}/><h3>暂时没有匹配的版本</h3><p>换一组筛选条件，试试其他编配。</p><button onClick={()=>setFilters(defaultFilters)}>清空筛选</button></div>}
       </section>
       <SongDiscussions song={song} onCountChange={setDiscussionCount}/>

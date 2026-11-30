@@ -16,3 +16,60 @@
   .detail-singer-options button{padding:5px 6px;gap:5px;font-size:11px}
   .detail-performer{font-size:10px;flex-wrap:wrap}
 }
+.detail-version-heading{flex-wrap:wrap;gap:10px 20px}
+.detail-view-switch{margin-left:auto;display:inline-flex;align-items:center;gap:3px;padding:3px;border:1px solid #e7d3c3;border-radius:12px;background:#fff9f2;flex-shrink:0}
+.detail-view-switch button{display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 11px;border:1px solid transparent;border-radius:9px;background:transparent;color:#8a6450;font:inherit;font-size:12px;font-weight:600;cursor:pointer;white-space:nowrap}
+.detail-view-switch button:hover{color:#5e392a}
+.detail-view-switch button.active{background:#ffe7d6;color:#c9653c;border-color:#f3ccb2}
+.detail-view-switch button:focus-visible{outline:2px solid #b96a51;outline-offset:2px}
+
+.detail-version-list{display:grid;gap:8px;margin-top:6px}
+.detail-version-row{display:grid;grid-template-columns:minmax(0,1.8fr) auto auto;align-items:center;gap:14px;padding:11px 14px;border:1px solid #eddcd0;border-radius:14px;background:#fffcf7;box-shadow:0 1px 4px #8b653a08;cursor:pointer;transition:border-color .16s ease,box-shadow .16s ease}
+.detail-version-row:hover{border-color:#dfb79e;box-shadow:0 3px 10px #8b653a12}
+.detail-row-main{display:flex;align-items:center;gap:11px;min-width:0}
+.detail-row-avatar{width:34px;height:34px;border-radius:50%;object-fit:cover;border:1px solid #f6d8bb;flex-shrink:0}
+.detail-row-copy{display:grid;gap:3px;min-width:0}
+.detail-row-title{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.detail-row-title .detail-version-open{font-size:13.5px;font-weight:700;line-height:20px;color:#522d20;text-align:left}
+.song-detail-mode .detail-version-row .detail-version-badge{position:static;top:auto;left:auto;min-height:20px;padding:0 7px;font-size:10.5px;line-height:18px;box-shadow:none}
+.detail-row-sub{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:11.5px;color:#8e6855;min-width:0}
+.detail-row-sub strong{color:#663e2e;font-size:12px}
+.detail-row-role{color:#9a6cc1;background:#f0e0fe;border-radius:6px;padding:0 5px;font-size:10px;line-height:17px}
+.detail-row-performer{display:inline-flex;align-items:center;gap:3px;color:#946d59}
+.detail-row-performer svg{color:#bd8169}
+.detail-row-desc{color:#9b7a67;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:42ch}
+
+.detail-row-meta{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-start}
+.detail-row-instrument{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;white-space:nowrap}
+.detail-row-instrument.purple{color:#b87abe}
+.detail-row-instrument.orange{color:#d18b50}
+.detail-row-chip{padding:1px 8px;border:1px solid #ead8c8;border-radius:999px;background:#fff8f0;color:#7a5442;font-size:11px;line-height:18px;white-space:nowrap}
+.detail-row-level .detail-rating svg{width:12px;height:12px}
+
+.detail-row-stats{display:flex;align-items:center;gap:12px;font-size:11.5px;color:#8e6855;white-space:nowrap;justify-content:flex-end}
+.detail-row-stats>span{display:inline-flex;align-items:center;gap:4px}
+.detail-row-stats>span:first-child svg{color:#e88572}
+.detail-row-stats>span:nth-child(2) svg{color:#ffba13}
+.detail-row-stats small{font-size:11px;color:#a27b69}
+.detail-row-save{display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;border-radius:50%;color:#ed7863;flex-shrink:0}
+.detail-row-save:hover{background:#ffeae1}
+.detail-row-save[aria-pressed="true"]{color:#e75c63}
+
+@media(max-width:960px){
+  .detail-version-row{grid-template-columns:minmax(0,1fr);gap:8px}
+  .detail-row-stats{justify-content:space-between;padding-top:6px;border-top:1px dashed #efe0d3}
+}
+@media(max-width:760px){
+  .detail-view-switch{margin-left:0}
+  .detail-row-desc{max-width:100%}
+}
+
+:root[data-theme=dark] .detail-view-switch{background:#2d2723;border-color:#4b3f37}
+:root[data-theme=dark] .detail-view-switch button{color:#cbb3a3}
+:root[data-theme=dark] .detail-view-switch button.active{background:#4e3528;color:#f6b497;border-color:#744d3b}
+:root[data-theme=dark] .detail-version-row{background:#292420;border-color:#443931}
+:root[data-theme=dark] .detail-version-row:hover{border-color:#785745}
+:root[data-theme=dark] .detail-row-title .detail-version-open,
+:root[data-theme=dark] .detail-row-sub strong{color:#f3e5d7}
+:root[data-theme=dark] .detail-row-chip{background:#342c27;border-color:#4e4036;color:#d6bfb0}
+:root[data-theme=dark] .detail-row-stats{border-top-color:#453930;color:#bfa898}

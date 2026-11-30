@@ -2,7 +2,6 @@ import React, { useMemo, useState } from 'react';
 import {
   ArrowSquareOut,
   BookOpen,
-  CaretDown,
   Copy,
   FileAudio,
   Guitar,
@@ -10,9 +9,7 @@ import {
   MagnifyingGlass,
   MusicNotes,
   PianoKeys,
-  SealCheck,
   Stack,
-  UserCircle,
 } from '@phosphor-icons/react';
 import { songCover, remoteCoverFallback } from './song-cover.js';
 import { videoCover } from './workbench-api.js';
@@ -96,39 +93,7 @@ function Cover({ src, Icon = MusicNotes }) {
   );
 }
 
-function VersionList({ versions }) {
-  if (!versions.length) return <p className="acp-versions-empty">这首歌还没有编配版本。</p>;
-  return (
-    <ul className="acp-versions">
-      {versions.map(v => (
-        <li key={`${v.song_id}:${v.id}`}>
-          <div className="acp-version-main">
-            <strong>{v.subtitle || v.id}</strong>
-            <span className="acp-mono">{v.id}</span>
-          </div>
-          <div className="acp-version-tags">
-            <span className="admin-badge orange">
-              <InstrumentIcon name={v.instrument} size={13} />
-              {v.instrument}
-            </span>
-            {v.type && <span className="admin-badge sand">{v.type}</span>}
-            {v.key && <span className="admin-badge teal">{v.key} 调</span>}
-            {v.badge && <span className="admin-badge coral">{v.badge}</span>}
-          </div>
-          <Level value={v.level} />
-          <span className="acp-version-author">
-            <UserCircle size={14} />
-            {v.author || '—'}
-            {v.certified && <SealCheck size={14} weight="fill" className="acp-certified" aria-label="认证编配者" />}
-          </span>
-          <span className="acp-version-date">{day(v.created_at)}</span>
-        </li>
-      ))}
-    </ul>
-  );
-}
-
-function SongRow({ song, versions, open, onToggle, onOpenSong }) {
+function SongRow({ song, versions, onOpenSong }) {
   const instruments = useMemo(() => {
     const counts = new Map();
     for (const v of versions) counts.set(v.instrument, (counts.get(v.instrument) || 0) + 1);
@@ -137,9 +102,9 @@ function SongRow({ song, versions, open, onToggle, onOpenSong }) {
   const displayInstruments = instruments.length ? instruments : (song.instrument ? [[song.instrument, 0]] : []);
   const source = song.source;
   return (
-    <li className={`acp-song${open ? ' is-open' : ''}`}>
+    <li className="acp-song">
       <div className="acp-song-row">
-        <button type="button" className="acp-song-toggle" aria-expanded={open} onClick={onToggle}>
+        <button type="button" className="acp-song-toggle" onClick={() => onOpenSong(song.id)}>
           <Cover src={songCover(song)} />
           <span className="acp-song-title">
             <strong>
@@ -193,24 +158,12 @@ function SongRow({ song, versions, open, onToggle, onOpenSong }) {
               </>
             )}
           </span>
-          <CaretDown size={14} className="acp-caret" aria-hidden />
         </button>
         <button type="button" className="admin-btn compact acp-open" onClick={() => onOpenSong(song.id)}>
           <ArrowSquareOut size={13} />
           查看曲谱
         </button>
       </div>
-      {open && (
-        <div className="acp-song-detail">
-          <div className="acp-song-meta">
-            <span>歌曲 ID <code className="acp-mono">{song.id}</code></span>
-            {(song.tags || []).length > 0 && (
-              <span className="acp-tags">{song.tags.map(tag => <em key={tag}>#{tag}</em>)}</span>
-            )}
-          </div>
-          <VersionList versions={versions} />
-        </div>
-      )}
     </li>
   );
 }
@@ -279,7 +232,6 @@ export function AdminCatalogPanel({ songs = [], versions = [], versionsCount, up
   const [source, setSource] = useState('all');
   const [homeOnly, setHomeOnly] = useState(false);
   const [sort, setSort] = useState('position');
-  const [openId, setOpenId] = useState(null);
 
   const versionsBySong = useMemo(() => {
     const map = new Map();
@@ -417,8 +369,6 @@ export function AdminCatalogPanel({ songs = [], versions = [], versionsCount, up
                   key={song.id}
                   song={song}
                   versions={versionsBySong.get(song.id) || []}
-                  open={openId === song.id}
-                  onToggle={() => setOpenId(id => (id === song.id ? null : song.id))}
                   onOpenSong={onOpenSong}
                 />
               ))}

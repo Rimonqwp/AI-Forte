@@ -162,7 +162,7 @@
 .acp-list-head,
 .acp-song-toggle {
   display: grid;
-  grid-template-columns: 52px minmax(140px, 1.7fr) minmax(110px, 1fr) minmax(90px, 0.8fr) minmax(80px, 0.7fr) minmax(120px, 1.1fr) minmax(90px, 0.9fr) 16px;
+  grid-template-columns: 52px minmax(140px, 1.7fr) minmax(110px, 1fr) minmax(90px, 0.8fr) minmax(80px, 0.7fr) minmax(120px, 1.1fr) minmax(90px, 0.9fr);
   align-items: center;
   gap: 14px;
 }
@@ -559,7 +559,7 @@
 @media (max-width: 1180px) {
   .acp-list-head { display: none; }
   .acp-song-toggle {
-    grid-template-columns: 52px minmax(140px, 1.6fr) minmax(110px, 1fr) minmax(120px, 1.1fr) 16px;
+    grid-template-columns: 52px minmax(140px, 1.6fr) minmax(110px, 1fr) minmax(120px, 1.1fr);
   }
   .acp-cell-key,
   .acp-cell-style,
