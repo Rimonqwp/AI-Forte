@@ -404,9 +404,32 @@ class AdminUserUpdateRequest(BaseModel):
     level: int | None = None
 
 
+class LoginEventRequest(BaseModel):
+    at: int | None = None
+    provider: str | None = None
+    device: str | None = None
+
+
+@app.post('/api/workbench/auth/login-event')
+def record_auth_login_event(request: Request, body: LoginEventRequest):
+    claims = admin.verify_bearer(request)
+    return admin.record_login_event(
+        app.state.store,
+        request,
+        claims,
+        at=body.at,
+        provider=body.provider,
+        device=body.device,
+    )
+
+
 @app.get('/api/workbench/admin/me')
 def admin_me(request: Request):
     claims = admin.verify_bearer(request)
+    try:
+        admin.record_login_event(app.state.store, request, claims)
+    except Exception:
+        pass
     email = (claims.get('email') or '').strip()
     return {
         'is_admin': admin.is_admin_claims(claims),
@@ -449,6 +472,11 @@ def admin_update_user(uid: str, body: AdminUserUpdateRequest, claims: dict = Dep
 def admin_delete_user(uid: str, claims: dict = Depends(admin.require_admin)):
     actor_uid = claims.get('uid') or claims.get('sub') or ''
     return admin.delete_user_account(uid, actor_uid)
+
+
+@app.delete('/api/workbench/admin/users/{uid}/logins')
+def admin_delete_user_logins(uid: str, at: int | None = None, provider: str | None = None, _claims: dict = Depends(admin.require_admin)):
+    return admin.delete_login_events(app.state.store, uid, at=at, provider=provider)
 
 
 # ---------- Admin: embellishment models and transcription devices ----------

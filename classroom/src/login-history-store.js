@@ -14,8 +14,17 @@ export function describeLoginDevice(agent = '') {
 
 export function createLoginHistory(getStorage = () => localStorage) {
   const stores = new Map();
-  const valid = item => Number.isFinite(item?.at) && item.at > 0 && supported.has(item.provider) && typeof item.device === 'string' && item.device.length <= 100;
-  const clean = items => [...new Map((Array.isArray(items) ? items : []).filter(valid).map(({at, provider, device}) => [`${at}:${provider}`, {at, provider, device}])).values()].sort((a,b) => b.at - a.at).slice(0, 50);
+  const valid = item => Number.isFinite(item?.at) && item.at > 0 && supported.has(item.provider) && typeof item.device === 'string' && item.device.length <= 100 && (item.ip === undefined || (typeof item.ip === 'string' && item.ip.length <= 64));
+  const clean = items => {
+    const map = new Map();
+    for (const item of (Array.isArray(items) ? items : []).filter(valid)) {
+      const key = `${item.at}:${item.provider}`;
+      const prev = map.get(key);
+      const entry = item.ip ? {at: item.at, provider: item.provider, device: item.device, ip: item.ip} : {at: item.at, provider: item.provider, device: item.device};
+      if (!prev || (!prev.ip && entry.ip)) map.set(key, entry);
+    }
+    return [...map.values()].sort((a,b) => b.at - a.at).slice(0, 50);
+  };
   const forUser = uid => {
     if (!uid) throw new Error('login-history/missing-uid');
     if (stores.has(uid)) return stores.get(uid);
@@ -46,12 +55,21 @@ if (typeof window !== 'undefined') window.addEventListener('storage', event => l
 
 // Called only after successful explicit sign-in, before unrelated data merging.
 // Logging must never make authentication fail or store the raw token.
-export async function captureSuccessfulLogin(result, { currentUser, readSession, history = loginHistory, agent = '' }) {
+export async function captureSuccessfulLogin(result, { currentUser, readSession, history = loginHistory, agent = '', recordServerLogin = null }) {
   try {
     const user = result.user;
     if (!user || user.isAnonymous || currentUser()?.uid !== user.uid) return result;
     const session = await readSession(user);
-    if (session && currentUser()?.uid === user.uid) history.forUser(user.uid).record({...session, device:describeLoginDevice(agent)});
+    if (session && currentUser()?.uid === user.uid) {
+      const device = describeLoginDevice(agent);
+      history.forUser(user.uid).record({...session, device});
+      if (typeof recordServerLogin === 'function') {
+        void Promise.resolve(recordServerLogin(user, {...session, device})).then(meta => {
+          const ip = typeof meta?.ip === 'string' ? meta.ip.trim().slice(0, 64) : '';
+          if (ip && currentUser()?.uid === user.uid) history.forUser(user.uid).record({...session, device, ip});
+        }).catch(() => {});
+      }
+    }
   } catch { /* Logging is best effort when storage or the network is unavailable. */ }
   return result;
 }

@@ -80,6 +80,16 @@ export async function deleteAdminUser(uid) {
   });
 }
 
+export async function deleteAdminUserLogins(uid, { at, provider } = {}) {
+  const params = new URLSearchParams();
+  if (at !== undefined && at !== null) params.set('at', String(at));
+  if (provider) params.set('provider', String(provider));
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return adminRequest(`/users/${encodeURIComponent(uid)}/logins${qs}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function deleteAdminJob(jobId) {
   return adminRequest(`/jobs/${encodeURIComponent(jobId)}`, {
     method: 'DELETE',

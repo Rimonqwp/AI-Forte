@@ -12,7 +12,7 @@ function fixture(hasPassword=false) {
     reauthenticateWithCredential:async(user,credential)=>{calls.push('password-reauth');assert.equal(credential.password,'current-test');},
     validatePassword:async()=>{calls.push('policy');return {isValid:true};},
     linkWithCredential:async(user,credential)=>{calls.push('link');assert.equal(credential.email,user.email);assert.equal(credential.password,secret);user.providerData.push({providerId:'password'});},
-    updatePassword:async()=>calls.push('update'),reload:async()=>calls.push('reload'),sendPasswordResetEmail:async email=>calls.push(['reset',email]),
+    updatePassword:async()=>calls.push('update'),unlink:async(u,pid)=>{calls.push(['unlink',pid]);u.providerData=u.providerData.filter(item=>item.providerId!==pid);},reload:async()=>calls.push('reload'),sendPasswordResetEmail:async email=>calls.push(['reset',email]),
   };
   const service=createBindingService({currentUser:()=>user,sdk,changed:()=>calls.push('changed'),syncProfile:async()=>calls.push('sync')});
   return {sdk,service,calls,getUser:()=>user,setUser:value=>{user=value;}};
@@ -24,33 +24,39 @@ test('password confirmation and length validate without trimming a valid secret'
   assert.throws(()=>validatePasswordDraft(' '.repeat(8),' '.repeat(8)));
   assert.doesNotThrow(()=>validatePasswordDraft('  valid password  ','  valid password  '));
 });
-test('Google member gains password on same UID only after Google reauth and policy check',async()=>{
+test('Google member gains password on same UID directly while signed in',async()=>{
   const {service,calls,getUser}=fixture(); await service.savePassword('alice',{password:secret,confirmation:secret});
   assert.equal(getUser().uid,'alice');assert.equal(getUser().providerData.length,2);
-  assert.deepEqual(calls,['google-reauth','policy','link','reload','token','changed','sync']);
+  assert.deepEqual(calls,['policy','link','reload','token','changed','sync']);
 });
-test('existing password is verified before update and never re-linked',async()=>{
-  const {service,calls}=fixture(true);await service.savePassword('alice',{password:secret,confirmation:secret,currentPassword:'current-test'});
-  assert.deepEqual(calls,['password-reauth','policy','update','reload','token','changed','sync']);
+test('signed-in member updates existing password directly without re-linking',async()=>{
+  const {service,calls}=fixture(true);await service.savePassword('alice',{password:secret,confirmation:secret});
+  assert.deepEqual(calls,['policy','update','reload','token','changed','sync']);
 });
-test('mismatch, missing current password and unverified email never call SDK',async()=>{
+test('member with Google can disable email login, while password-only account cannot',async()=>{
   const {service,calls,getUser}=fixture(true);
-  await assert.rejects(service.savePassword('alice',{password:secret,confirmation:'other',currentPassword:'current-test'}));
-  await assert.rejects(service.savePassword('alice',{password:secret,confirmation:secret}));
+  await service.disableEmailLogin('alice');
+  assert.deepEqual(calls,[['unlink','password'],'reload','token','changed','sync']);
+  assert.equal(getUser().providerData.some(item=>item.providerId==='password'),false);
+  calls.length=0;
+  getUser().providerData=[{providerId:'password'}];
+  await assert.rejects(service.disableEmailLogin('alice'),error=>error.code==='password/last-provider');
+  assert.deepEqual(calls,[]);
+});
+test('mismatch and unverified email never call SDK',async()=>{
+  const {service,calls,getUser}=fixture(true);
+  await assert.rejects(service.savePassword('alice',{password:secret,confirmation:'other'}));
   getUser().emailVerified=false;
-  await assert.rejects(service.savePassword('alice',{password:secret,confirmation:secret,currentPassword:'current-test'}));
+  await assert.rejects(service.savePassword('alice',{password:secret,confirmation:secret}));
   assert.deepEqual(calls,[]);
 });
-test('policy failure and wrong old password cannot change credentials',async()=>{
+test('policy failure cannot change credentials',async()=>{
   const {service,calls,sdk}=fixture(true);sdk.validatePassword=async()=>({isValid:false});
-  await assert.rejects(service.savePassword('alice',{password:secret,confirmation:secret,currentPassword:'current-test'}),error=>error.code==='password/policy');
-  assert.deepEqual(calls,['password-reauth']);calls.length=0;
-  sdk.reauthenticateWithCredential=async()=>{throw {code:'auth/wrong-password'};};
-  await assert.rejects(service.savePassword('alice',{password:secret,confirmation:secret,currentPassword:'current-test'}));
+  await assert.rejects(service.savePassword('alice',{password:secret,confirmation:secret}),error=>error.code==='password/policy');
   assert.deepEqual(calls,[]);
 });
-test('account change during owner verification prevents password writes',async()=>{
-  const {service,sdk,calls,setUser}=fixture();sdk.reauthenticateWithPopup=async()=>setUser({uid:'bob'});
+test('account change during policy check prevents password writes',async()=>{
+  const {service,sdk,calls,setUser}=fixture();sdk.validatePassword=async()=>{setUser({uid:'bob'});return {isValid:true};};
   await assert.rejects(service.savePassword('alice',{password:secret,confirmation:secret}),error=>error.code==='binding/session-changed');assert.deepEqual(calls,[]);
 });
 test('reset sends only to current verified member email and rejects another UID',async()=>{

@@ -49,6 +49,144 @@ _catalog_cache: dict[str, Any] = {'at': 0.0, 'data': None, 'error': None}
 _catalog_lock = threading.Lock()
 _users_cache: dict[str, Any] = {'at': 0.0, 'items': None, 'error': None}
 _users_lock = threading.Lock()
+_login_events_lock = threading.Lock()
+_SUPPORTED_LOGIN_PROVIDERS = frozenset({'google.com', 'password', 'phone', 'github.com', 'apple.com', 'custom'})
+
+
+def extract_client_ip(request: Request) -> str:
+    for header in ('cf-connecting-ip', 'x-forwarded-for', 'x-real-ip'):
+        raw = (request.headers.get(header) or '').strip()
+        if raw:
+            first = raw.split(',')[0].strip().strip('[]')
+            if first and len(first) <= 64:
+                return first
+    host = (request.client.host if request.client else '') or ''
+    host = host.strip().strip('[]')
+    return host[:64] if host else ''
+
+
+def _describe_agent(agent: str) -> str:
+    text = agent or ''
+    if 'Android' in text:
+        os_name = 'Android'
+    elif any(k in text for k in ('iPhone', 'iPad', 'iPod')):
+        os_name = 'iOS / iPadOS'
+    elif 'Windows' in text:
+        os_name = 'Windows'
+    elif 'Macintosh' in text or 'Mac OS X' in text:
+        os_name = 'macOS'
+    elif 'Linux' in text:
+        os_name = 'Linux'
+    else:
+        os_name = ''
+    if 'Edg/' in text:
+        browser = 'Edge'
+    elif 'Firefox/' in text:
+        browser = 'Firefox'
+    elif 'Chrome/' in text or 'CriOS/' in text:
+        browser = 'Chrome'
+    elif 'Safari/' in text:
+        browser = 'Safari / WebKit'
+    else:
+        browser = ''
+    return ' · '.join(part for part in (os_name, browser) if part)
+
+
+def _login_events_path(store: jobs.Store) -> Path:
+    return store.root / 'login_events.json'
+
+
+def _read_login_events(store: jobs.Store) -> dict[str, Any]:
+    data = jobs.read_json(_login_events_path(store))
+    return data if isinstance(data, dict) else {}
+
+
+def _write_login_events(store: jobs.Store, data: dict[str, Any]) -> None:
+    path = _login_events_path(store)
+    tmp = path.with_suffix('.json.tmp')
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+    tmp.replace(path)
+
+
+def record_login_event(
+    store: jobs.Store,
+    request: Request,
+    claims: dict[str, Any],
+    *,
+    at: int | None = None,
+    provider: str | None = None,
+    device: str | None = None,
+) -> dict[str, Any]:
+    uid = claims.get('uid') or claims.get('sub') or ''
+    fb = claims.get('firebase') or {}
+    sign_in_provider = (provider or fb.get('sign_in_provider') or '').strip()
+    if not uid or sign_in_provider == 'anonymous':
+        return {'recorded': False, 'ip': ''}
+    if sign_in_provider not in _SUPPORTED_LOGIN_PROVIDERS:
+        sign_in_provider = 'custom'
+    auth_time = claims.get('auth_time')
+    ts_ms = int(at) if isinstance(at, (int, float)) and at > 0 else (int(auth_time * 1000) if isinstance(auth_time, (int, float)) and auth_time > 0 else int(time.time() * 1000))
+    ip = extract_client_ip(request)
+    dev = (device or '').strip()[:100] or _describe_agent(request.headers.get('user-agent', ''))
+    entry = {'at': ts_ms, 'provider': sign_in_provider, 'device': dev, 'ip': ip}
+    with _login_events_lock:
+        all_data = _read_login_events(store)
+        bucket = all_data.get(uid) if isinstance(all_data.get(uid), dict) else {}
+        existing = bucket.get('events') if isinstance(bucket.get('events'), list) else []
+        merged: dict[str, dict[str, Any]] = {}
+        for item in [entry, *existing]:
+            if not isinstance(item, dict):
+                continue
+            item_at = item.get('at')
+            item_provider = item.get('provider')
+            if not isinstance(item_at, (int, float)) or item_at <= 0 or item_provider not in _SUPPORTED_LOGIN_PROVIDERS:
+                continue
+            key = f'{int(item_at)}:{item_provider}'
+            prev = merged.get(key)
+            if not prev or (not prev.get('ip') and item.get('ip')):
+                merged[key] = {
+                    'at': int(item_at),
+                    'provider': item_provider,
+                    'device': str(item.get('device') or '')[:100],
+                    'ip': str(item.get('ip') or '')[:64],
+                }
+        ordered = sorted(merged.values(), key=lambda x: -x['at'])[:50]
+        latest_ip = next((item['ip'] for item in ordered if item.get('ip')), ip)
+        all_data[uid] = {
+            'last_ip': latest_ip,
+            'last_at': ordered[0]['at'] if ordered else ts_ms,
+            'events': ordered,
+        }
+        _write_login_events(store, all_data)
+    return {'recorded': True, **entry}
+
+
+def delete_login_events(store: jobs.Store, uid: str, *, at: int | None = None, provider: str | None = None) -> dict[str, Any]:
+    with _login_events_lock:
+        all_data = _read_login_events(store)
+        bucket = all_data.get(uid)
+        if not isinstance(bucket, dict):
+            return {'ok': True, 'remaining': 0}
+        if at is None and not provider:
+            all_data.pop(uid, None)
+            _write_login_events(store, all_data)
+            return {'ok': True, 'remaining': 0}
+        existing = bucket.get('events') if isinstance(bucket.get('events'), list) else []
+        kept = [
+            item for item in existing
+            if not (isinstance(item, dict) and item.get('at') == at and (not provider or item.get('provider') == provider))
+        ]
+        if kept:
+            latest_ip = next((item.get('ip') or '' for item in kept if item.get('ip')), '')
+            all_data[uid] = {
+                'last_ip': latest_ip,
+                'last_at': kept[0].get('at'),
+                'events': kept,
+            }
+        else:
+            all_data.pop(uid, None)
+        _write_login_events(store, all_data)
+        return {'ok': True, 'remaining': len(kept)}
 
 
 def admin_emails() -> set[str]:
@@ -706,6 +844,8 @@ def build_overview(store: jobs.Store, relay_keys_fn, devices_fn, force: bool = F
             songs_by_name.setdefault(pub_name, []).append(entry)
 
     # Also match published workbench jobs owned by a user to their songs list.
+    with _login_events_lock:
+        login_events_map = _read_login_events(store)
     song_lookup = {s.get('id'): s for s in catalog_songs}
     enriched_users = []
     for u in users:
@@ -733,8 +873,13 @@ def build_overview(store: jobs.Store, relay_keys_fn, devices_fn, force: bool = F
                     'created_at': j['created_at'],
                 }
         u_songs = list(u_songs_map.values())
+        login_bucket = login_events_map.get(u['uid']) if isinstance(login_events_map.get(u['uid']), dict) else {}
+        u_login_events = login_bucket.get('events') if isinstance(login_bucket.get('events'), list) else []
+        u_last_ip = str(login_bucket.get('last_ip') or '')
         enriched_users.append({
             **u,
+            'last_login_ip': u_last_ip,
+            'login_events': u_login_events,
             'jobs': u_jobs,
             'job_count': len(u_jobs),
             'songs': u_songs,

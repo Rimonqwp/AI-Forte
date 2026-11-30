@@ -1631,6 +1631,81 @@ button.admin-kpi-card:hover .admin-kpi-go {
   color: var(--a-muted);
 }
 
+.aum-email-login-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 14px;
+  border: 1px solid var(--a-border);
+  border-radius: 12px;
+  background: var(--a-surface);
+}
+
+.aum-email-login-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.aum-email-login-title strong {
+  font-size: 13.5px;
+  color: var(--a-strong);
+}
+
+.aum-email-login-row p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--a-muted);
+}
+
+.aum-switch {
+  appearance: none;
+  width: 42px;
+  height: 24px;
+  flex-shrink: 0;
+  border-radius: 999px;
+  background: #d2c0b3;
+  border: 2px solid transparent;
+  cursor: pointer;
+  position: relative;
+  margin: 0;
+  transition: background-color 0.16s ease;
+}
+
+.aum-switch::before {
+  content: '';
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fffcf7;
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  transition: transform 0.16s ease;
+}
+
+.aum-switch:checked {
+  background: #798c69;
+}
+
+.aum-switch:checked::before {
+  transform: translateX(18px);
+}
+
+.aum-switch:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.aum-switch:focus-visible {
+  outline: 2px solid var(--a-accent);
+  outline-offset: 3px;
+}
+
 .aum-password-row {
   display: flex;
   align-items: center;

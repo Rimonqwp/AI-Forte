@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   ArrowSquareOut,
@@ -26,7 +26,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { lockPageScroll } from './overlay-lifecycle.js';
-import { deleteAdminJob, deleteAdminUser, updateAdminUser } from './admin-api.js';
+import { deleteAdminJob, deleteAdminUser, deleteAdminUserLogins, updateAdminUser } from './admin-api.js';
 import { AdminJobRuns } from './AdminJobRuns.jsx';
 import { cloudStoreFor } from './cloud-stores.js';
 import { cacheKey } from './account-data.js';
@@ -182,6 +182,7 @@ export function AdminUserDetailModal({
   const [photoUrl, setPhotoUrl] = useState(user.photo_url || '');
   const [level, setLevel] = useState(String(user.level ?? 6));
   const [newPassword, setNewPassword] = useState('');
+  const passwordInputRef = useRef(null);
 
   // Inline confirmation states
   const [confirmDeletePassword, setConfirmDeletePassword] = useState(false);
@@ -190,6 +191,8 @@ export function AdminUserDetailModal({
 
   const isCurrentUser = Boolean(currentUid && user.uid === currentUid);
   const isProtected = Boolean(user.built_in_admin || isCurrentUser);
+  const emailLoginEnabled = Boolean(user.email_login_enabled ?? user.password?.has_password);
+  const hasOtherProvider = (user.providers || []).some(p => p.provider_id && p.provider_id !== 'password');
 
   // Sync draft inputs whenever user updates
   useEffect(() => {
@@ -263,7 +266,24 @@ export function AdminUserDetailModal({
       ? cloudStoreFor(uid, 'checkins', []).getSnapshot().value || []
       : readCloudCacheList(uid, 'checkins');
 
-    const logins = readJson(`puyadao.login-history.${uid}`, []);
+    const localLogins = readJson(`puyadao.login-history.${uid}`, []);
+    const serverLogins = Array.isArray(user.login_events) ? user.login_events : [];
+    const mergedLoginsMap = new Map();
+    for (const item of [...serverLogins, ...(Array.isArray(localLogins) ? localLogins : [])]) {
+      if (!item || !item.at || !item.provider) continue;
+      const key = `${item.at}:${item.provider}`;
+      const prev = mergedLoginsMap.get(key);
+      if (!prev || (!prev.ip && item.ip)) {
+        mergedLoginsMap.set(key, {
+          at: item.at,
+          provider: item.provider,
+          device: item.device || prev?.device || '',
+          ip: item.ip || prev?.ip || '',
+        });
+      }
+    }
+    const logins = [...mergedLoginsMap.values()].sort((a, b) => Number(b.at) - Number(a.at));
+    const latestLoginIp = user.last_login_ip || logins.find(item => item.ip)?.ip || '';
     const recent = readJson(`puyadao.score-history.${uid}.recent`, []);
     const practiced = readJson(`puyadao.score-history.${uid}.practiced`, []);
     const previewRaw = readJson(`puyadao.preview-time.${uid}`, []);
@@ -278,7 +298,8 @@ export function AdminUserDetailModal({
       scoreFavorites: Array.isArray(scoreFavorites) ? scoreFavorites : [],
       savedArrangements: Array.isArray(savedArrangements) ? savedArrangements : [],
       checkins: Array.isArray(checkins) ? checkins : [],
-      logins: Array.isArray(logins) ? logins : [],
+      logins,
+      latestLoginIp,
       recent: Array.isArray(recent) ? recent : [],
       practiced: Array.isArray(practiced) ? practiced : [],
       previewStats,
@@ -287,7 +308,7 @@ export function AdminUserDetailModal({
       workFavs: Array.isArray(workFavs) ? workFavs : [],
       playlists: Array.isArray(playlists) ? playlists : [],
     };
-  }, [user.uid, isCurrentUser, localRev]);
+  }, [user.uid, user.last_login_ip, user.login_events, isCurrentUser, localRev]);
 
   // Unified scores list: published catalog songs + workbench creations (published & unpublished) + saved arrangements + practiced
   const unifiedScores = useMemo(() => {
@@ -331,7 +352,7 @@ export function AdminUserDetailModal({
         bpm: job.bpm || null,
         cover: jobThumbnail(job, fullJob, pubSong),
         state: job.state,
-        meta: [job.transcriber, job.dettato_input, job.arranger].filter(Boolean).join(' · '),
+        meta: [job.transcriber, job.dettato_input, String(job.arranger || '').replace(/[（(][^）)]*中转站[^）)]*[）)]/g, '').trim()].filter(Boolean).join(' · '),
         time: job.created_at || '',
         navHash: `workbench?job=${encodeURIComponent(job.id)}`,
         navLabel: '打开工作台',
@@ -473,13 +494,31 @@ export function AdminUserDetailModal({
       showMessage('error', '新密码至少需要 6 位字符。');
       return;
     }
-    const ok = await runUpdate('password-set', { password: newPassword }, '已更新该用户的登录密码。');
+    const ok = await runUpdate(
+      'password-set',
+      { password: newPassword },
+      emailLoginEnabled ? '已更新该用户的登录密码。' : '已为该用户开启普通邮箱登录并设置密码。',
+    );
     if (ok) setNewPassword('');
   };
 
   const handleDeletePassword = async () => {
-    const ok = await runUpdate('password-del', { delete_password: true }, '已删除该用户的邮箱密码登录方式。');
+    const ok = await runUpdate('password-del', { delete_password: true }, '已关闭该用户的普通邮箱登录。');
     if (ok) setConfirmDeletePassword(false);
+  };
+
+  const handleToggleEmailLogin = () => {
+    if (emailLoginEnabled) {
+      if (!hasOtherProvider) return;
+      void handleDeletePassword();
+      return;
+    }
+    if (!user.email) {
+      showMessage('error', '该用户尚未绑定邮箱，请先在上方填写并保存邮箱后再开启普通邮箱登录。');
+      return;
+    }
+    setFeedback({ tone: 'ok', text: '请在下方输入 6 位以上登录密码并点击“开启并设置密码”，即可为该用户开启普通邮箱登录。' });
+    passwordInputRef.current?.focus();
   };
 
   const handleUnlinkProvider = async providerId => {
@@ -523,19 +562,32 @@ export function AdminUserDetailModal({
   };
 
   // Local / cloud-cache deletion handlers
-  const handleDeleteLoginEntry = target => {
-    const next = userActivity.logins.filter(item => !(item.at === target.at && item.provider === target.provider));
+  const handleDeleteLoginEntry = async target => {
+    const localList = readJson(`puyadao.login-history.${user.uid}`, []);
+    const next = (Array.isArray(localList) ? localList : []).filter(item => !(item.at === target.at && item.provider === target.provider));
     writeJson(`puyadao.login-history.${user.uid}`, next);
     loginHistory.refresh(`puyadao.login-history.${user.uid}`);
     setLocalRev(v => v + 1);
+    try {
+      await deleteAdminUserLogins(user.uid, { at: target.at, provider: target.provider });
+      await onRefresh(true);
+    } catch {
+      /* Local deletion succeeded even if backend is older. */
+    }
     showMessage('ok', '已移除该条登录记录。');
   };
 
-  const handleClearLogins = () => {
+  const handleClearLogins = async () => {
     writeJson(`puyadao.login-history.${user.uid}`, []);
     loginHistory.refresh(`puyadao.login-history.${user.uid}`);
     setLocalRev(v => v + 1);
-    showMessage('ok', '已清空本浏览器的登录记录。');
+    try {
+      await deleteAdminUserLogins(user.uid);
+      await onRefresh(true);
+    } catch {
+      /* Local deletion succeeded even if backend is older. */
+    }
+    showMessage('ok', '已清空登录记录。');
   };
 
   const handleRemoveFavoriteScore = songId => {
@@ -680,6 +732,10 @@ export function AdminUserDetailModal({
               <strong>{formatShortDate(user.last_login_at)}</strong>
             </div>
             <div>
+              <span>登录 IP</span>
+              <strong className="admin-mono" title={userActivity.latestLoginIp || undefined}>{userActivity.latestLoginIp || '—'}</strong>
+            </div>
+            <div>
               <span>总预览时长</span>
               <strong>{formatDurationZh(stats.total)}</strong>
             </div>
@@ -799,9 +855,53 @@ export function AdminUserDetailModal({
                       <Key size={16} weight="duotone" />
                       密码与登录方式
                     </h4>
-                    <span className={`admin-badge ${user.password?.has_password ? 'sage' : 'sand'}`}>
-                      {user.password?.has_password ? '已设置密码' : '未设置密码'}
+                    <span className={`admin-badge ${emailLoginEnabled ? 'sage' : 'sand'}`}>
+                      {emailLoginEnabled ? '邮箱登录已开启' : '未开启邮箱登录'}
                     </span>
+                  </div>
+
+                  <div className="aum-email-login-row">
+                    <div>
+                      <div className="aum-email-login-title">
+                        <strong>普通邮箱登录</strong>
+                        <span className={`admin-badge ${emailLoginEnabled ? 'sage' : 'sand'}`}>
+                          {emailLoginEnabled ? '已开启' : '未开启'}
+                        </span>
+                      </div>
+                      <p>
+                        {user.is_anonymous
+                          ? '匿名访客无邮箱，无法开启普通邮箱登录。'
+                          : emailLoginEnabled
+                            ? hasOtherProvider
+                              ? '已开启，该用户可使用绑定邮箱和密码登录；关闭后将仅保留其他已绑定方式。'
+                              : '当前账号仅绑定了邮箱密码登录，无法关闭。'
+                            : user.email
+                              ? '未开启；开启并设置 6 位以上密码后，该用户可直接使用邮箱和密码登录。'
+                              : '该用户尚未绑定邮箱，请先在上方保存邮箱后再开启。'}
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="aum-switch"
+                      aria-label="普通邮箱登录"
+                      checked={emailLoginEnabled}
+                      disabled={
+                        busyAction === 'password-del' ||
+                        busyAction === 'password-set' ||
+                        user.is_anonymous ||
+                        (!emailLoginEnabled && !user.email) ||
+                        (emailLoginEnabled && !hasOtherProvider)
+                      }
+                      title={
+                        emailLoginEnabled && !hasOtherProvider
+                          ? '该账号仅绑定了邮箱密码登录，无法关闭'
+                          : !emailLoginEnabled && !user.email
+                            ? '请先绑定邮箱'
+                            : undefined
+                      }
+                      onChange={handleToggleEmailLogin}
+                    />
                   </div>
 
                   <p className="aum-muted-note">
@@ -812,26 +912,27 @@ export function AdminUserDetailModal({
 
                   <form className="aum-password-row" onSubmit={handleSetPassword}>
                     <input
+                      ref={passwordInputRef}
                       type="password"
                       value={newPassword}
                       minLength={6}
                       maxLength={128}
                       autoComplete="new-password"
-                      placeholder="输入 6 位以上新密码，直接为用户设置或重置密码"
+                      placeholder={emailLoginEnabled ? '输入 6 位以上新密码，直接为用户重置密码' : '输入 6 位以上新密码，开启普通邮箱登录'}
                       onChange={e => setNewPassword(e.target.value)}
                     />
                     <button
                       type="submit"
                       className="admin-btn compact"
-                      disabled={!newPassword || newPassword.length < 6 || busyAction === 'password-set'}
+                      disabled={!newPassword || newPassword.length < 6 || busyAction === 'password-set' || (!emailLoginEnabled && !user.email)}
                     >
-                      {busyAction === 'password-set' ? '更新中…' : user.password?.has_password ? '重置密码' : '设置密码'}
+                      {busyAction === 'password-set' ? '更新中…' : emailLoginEnabled ? '重置密码' : '开启并设置密码'}
                     </button>
-                    {user.password?.has_password && (
+                    {emailLoginEnabled && hasOtherProvider && (
                       <button
                         type="button"
                         className="admin-btn compact danger"
-                        title="删除密码（按住 Shift 点击可直接删除）"
+                        title="关闭普通邮箱登录并删除密码（按住 Shift 点击可直接关闭）"
                         disabled={busyAction === 'password-del'}
                         onClick={event => {
                           if (event.shiftKey) {
@@ -842,14 +943,14 @@ export function AdminUserDetailModal({
                         }}
                       >
                         <Trash size={13} />
-                        删除密码
+                        关闭邮箱登录
                       </button>
                     )}
                   </form>
 
                   {confirmDeletePassword && (
                     <div className="aum-inline-confirm">
-                      <span>确认删除该用户的登录密码？删除后将无法再通过邮箱密码方式登录。</span>
+                      <span>确认关闭该用户的普通邮箱登录？关闭后将移除密码，仅保留其他已绑定方式登录。</span>
                       <div className="admin-chip-row">
                         <button type="button" className="admin-btn compact" onClick={() => setConfirmDeletePassword(false)}>
                           取消
@@ -860,7 +961,7 @@ export function AdminUserDetailModal({
                           disabled={busyAction === 'password-del'}
                           onClick={handleDeletePassword}
                         >
-                          {busyAction === 'password-del' ? '删除中…' : '确认删除密码'}
+                          {busyAction === 'password-del' ? '关闭中…' : '确认关闭'}
                         </button>
                       </div>
                     </div>
@@ -1012,6 +1113,10 @@ export function AdminUserDetailModal({
                       <strong>{formatDateTime(user.last_login_at)}</strong>
                     </div>
                     <div>
+                      <span>最近登录 IP</span>
+                      <strong className="admin-mono">{userActivity.latestLoginIp || '—'}</strong>
+                    </div>
+                    <div>
                       <span>最近令牌刷新</span>
                       <strong>{formatDateTime(user.last_refresh_at)}</strong>
                     </div>
@@ -1042,7 +1147,11 @@ export function AdminUserDetailModal({
                               {idx === 0 && <span className="admin-badge sage">最近一次</span>}
                               <strong>{formatDateTime(item.at)}</strong>
                             </div>
-                            <small>{item.device || '未知设备 / 浏览器'}</small>
+                            <small>
+                              {item.device || '未知设备 / 浏览器'}
+                              {' · '}
+                              <span className="admin-mono">IP {item.ip || '未记录'}</span>
+                            </small>
                           </div>
                           <button
                             type="button"

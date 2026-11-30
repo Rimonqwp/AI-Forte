@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, signInAnonymously, GoogleAuthProvider, GithubAuthProvider, OAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential, signOut, RecaptchaVerifier, linkWithPhoneNumber, sendEmailVerification, verifyBeforeUpdateEmail, reload, reauthenticateWithPopup, EmailAuthProvider, linkWithCredential, reauthenticateWithCredential, updatePassword, validatePassword, sendPasswordResetEmail, signInWithEmailAndPassword } from 'firebase/auth';
+import { initializeAuth, browserPopupRedirectResolver, browserLocalPersistence, browserSessionPersistence, indexedDBLocalPersistence, setPersistence, signInAnonymously, GoogleAuthProvider, GithubAuthProvider, OAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential, signOut, RecaptchaVerifier, linkWithPhoneNumber, sendEmailVerification, verifyBeforeUpdateEmail, reload, reauthenticateWithPopup, EmailAuthProvider, linkWithCredential, reauthenticateWithCredential, updatePassword, unlink, validatePassword, sendPasswordResetEmail, signInWithEmailAndPassword } from 'firebase/auth';
 import { createBindingService, normalizeEmail } from './account-bindings-service.js';
 import { stateClient } from './sql-state-client.js';
 import { mergeAccountValue } from './account-data.js';
@@ -14,7 +14,27 @@ const app = initializeApp({
   projectId: 'puyadao-75dd0',
   appId: '1:783569378912:web:955ac462d0295906506d05',
 });
-export const auth = getAuth(app);
+const tabSessionKey = 'puyadao.auth.tab-session';
+function initialPersistence() {
+  // A guest in another tab can already occupy shared storage on reload.
+  try {
+    if (sessionStorage.getItem(tabSessionKey)) return browserSessionPersistence;
+  } catch { /* Let Firebase select an available store. */ }
+  return [browserLocalPersistence, indexedDBLocalPersistence, browserSessionPersistence];
+}
+export const auth = initializeAuth(app, {
+  persistence: initialPersistence(),
+  popupRedirectResolver: browserPopupRedirectResolver,
+});
+
+export async function setLoginPersistence(remember) {
+  await setPersistence(auth, remember ? browserLocalPersistence : browserSessionPersistence);
+  try {
+    if (remember) sessionStorage.removeItem(tabSessionKey);
+    else sessionStorage.setItem(tabSessionKey, '1');
+  } catch { /* Browsers may restrict sessionStorage. */ }
+}
+
 const apiBase = import.meta.env.VITE_ACCOUNT_API_BASE || '/api/account';
 async function accountRequest(user, path, options = {}) {
   if (auth.currentUser?.uid !== user.uid) throw new Error('auth/session-changed');
@@ -116,7 +136,7 @@ export async function signOutAccount() {
 export function accountBindingService(changed) {
   return createBindingService({
     currentUser: () => auth.currentUser, changed, syncProfile: saveAccountProfile,
-    sdk: { linkWithPhoneNumber, sendEmailVerification, verifyBeforeUpdateEmail, reload, reauthenticateWithPopup, GoogleAuthProvider, EmailAuthProvider, linkWithCredential, reauthenticateWithCredential, updatePassword, validatePassword: password => validatePassword(auth, password), sendPasswordResetEmail: (email, settings) => sendPasswordResetEmail(auth, email, settings) },
+    sdk: { linkWithPhoneNumber, sendEmailVerification, verifyBeforeUpdateEmail, reload, reauthenticateWithPopup, GoogleAuthProvider, EmailAuthProvider, linkWithCredential, reauthenticateWithCredential, updatePassword, unlink, validatePassword: password => validatePassword(auth, password), sendPasswordResetEmail: (email, settings) => sendPasswordResetEmail(auth, email, settings) },
   });
 }
 export function phoneVerifier(element, parameters = {}) {
@@ -147,11 +167,22 @@ export async function resetLoginPassword(email) {
   catch (error) { if (error.code !== 'auth/user-not-found') throw error; }
 }
 
+const workbenchApiBase = import.meta.env.VITE_WORKBENCH_API_BASE || '/api/workbench';
+async function recordServerLogin(user, entry) {
+  const token = await user.getIdToken();
+  const response = await fetch(`${workbenchApiBase}/auth/login-event`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ at: entry.at, provider: entry.provider, device: entry.device }),
+  });
+  if (!response.ok) return null;
+  return response.json().catch(() => null);
+}
 async function readUserLoginSession(user) {
   return sessionFromToken(await user.getIdTokenResult());
 }
 function recordLoginCredential(result) {
-  return captureSuccessfulLogin(result, {currentUser: () => auth.currentUser, readSession: readUserLoginSession, agent: navigator.userAgent});
+  return captureSuccessfulLogin(result, {currentUser: () => auth.currentUser, readSession: readUserLoginSession, agent: navigator.userAgent, recordServerLogin});
 }
 export async function readAccountLoginSession(uid) {
   const user = auth.currentUser;

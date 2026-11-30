@@ -20,6 +20,7 @@ export function passwordError(error) {
     'password/mismatch': '两次输入的新密码不一致。',
     'password/current-required': '请输入当前密码。',
     'password/verified-email-required': '请先验证绑定邮箱，再设置登录密码。',
+    'password/last-provider': '当前账号仅使用邮箱密码登录，无法关闭普通邮箱登录。',
     'password/policy': '密码不符合账号安全要求，请增加长度或加入大小写字母、数字和符号。',
     'auth/weak-password': '密码强度不足，请换一个更安全的密码。',
     'auth/password-does-not-meet-requirements': '密码不符合账号安全要求，请增加长度或加入大小写字母、数字和符号。',
@@ -102,21 +103,27 @@ export function createBindingService({ currentUser, sdk, changed, syncProfile })
       member(uid);
       return email;
     },
-    async savePassword(uid, { password, confirmation, currentPassword }) {
+    async savePassword(uid, { password, confirmation }) {
       const user = member(uid);
       const hasPassword = user.providerData?.some(item => item.providerId === 'password');
-      validatePasswordDraft(password, confirmation, hasPassword ? (currentPassword || '') : undefined);
+      validatePasswordDraft(password, confirmation);
       if (!user.email || !user.emailVerified) throw Object.assign(new Error(), {code:'password/verified-email-required'});
       const email = user.email;
-      // Authenticate the current owner again; never sign into or create another UID.
-      if (hasPassword) await sdk.reauthenticateWithCredential(user, sdk.EmailAuthProvider.credential(email, currentPassword));
-      else if (user.providerData?.some(item => item.providerId === 'google.com')) await sdk.reauthenticateWithPopup(user, new sdk.GoogleAuthProvider());
-      member(uid);
-      if (user.email !== email) throw Object.assign(new Error(), {code:'binding/session-changed'});
       const policy = await sdk.validatePassword(password); member(uid);
       if (!policy.isValid) throw Object.assign(new Error(), {code:'password/policy'});
+      if (user.email !== email) throw Object.assign(new Error(), {code:'binding/session-changed'});
       if (hasPassword) await sdk.updatePassword(user, password);
       else await sdk.linkWithCredential(user, sdk.EmailAuthProvider.credential(email, password));
+      member(uid);
+      return finish(uid);
+    },
+    async disableEmailLogin(uid) {
+      const user = member(uid);
+      const hasPassword = user.providerData?.some(item => item.providerId === 'password');
+      if (!hasPassword) return user;
+      const hasOtherProvider = user.providerData?.some(item => item.providerId && item.providerId !== 'password');
+      if (!hasOtherProvider) throw Object.assign(new Error(), {code:'password/last-provider'});
+      await sdk.unlink(user, 'password');
       member(uid);
       return finish(uid);
     },
