@@ -446,7 +446,8 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
       await loadCatalog();
       onPublished(published);
     } catch (error) {
-      setState({busy: false, error: error.status === 401 || error.status === 403 ? '请先登录正式账号再发布。' : error.message});
+      setState({busy: false, error: error.status === 401 || error.status === 403 ? '请先登录正式账号再发布。'
+        : error.status === 404 ? '曲库服务暂时不能接收发布，修改已自动保存，请稍后再试。' : error.message});
       return;
     }
     setState({busy: false, error: ''});
