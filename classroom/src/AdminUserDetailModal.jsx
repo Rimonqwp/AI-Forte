@@ -110,6 +110,7 @@ function formatShortDate(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
   return date.toLocaleString('zh-CN', {
+    year: 'numeric',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -1096,33 +1097,6 @@ export function AdminUserDetailModal({
 
             {section === 'logins' && (
               <div className="aum-stack">
-                <div className="aum-card">
-                  <div className="aum-card-head">
-                    <h4>
-                      <Clock size={16} weight="duotone" />
-                      Firebase 认证会话概况
-                    </h4>
-                  </div>
-                  <div className="aum-kpi-strip">
-                    <div>
-                      <span>注册时间</span>
-                      <strong>{formatDateTime(user.created_at)}</strong>
-                    </div>
-                    <div>
-                      <span>最近登录</span>
-                      <strong>{formatDateTime(user.last_login_at)}</strong>
-                    </div>
-                    <div>
-                      <span>最近登录 IP</span>
-                      <strong className="admin-mono">{userActivity.latestLoginIp || '—'}</strong>
-                    </div>
-                    <div>
-                      <span>最近令牌刷新</span>
-                      <strong>{formatDateTime(user.last_refresh_at)}</strong>
-                    </div>
-                  </div>
-                </div>
-
                 <div className="aum-card">
                   <div className="aum-card-head">
                     <h4>
