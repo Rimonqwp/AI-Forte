@@ -122,3 +122,23 @@ def test_post_reply_quote_reactions_ownership_and_cascades(client, content_datab
     with content_database.connect() as db:
         for table in (s.comments, s.post_likes, s.comment_likes, s.bookmarks):
             assert db.scalar(select(func.count()).select_from(table)) == 0
+
+
+def test_workbench_publish_accepts_workbench_scores():
+    """Strummed chords, hand-corrected high frets and the generated version subtitle all pass validation."""
+    from sql_service.content import WorkbenchPublish
+    note = {'step': 0, 'string': 1, 'fret': 0, 'pitch': 66, 'role': 'melody', 'steps': 4, 'source': None, 'tech': None, 'vibrato': False}
+    body = {
+        'song': {'title': '至少還有你', 'artist': '林憶蓮', 'lyricist': '林夕', 'composer': 'Davy Chan', 'language': '华语', 'style': '流行', 'tags': ['指弹']},
+        'source': {'video_id': 'pQlAWZLOpgo', 'video_title': '至少還有你', 'channel': 'Timeless Music', 'channel_url': '',
+                   'duration': 279, 'upload_date': '2015-11-17', 'thumbnail': 'https://i.ytimg.com/vi/pQlAWZLOpgo/hqdefault.jpg'},
+        'arrangement': {'subtitle': 'Dettato · 分离精修（高精度） 指弹版（Gemini 4 Carbon加花）', 'description': '', 'level': 4, 'key': 'E'},
+        'score': {'format': 'guitar-tab-v1', 'capo': 2, 'bpm': 60, 'step_seconds': 0.25, 't0': 0, 'bars': 2, 'chords': ['E', 'A'],
+                  'beats': [0, 1], 'lyrics': [], 'events': [
+                      note,
+                      dict(note, step=16, string=2, fret=0, pitch=61, strum='down', strum_order=1, strum_steps=0.12),
+                      dict(note, step=20, fret=17, pitch=83, manual=True)]},
+        'models': {'transcription': 'dettato', 'arrangement': 'gemini'},
+    }
+    parsed = WorkbenchPublish.model_validate(body)
+    assert parsed.score.events[1].strum == 'down' and parsed.score.events[2].manual

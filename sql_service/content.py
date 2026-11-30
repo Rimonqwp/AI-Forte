@@ -161,7 +161,7 @@ class SourceMeta(CleanBody):
 
 
 class ArrangementMeta(CleanBody):
-    subtitle: str = Field(min_length=2, max_length=40)
+    subtitle: str = Field(min_length=2, max_length=60)
     description: str = Field(default='', max_length=120)
     level: int = Field(ge=1, le=5)
     key: str = Field(min_length=1, max_length=12)
@@ -171,13 +171,18 @@ class ScoreEvent(BaseModel):
     model_config = ConfigDict(extra='forbid')
     step: int = Field(ge=0, le=20000)
     string: int = Field(ge=1, le=6)
-    fret: int = Field(ge=0, le=15)
+    fret: int = Field(ge=0, le=24)
     pitch: int = Field(ge=28, le=100)
     role: Literal['melody', 'bass', 'fill', 'ornament']
     steps: int = Field(ge=1, le=512)
     source: str | None = Field(default=None, max_length=40)
     tech: Literal['hammer', 'pull', 'slide', 'harmonic'] | None = None
     vibrato: bool = False
+    # Chord strokes from the arranger and notes corrected by hand on the workbench.
+    strum: Literal['down', 'up'] | None = None
+    strum_order: int | None = Field(default=None, ge=0, le=5)
+    strum_steps: float | None = Field(default=None, gt=0, le=4)
+    manual: bool = False
 
 
 class ScoreBody(BaseModel):
