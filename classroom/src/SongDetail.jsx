@@ -8,6 +8,7 @@ import { useCloudState, localDay } from './useCloudState.js';
 import { formatPracticeTotal, songPracticeStats } from './song-practice-stats.js';
 import { AccountShortcut } from './AccountShortcut.jsx';
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ArrowLeft, ArrowRight, Bell, CaretDown, ChatCircle, Check, CheckCircle, CheckSquare, FileText, Fire, GraduationCap, Guitar, Heart, Lightbulb, List, MagnifyingGlass, Microphone, MusicNote, MusicNotes, Pause, PianoKeys, Plant, Play, SpeakerHigh, Sparkle, Star, Target, UsersThree, Warning, X } from '@phosphor-icons/react';
 import { App } from './App.jsx';
 import { ClassroomHeader } from './ClassroomHeader.jsx';
@@ -104,7 +105,7 @@ export function ClassroomApp() {
       <div className="classroom-route" inert={overlayPresence.present?true:undefined}>{content}</div>
     </MotionSwap>
     <MotionPresence show={!!overlayId}>{overlayId&&<SongDetail key={`overlay-${overlayId.id}-${overlayId.versionId || 'list'}`} song={songCatalog.find(song=>song.id===overlayId.id)||songCatalog[0]} modal initialVersionId={overlayId.versionId} returnLabel={routeKey==='home'?'返回首页':'返回搜索结果'} onClose={()=>setOverlayId(null)}/>}</MotionPresence>
-    <MotionPresence show={!!toast} preset="toast">{toast&&<div className={`toast toast--${toast.tone||'info'}`} role={toast.tone==='error'||toast.tone==='warning'?'alert':'status'}>{toast.tone==='error'||toast.tone==='warning'?<Warning size={20} weight="duotone"/>:<CheckCircle size={20} weight="duotone"/>}{toast.message}</div>}</MotionPresence>
+    {createPortal(<MotionPresence show={!!toast} preset="toast">{toast&&<div className={`toast toast--${toast.tone||'info'}`} role={toast.tone==='error'||toast.tone==='warning'?'alert':'status'}>{toast.tone==='error'||toast.tone==='warning'?<Warning size={20} weight="duotone"/>:<CheckCircle size={20} weight="duotone"/>}{toast.message}</div>}</MotionPresence>, document.body)}
   </PageLayout>;
 }
 
@@ -190,6 +191,6 @@ function SongDetail({song,modal=false,onClose,initialVersionId,returnLabel='返�
     </main>
     <MotionPresence show={!!selected} preset="page">{selected&&<Suspense fallback={<div role="status" className="practice-loading">正在加载乐谱…</div>}>{selected.sheet==='workbench-tab'?<TabPractice song={song} version={selected} onClose={close} dialogRef={dialog}/>:<ScorePractice song={song} version={selected} onClose={close} dialogRef={dialog}/>}</Suspense>}</MotionPresence>
     </div>
-    {toast&&<div className="toast" role="status">{toast}</div>}
+    {toast&&createPortal(<div className="toast" role="status">{toast}</div>, document.body)}
   </div>;
 }
