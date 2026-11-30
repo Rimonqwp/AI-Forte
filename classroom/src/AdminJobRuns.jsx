@@ -3,6 +3,7 @@ import {
   ArrowClockwise,
   ArrowLeft,
   ArrowSquareOut,
+  CaretRight,
   CheckCircle,
   Circle,
   CircleNotch,
@@ -660,141 +661,87 @@ export function AdminJobRuns({
       </div>
 
       {visibleGroups.length ? (
-        <div className="ajr-groups">
+        <div className="ajr-groups" role="list">
           {visibleGroups.map(group => {
-            const hash = songHash(group);
-            const failed = group.runs.filter(r => FAILED_STATES.has(r.state)).length;
-            const active = group.runs.filter(r => ACTIVE_STATES.has(r.state)).length;
+            const runs = group.visibleRuns;
+            const doneCount = runs.filter(r => r.state === 'done').length;
+            const failedCount = runs.filter(r => FAILED_STATES.has(r.state)).length;
+            const activeCount = runs.filter(r => ACTIVE_STATES.has(r.state)).length;
+            const firstError = runs.map(r => fullJobMap.get(r.jobId)?.error).find(Boolean);
+            const shownModes = runs.slice(0, 4);
+            const open = () => openRun(group.groupKey, runs[0].jobId);
             return (
-              <section key={group.groupKey} className="ajr-group">
-                <header className="ajr-group-head">
-                  <Thumb src={group.primary.cover} FallbackIcon={Waveform} className="ajr-group-cover" />
-                  <div className="ajr-group-title">
+              <div
+                key={group.groupKey}
+                role="listitem"
+                tabIndex={0}
+                className={`ajr-song ${failedCount ? 'has-failed' : ''} ${activeCount ? 'has-active' : ''}`}
+                aria-label={`查看《${group.primary.title}》的 ${runs.length} 个任务与日志`}
+                onClick={open}
+                onKeyDown={event => {
+                  if (event.target !== event.currentTarget) return;
+                  if (event.key === 'Enter' || event.key === ' ') {
+                    event.preventDefault();
+                    open();
+                  }
+                }}
+              >
+                <Thumb src={group.primary.cover} FallbackIcon={Waveform} className="ajr-song-cover" />
+                <div className="ajr-song-main">
+                  <div className="ajr-song-title">
                     <strong title={group.primary.title}>{group.primary.title}</strong>
-                    <small>
-                      {[group.primary.artist, `${group.runs.length} 个任务`, `最近 ${formatStamp(group.latestTime)}`]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </small>
-                  </div>
-                  <div className="admin-chip-row ajr-group-badges">
-                    {active > 0 && <span className="admin-badge orange">{active} 进行中</span>}
-                    {failed > 0 && <span className="admin-badge danger">{failed} 失败</span>}
                     <span className={`admin-badge ${group.published ? 'teal' : 'sand'}`}>{group.published ? '已发布' : '未发布'}</span>
-                    {hash && (
-                      <button type="button" className="admin-btn compact" onClick={() => onNavigate(hash)}>
-                        <ArrowSquareOut size={13} />
-                        歌曲页
-                      </button>
-                    )}
                   </div>
-                </header>
-
-                <div className="ajr-table" role="table" aria-label={`${group.primary.title} 的任务`}>
-                  <div className="ajr-tr ajr-th" role="row">
-                    <span role="columnheader">状态</span>
-                    <span role="columnheader">转录模式</span>
-                    <span role="columnheader">任务 ID</span>
-                    <span role="columnheader">处理步骤</span>
-                    <span role="columnheader">乐理</span>
-                    <span role="columnheader">耗时</span>
-                    <span role="columnheader">创建时间</span>
-                    <span role="columnheader" className="ajr-th-actions">
-                      操作
-                    </span>
+                  <small className="ajr-song-sub">
+                    {[group.primary.artist, `最近 ${formatStamp(group.latestTime)}`].filter(Boolean).join(' · ')}
+                  </small>
+                  <div className="ajr-song-modes">
+                    {shownModes.map(run => {
+                      const full = fullJobMap.get(run.jobId);
+                      const label = full?.dettato_input_label || run.dettato_input || full?.transcriber_label || run.transcriber || '任务';
+                      return (
+                        <span key={run.jobId} className={`ajr-mode-chip state-${run.state}`} title={`${modeLabel(run, full)} · ${run.jobId}`}>
+                          <i aria-hidden="true" />
+                          {label}
+                        </span>
+                      );
+                    })}
+                    {runs.length > shownModes.length && <span className="ajr-mode-chip is-more">+{runs.length - shownModes.length}</span>}
                   </div>
-                  {group.visibleRuns.map(run => {
-                    const full = fullJobMap.get(run.jobId);
-                    return (
-                      <div
-                        key={run.jobId}
-                        role="row"
-                        tabIndex={0}
-                        className={`ajr-tr ajr-row state-${run.state}`}
-                        aria-label={`查看任务 ${run.jobId} 的状态与日志`}
-                        onClick={() => openRun(group.groupKey, run.jobId)}
-                        onKeyDown={event => {
-                          if (event.target !== event.currentTarget) return;
-                          if (event.key === 'Enter' || event.key === ' ') {
-                            event.preventDefault();
-                            openRun(group.groupKey, run.jobId);
-                          }
-                        }}
-                      >
-                        <span role="cell">
-                          <StateBadge state={run.state} />
-                        </span>
-                        <span role="cell" className="ajr-cell-mode">
-                          <strong>{full?.transcriber_label || run.transcriber || '—'}</strong>
-                          {(full?.dettato_input_label || run.dettato_input) && (
-                            <small>{full?.dettato_input_label || run.dettato_input}</small>
-                          )}
-                        </span>
-                        <span role="cell" className="ajr-cell-id">
-                          <span className="ajr-mono" title={run.jobId}>
-                            {run.jobId.slice(0, 12)}
-                          </span>
-                          <button
-                            type="button"
-                            className="ajr-mini-btn"
-                            title="复制任务 ID"
-                            aria-label={`复制任务 ID ${run.jobId}`}
-                            onClick={event => {
-                              event.stopPropagation();
-                              onCopy(run.jobId);
-                            }}
-                          >
-                            <Copy size={12} />
-                          </button>
-                        </span>
-                        <span role="cell">
-                          <StepBar steps={full?.steps} />
-                        </span>
-                        <span role="cell" className="ajr-cell-muted">
-                          {musicFacts(run, full, false) || '—'}
-                        </span>
-                        <span role="cell" className="ajr-cell-num">
-                          {formatSeconds(full?.elapsed_seconds)}
-                        </span>
-                        <span role="cell" className="ajr-cell-num ajr-cell-muted">
-                          {formatStamp(run.time)}
-                        </span>
-                        <span role="cell" className="ajr-cell-actions">
-                          <button
-                            type="button"
-                            className="ajr-mini-btn is-labeled"
-                            onClick={event => {
-                              event.stopPropagation();
-                              openRun(group.groupKey, run.jobId);
-                            }}
-                          >
-                            <TerminalWindow size={13} />
-                            日志
-                          </button>
-                          <button
-                            type="button"
-                            className="ajr-mini-btn"
-                            title="在工作台打开"
-                            aria-label={`在工作台打开任务 ${run.jobId}`}
-                            onClick={event => {
-                              event.stopPropagation();
-                              onNavigate(`workbench?job=${encodeURIComponent(run.jobId)}`);
-                            }}
-                          >
-                            <ArrowSquareOut size={13} />
-                          </button>
-                        </span>
-                        {FAILED_STATES.has(run.state) && full?.error && (
-                          <span className="ajr-row-error" role="cell">
-                            <XCircle size={12} weight="fill" />
-                            {full.error}
-                          </span>
-                        )}
-                      </div>
-                    );
-                  })}
+                  {firstError && (
+                    <small className="ajr-song-error" title={firstError}>
+                      <XCircle size={12} weight="fill" />
+                      {firstError}
+                    </small>
+                  )}
                 </div>
-              </section>
+                <div className="ajr-song-stats" aria-label="任务状态统计">
+                  <span className="ajr-song-total">
+                    <b>{runs.length}</b>个任务
+                  </span>
+                  <span className="ajr-song-counts">
+                    {doneCount > 0 && (
+                      <span className="is-done" title="已完成">
+                        <CheckCircle size={13} weight="fill" />
+                        {doneCount}
+                      </span>
+                    )}
+                    {activeCount > 0 && (
+                      <span className="is-active" title="进行中">
+                        <CircleNotch size={13} weight="bold" />
+                        {activeCount}
+                      </span>
+                    )}
+                    {failedCount > 0 && (
+                      <span className="is-failed" title="失败">
+                        <XCircle size={13} weight="fill" />
+                        {failedCount}
+                      </span>
+                    )}
+                  </span>
+                </div>
+                <CaretRight size={16} className="ajr-song-caret" aria-hidden="true" />
+              </div>
             );
           })}
         </div>
