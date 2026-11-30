@@ -179,6 +179,17 @@ function DeviceRow({ dev, transcriberLabels }) {
 }
 
 function openHash(hash) {
+  const raw = String(hash || '').replace(/^#/, '');
+  if (raw.startsWith('song?')) {
+    const params = new URLSearchParams(raw.split('?')[1] || '');
+    const id = params.get('id');
+    if (id) {
+      window.dispatchEvent(new CustomEvent('classroom:open-song', {
+        detail: { id, versionId: params.get('version') || undefined },
+      }));
+      return;
+    }
+  }
   window.location.hash = hash;
 }
 

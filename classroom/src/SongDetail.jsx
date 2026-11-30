@@ -1,18 +1,16 @@
 import { lockPageScroll, restoreOverlayFocus } from './overlay-lifecycle.js';
-import { MotionPresence, MotionSwap, useMotionPresence, useMotionSurface, useCompactNavigation } from './Motion.jsx';
+import { MotionPresence, MotionSwap, useMotionPresence, useMotionSurface } from './Motion.jsx';
 import { useCatalog } from './useCatalog.js';
 import { useAccount } from './account-context.js';
 import { recordScoreVisit } from './score-history.js';
 import { useTrackScorePreview } from './recent-preview-stats.js';
-import { useCloudState, localDay } from './useCloudState.js';
+import { useCloudState } from './useCloudState.js';
 import { formatPracticeTotal, songPracticeStats } from './song-practice-stats.js';
-import { AccountShortcut } from './AccountShortcut.jsx';
 import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowLeft, ArrowRight, Bell, CaretDown, ChatCircle, Check, CheckCircle, CheckSquare, FileText, Fire, GraduationCap, Guitar, Heart, Lightbulb, List, MagnifyingGlass, Microphone, MusicNote, MusicNotes, Pause, PianoKeys, Plant, Play, SpeakerHigh, Sparkle, Star, Target, UsersThree, Warning, X } from '@phosphor-icons/react';
+import { ArrowLeft, ChatCircle, Check, CheckCircle, CheckSquare, FileText, Fire, GraduationCap, Guitar, Heart, Lightbulb, Microphone, MusicNote, MusicNotes, Pause, PianoKeys, Plant, Play, SpeakerHigh, Sparkle, Star, Target, Warning, X } from '@phosphor-icons/react';
 import { App } from './App.jsx';
-import { ClassroomHeader } from './ClassroomHeader.jsx';
-import { PageLayout, PageHeader, RouteFallbackHeader } from './PageLayout.jsx';
+import { PageLayout, RouteFallbackHeader } from './PageLayout.jsx';
 import { DatabaseSearchPage } from './DatabaseSearchPage.jsx';
 import './song-detail.css';
 import { CustomSelect } from './CustomSelect.jsx';
@@ -72,22 +70,82 @@ function VersionBadge({label}) {
 }
 
 
+function parseSongHash(value) {
+  if (!value || !value.startsWith('#song?')) return null;
+  const params = new URLSearchParams(value.split('?')[1] || '');
+  const id = params.get('id');
+  if (!id) return null;
+  return { id, versionId: params.get('version') || undefined };
+}
+
 export function ClassroomApp() {
   const catalog = useCatalog();
   const songCatalog = catalog.songs;
-  const [hash,setHash]=useState(window.location.hash);
-  const [overlayId,setOverlayId]=useState(null);
+  const initialSong = parseSongHash(window.location.hash);
+  const [hash,setHash]=useState(()=>(initialSong ? '' : window.location.hash));
+  const [overlayId,setOverlayId]=useState(initialSong);
   const [toast,setToast]=useState(null);
   const toastTimer=useRef(null);
-  useEffect(()=>{const update=()=>{setHash(window.location.hash);setOverlayId(null);};const open=event=>setOverlayId({id:event.detail.id,versionId:event.detail.versionId});const showToast=event=>{const message=event.detail?.message;if(!message)return;setToast({message,tone:event.detail?.tone||'info'});clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(null),3000);};window.addEventListener('hashchange',update);window.addEventListener('classroom:open-song',open);window.addEventListener('classroom:toast',showToast);return()=>{window.removeEventListener('hashchange',update);window.removeEventListener('classroom:open-song',open);window.removeEventListener('classroom:toast',showToast);clearTimeout(toastTimer.current);};},[]);
-  const isDetail=hash.startsWith('#song?');
-  const params=new URLSearchParams(hash.split('?')[1]);
+  const lastNonSongHash=useRef(initialSong ? '' : window.location.hash);
+
+  useEffect(()=>{
+    if (!window.location.hash.startsWith('#song?')) return;
+    const url = new URL(window.location.href);
+    url.hash = '';
+    window.history.replaceState(window.history.state, '', url);
+  },[]);
+
+  useEffect(()=>{
+    const showToastMessage=(message,tone='info')=>{
+      if(!message)return;
+      setToast({message,tone});
+      clearTimeout(toastTimer.current);
+      toastTimer.current=setTimeout(()=>setToast(null),3000);
+    };
+    const update=()=>{
+      const next=window.location.hash;
+      if(next.startsWith('#song?')){
+        const parsed=parseSongHash(next);
+        const url=new URL(window.location.href);
+        url.hash=lastNonSongHash.current;
+        window.history.replaceState(window.history.state,'',url);
+        if(parsed)setOverlayId(parsed);
+        return;
+      }
+      lastNonSongHash.current=next;
+      setHash(next);
+      setOverlayId(null);
+    };
+    const open=event=>setOverlayId({id:event.detail.id,versionId:event.detail.versionId});
+    const showToast=event=>showToastMessage(event.detail?.message,event.detail?.tone||'info');
+    window.addEventListener('hashchange',update);
+    window.addEventListener('classroom:open-song',open);
+    window.addEventListener('classroom:toast',showToast);
+    return()=>{
+      window.removeEventListener('hashchange',update);
+      window.removeEventListener('classroom:open-song',open);
+      window.removeEventListener('classroom:toast',showToast);
+      clearTimeout(toastTimer.current);
+    };
+  },[]);
+
+  const overlaySong = overlayId ? songCatalog.find(song=>song.id===overlayId.id) || null : null;
+  useEffect(()=>{
+    if(!overlayId || catalog.loading || overlaySong) return;
+    setOverlayId(null);
+    setToast({message:'歌曲不存在或已下架。',tone:'warning'});
+    clearTimeout(toastTimer.current);
+    toastTimer.current=setTimeout(()=>setToast(null),3000);
+  },[overlayId,catalog.loading,overlaySong]);
+
   const isWorkbench=hash.startsWith('#workbench');
   const isTranscribe=hash.startsWith('#transcribe');
   const isAdmin=hash==='#admin'||hash.startsWith('#admin?');
   const isLegal=['#terms','#privacy','#copyright','#community-rules'].some(prefix=>hash===prefix||hash.startsWith(prefix+'?'));
-  const routeKey = isWorkbench ? 'workbench' : isTranscribe ? 'transcribe' : isAdmin ? 'admin' : isLegal ? 'legal' : isDetail ? `song-${params.get('id')}` : hash.startsWith('#scores') ? 'scores' : 'home';
-  const overlayPresence = useMotionPresence(!!overlayId);
+  const routeKey = isWorkbench ? 'workbench' : isTranscribe ? 'transcribe' : isAdmin ? 'admin' : isLegal ? 'legal' : hash.startsWith('#scores') ? 'scores' : 'home';
+  const returnLabel = routeKey === 'admin' ? '返回控制台' : routeKey === 'workbench' ? '返回工作台' : routeKey === 'home' ? '返回首页' : '返回搜索结果';
+  const overlayVisible = Boolean(overlayId && overlaySong);
+  const overlayPresence = useMotionPresence(overlayVisible);
   let content;
   const fallback = children => <><RouteFallbackHeader/>{children}</>;
   // The local workbench stays available when the catalogue cannot load.
@@ -98,18 +156,17 @@ export function ClassroomApp() {
   else if (catalog.loading) content=fallback(<div className="account-bootstrap" role="status">正在加载曲库…</div>);
   else if (catalog.error) content=fallback(<div className="account-bootstrap" role="alert">{catalog.error}<button onClick={catalog.retry}>重试</button></div>);
   else if (!songCatalog.length) content=fallback(<p role="status">曲库暂时没有乐谱。</p>);
-  else if (isDetail && !songCatalog.some(song=>song.id===params.get('id'))) content=fallback(<div role="alert">歌曲不存在或已下架。<button onClick={()=>{window.location.hash='scores?q=';}}>返回曲库</button></div>);
-  else content=isDetail?<SongDetail key={params.get('id')} song={songCatalog.find(song=>song.id===params.get('id'))}/>:hash.startsWith('#scores')?<DatabaseSearchPage hash={hash}/>:<App managedRoute/>;
+  else content=hash.startsWith('#scores')?<DatabaseSearchPage hash={hash}/>:<App managedRoute/>;
   return <PageLayout headerInert={overlayPresence.present}>
     <MotionSwap motionKey={routeKey} motionOrder={routeKey === 'home' ? 0 : routeKey === 'scores' ? 1 : 2} preset="route" onReady={()=>window.scrollTo({top:0,behavior:'instant'})}>
       <div className="classroom-route" inert={overlayPresence.present?true:undefined}>{content}</div>
     </MotionSwap>
-    <MotionPresence show={!!overlayId}>{overlayId&&<SongDetail key={`overlay-${overlayId.id}-${overlayId.versionId || 'list'}`} song={songCatalog.find(song=>song.id===overlayId.id)||songCatalog[0]} modal initialVersionId={overlayId.versionId} returnLabel={routeKey==='home'?'返回首页':'返回搜索结果'} onClose={()=>setOverlayId(null)}/>}</MotionPresence>
+    <MotionPresence show={overlayVisible}>{overlayVisible&&<SongDetail key={`overlay-${overlayId.id}-${overlayId.versionId || 'list'}`} song={overlaySong} initialVersionId={overlayId.versionId} returnLabel={returnLabel} onClose={()=>setOverlayId(null)}/>}</MotionPresence>
     {createPortal(<MotionPresence show={!!toast} preset="toast">{toast&&<div className={`toast toast--${toast.tone||'info'}`} role={toast.tone==='error'||toast.tone==='warning'?'alert':'status'}>{toast.tone==='error'||toast.tone==='warning'?<Warning size={20} weight="duotone"/>:<CheckCircle size={20} weight="duotone"/>}{toast.message}</div>}</MotionPresence>, document.body)}
   </PageLayout>;
 }
 
-function SongDetail({song,modal=false,onClose,initialVersionId,returnLabel='返回搜索结果'}) {
+function SongDetail({song,onClose,initialVersionId,returnLabel='返回搜索结果'}) {
   const motion = useMotionSurface('dialog');
   const catalog = useCatalog();
   const versions = catalog.versions.filter(version => version.song_id === song.id);
@@ -120,7 +177,6 @@ function SongDetail({song,modal=false,onClose,initialVersionId,returnLabel='返�
   const saved=practiceSaved.filter(id=>id.startsWith(`${song.id}:`)).map(id=>id.slice(song.id.length+1));
   const setSaved=change=>setPracticeSaved(values=>{const current=values.filter(id=>id.startsWith(`${song.id}:`)).map(id=>id.slice(song.id.length+1));return [...values.filter(id=>!id.startsWith(`${song.id}:`)),...change(current).map(id=>`${song.id}:${id}`)];});
   const [songFavorites,setSongFavorites]=useCloudState('favorites',[]);
-  const [checkins,setCheckins]=useCloudState('checkins',[]);
   const songSaved=songFavorites.includes(song.id);
   const setSongSaved=next=>setSongFavorites(values=>(typeof next==='function'?next(values.includes(song.id)):next)?[...new Set([...values,song.id])]:values.filter(id=>id!==song.id));
   const [section,setSection]=useState('versions');
@@ -134,21 +190,17 @@ function SongDetail({song,modal=false,onClose,initialVersionId,returnLabel='返�
   const [tempo,setTempo]=useState(80);
   const [playing,setPlaying]=useState(false);
   const [toast,setToast]=useState('');
-  const [mobileNav,setMobileNav]=useState(false);
-  const navMotion = useMotionPresence(mobileNav);
-  const compact = useCompactNavigation();
   const overlayDialog=useRef(null);
   const dialog=useRef(null),audio=useRef(null),nodes=useRef([]),timer=useRef(null),toastTimer=useRef(null);
   const stop=()=>{nodes.current.forEach(node=>{try{node.stop();}catch{}});nodes.current=[];clearTimeout(timer.current);setPlaying(false);};
   const notify=text=>{setToast(text);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),3200);};
   const close=()=>{stop();setSelected(null);};
-  const back=()=>{if(modal){onClose();return;}window.location.hash=sessionStorage.getItem('classroom.lastScoreSearch')||'scores?q=周杰伦';};
-  const home=()=>{window.location.hash='';};
+  const back=()=>{onClose();};
   useEffect(()=>{const previousTitle=document.title;document.title=`${song.title} · 玩家编配版本 · 谱芽岛`;return()=>{document.title=previousTitle;};},[song.title]);
-  useEffect(()=>{if(!modal)window.scrollTo({top:0});return()=>{nodes.current.forEach(node=>{try{node.stop();}catch{}});clearTimeout(timer.current);clearTimeout(toastTimer.current);audio.current?.close();};},[]);
-  useEffect(()=>{if(!modal)return;return lockPageScroll();},[modal]);
-  useEffect(()=>{if(!modal||selected)return;const previous=document.activeElement, closingRoot=overlayDialog.current;overlayDialog.current?.focus({preventScroll:true});const handle=event=>{if(event.key==='Escape'){event.preventDefault();onClose();}if(event.key==='Tab'){const controls=[...overlayDialog.current.querySelectorAll('button,input,select,a[href]')].filter(el=>!el.disabled&&el.getClientRects().length);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&(document.activeElement===first||document.activeElement===overlayDialog.current)){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}};document.addEventListener('keydown',handle);return()=>{document.removeEventListener('keydown',handle);restoreOverlayFocus(previous,closingRoot);};},[modal,selected,onClose]);
-  useEffect(()=>{if(!practicePresence.present)return;const previous=document.activeElement, closingRoot=dialog.current;dialog.current?.focus();const escape=event=>{if(event.key==='Escape')close();if(event.key==='Tab'){const controls=[...((modal?overlayDialog.current:dialog.current)?.querySelectorAll('button,input,select')||[])].filter(el=>!el.disabled&&el.getClientRects().length);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&(document.activeElement===first||document.activeElement===dialog.current)){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}};document.addEventListener('keydown',escape);const unlock=modal?()=>{}:lockPageScroll();return()=>{document.removeEventListener('keydown',escape);unlock();restoreOverlayFocus(previous,closingRoot);};},[practicePresence.present,modal]);
+  useEffect(()=>()=>{nodes.current.forEach(node=>{try{node.stop();}catch{}});clearTimeout(timer.current);clearTimeout(toastTimer.current);audio.current?.close();},[]);
+  useEffect(()=>lockPageScroll(),[]);
+  useEffect(()=>{if(selected)return;const previous=document.activeElement, closingRoot=overlayDialog.current;overlayDialog.current?.focus({preventScroll:true});const handle=event=>{if(event.key==='Escape'){event.preventDefault();onClose();}if(event.key==='Tab'){const controls=[...overlayDialog.current.querySelectorAll('button,input,select,a[href]')].filter(el=>!el.disabled&&el.getClientRects().length);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&(document.activeElement===first||document.activeElement===overlayDialog.current)){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}};document.addEventListener('keydown',handle);return()=>{document.removeEventListener('keydown',handle);restoreOverlayFocus(previous,closingRoot);};},[selected,onClose]);
+  useEffect(()=>{if(!practicePresence.present)return;const previous=document.activeElement, closingRoot=dialog.current;dialog.current?.focus();const escape=event=>{if(event.key==='Escape')close();if(event.key==='Tab'){const controls=[...(overlayDialog.current?.querySelectorAll('button,input,select')||[])].filter(el=>!el.disabled&&el.getClientRects().length);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&(document.activeElement===first||document.activeElement===dialog.current)){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}};document.addEventListener('keydown',escape);return()=>{document.removeEventListener('keydown',escape);restoreOverlayFocus(previous,closingRoot);};},[practicePresence.present]);
   const play=async()=>{if(playing){stop();return;}audio.current ||= new (window.AudioContext||window.webkitAudioContext)();await audio.current.resume();const start=audio.current.currentTime+.05,beat=60/tempo;[60,64,67,72,67,64,62,60].forEach((note,i)=>{const osc=audio.current.createOscillator(),gain=audio.current.createGain();osc.type=selected?.instrument==='钢琴'?'sine':'triangle';osc.frequency.value=440*Math.pow(2,(note-69)/12);gain.gain.setValueAtTime(0,start+i*beat);gain.gain.linearRampToValueAtTime(.12,start+i*beat+.015);gain.gain.exponentialRampToValueAtTime(.001,start+(i+.95)*beat);osc.connect(gain);gain.connect(audio.current.destination);osc.start(start+i*beat);osc.stop(start+(i+1)*beat);nodes.current.push(osc);});setPlaying(true);timer.current=setTimeout(()=>setPlaying(false),beat*8000);notify('正在播放练习音色。');};
   const change=(key,value)=>setFilters(previous=>({...previous,[key]:value}));
   const performances=demoPerformances.map(performance=>({...performance,singer:performance.singer||song.artist,count:versions.filter(version=>version.performanceId===performance.id).length})).filter(performance=>performance.count>0);
@@ -158,18 +210,9 @@ function SongDetail({song,modal=false,onClose,initialVersionId,returnLabel='返�
   const sectionItems=[{id:'info',label:'歌曲信息',Icon:MusicNotes},{id:'versions',label:'选择乐谱版本',Icon:GraduationCap},{id:'comments',label:'相关讨论',count:discussionCount,Icon:ChatCircle}];
   const chooseSection=id=>{setSection(id);overlayDialog.current?.querySelector(`#${id==='info'?'detail-song-info':`detail-${id}`}`)?.scrollIntoView({behavior:'smooth',block:'start'});};
   const sectionNav=<div className="detail-side-nav" role="navigation" aria-label="歌曲详情导航">{sectionItems.map(({id,label,Icon,count})=><button key={id} className={section===id?'active':''} aria-current={section===id?'location':undefined} onClick={()=>chooseSection(id)}><Icon size={22}/><span>{label}</span>{count!==undefined&&<small>（{count}）</small>}</button>)}</div>;
-  return <div {...(modal ? motion : {})} className={`song-detail-mode${modal?' detail-overlay':''}`} onMouseDown={event=>{if(modal&&event.target===event.currentTarget)onClose();}}>
-    <div className={(modal?'detail-overlay-frame':'detail-page-frame')+(practicePresence.present?' has-practice':'')} role={modal?'dialog':undefined} aria-modal={modal?true:undefined} aria-label={modal?`${song.title} · 选择乐谱版本`:undefined} tabIndex={modal?-1:undefined} ref={overlayDialog}>{modal&&<div className="detail-overlay-header">{!practicePresence.present&&<><button className="detail-back" onClick={back}><ArrowLeft size={16}/>{returnLabel}</button>{sectionNav}</>}<button className="detail-overlay-close" aria-label="关闭版本选择" onClick={onClose}><X size={21}/></button></div>}
-    {!modal&&!practicePresence.present&&<><PageHeader><ClassroomHeader assets={assets} isSearchPage savedCount={songFavorites.length}
-      onHome={home} onResults={text=>{window.location.hash='scores?q='+encodeURIComponent(text||'');}}
-      onCommunity={()=>chooseSection('comments')} onOpen={value=>{sessionStorage.setItem('classroom.pendingHomeAction',JSON.stringify({action:'open',value}));home();}}
-      checkedIn={checkins.includes(localDay())} onCheckIn={()=>setCheckins(items=>[...new Set([...items,localDay()])].slice(-1000))}/></PageHeader>
-    <section className="detail-hero" aria-label="选择歌曲编配版本"><img className="detail-hero-art" src={detailAssets+'detail-hero-v2.png'} alt="阳光洒进音乐教室，女孩抱着尤克里里，钢琴旁摆着乐谱"/>
-      <div className="detail-hero-content"><h1><MusicNotes size={26}/>同一首歌，也有不同玩家的编配版本 <Sparkle size={24} weight="fill"/></h1><p className="detail-hero-promise">选择你想练习的乐谱版本，让练习更适合你的水平与需求！<Sparkle size={14} weight="fill"/></p>
-        <div className="detail-steps">{[{Icon:MagnifyingGlass,title:'1 搜索歌曲',text:'如：稻香'},{Icon:MusicNotes,title:'2 进入歌曲页面',text:'查看歌曲信息与多个版本'},{Icon:UsersThree,title:'3 选择玩家版本',text:'根据乐器、难度、风格挑选'},{Icon:FileText,title:'4 进入谱面详情',text:'查看完整乐谱并开始练习'}].map(({Icon,title,text},index)=><React.Fragment key={title}><div className="detail-step"><Icon size={28}/><span><strong>{title}</strong><small>{text}</small></span></div>{index<3&&<ArrowRight className="detail-step-arrow" size={21}/>}</React.Fragment>)}</div>
-      </div>
-    </section></>}
-    <main data-motion={modal?'page':undefined} data-motion-state={practicePresence.present?'exit':'enter'} className="song-detail-page" hidden={practicePresence.present}>{!modal&&<aside className="detail-sidebar"><button className="detail-back" onClick={back}><ArrowLeft size={16}/>返回搜索结果</button>{sectionNav}</aside>}
+  return <div {...motion} className="song-detail-mode detail-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)onClose();}}>
+    <div className={'detail-overlay-frame'+(practicePresence.present?' has-practice':'')} role="dialog" aria-modal="true" aria-label={`${song.title} · 选择乐谱版本`} tabIndex={-1} ref={overlayDialog}><div className="detail-overlay-header">{!practicePresence.present&&<><button className="detail-back" onClick={back}><ArrowLeft size={16}/>{returnLabel}</button>{sectionNav}</>}<button className="detail-overlay-close" aria-label="关闭版本选择" onClick={onClose}><X size={21}/></button></div>
+    <main data-motion="page" data-motion-state={practicePresence.present?'exit':'enter'} className="song-detail-page" hidden={practicePresence.present}>
       <div className="detail-main"><section className="detail-summary" id="detail-song-info" aria-label="歌曲信息"><button className="detail-cover" onClick={play} aria-label={`试听${song.title}`}><img src={isRemoteCover(song.cover)?song.cover:song.cover?detailAssets+song.cover:assets+`score-library/cover-${song.id}.png`} onError={event=>{if(remoteCoverFallback(event))return;if(!event.currentTarget.dataset.fallback){event.currentTarget.dataset.fallback='true';event.currentTarget.src=assets+`score-${song.id}.png`;}}} alt={`${song.title}歌曲封面`}/><span>{playing?<Pause size={20} weight="fill"/>:<Play size={20} weight="fill"/>}</span></button>
         <div className="detail-song-copy"><h2>《{song.title}》</h2><p className="detail-credits"><span><FileText size={14}/>原唱：{song.artist}</span>{song.source?<>{song.source.lyricist&&<span>作词：{song.source.lyricist}</span>}{song.source.composer&&<span>作曲：{song.source.composer}</span>}<span>来源：{song.source.platform==='upload'?'上传的音频':<a href={song.source.source_url} target="_blank" rel="noreferrer">{song.source.channel||'YouTube'}</a>}</span></>:<span>词曲：{song.artist}</span>}{song.date&&<span>发行：{song.date}</span>}</p><div className="detail-song-tags">{(song.tags||['流行','抒情','弹唱']).map(tag=><span key={tag}>{tag}</span>)}</div><p className="detail-song-facts"><span><MusicNotes size={17}/>原调：{song.key.replace(/\s*大调$/, '')} 调</span><span><Target size={16}/>常用调：C / G / D</span><span>难度：<Rating level={3}/><small>（中等）</small></span></p><SupportedInstruments versions={versions}/><div className="detail-song-stats"><span><Fire size={18} weight="fill"/>{formatPracticeTotal(practiceStats.total)}次练习</span><button onClick={()=>setSongSaved(!songSaved)} aria-pressed={songSaved} aria-label={`收藏${song.title}`}><Heart size={20} weight={songSaved?'fill':'regular'}/>{songSaved?'已收藏':'收藏歌曲'}</button><span><Star size={18} weight="fill"/>暂无评分</span></div></div>
         <aside className="detail-advice"><h3><Lightbulb size={24}/>选择建议 <small>· 不同版本适合不同的练习目标</small></h3><div className="detail-advice-cards">{[{Icon:Plant,title:'新手推荐',tone:'green',tips:['和弦简单、易上手','适合零基础入门']},{Icon:Microphone,title:'适合弹唱',tone:'pink',tips:['边弹边唱、氛围感强','适合自弹自唱练习']},{Icon:Target,title:'进阶提升',tone:'purple',tips:['指弹 / 独奏版本','提升演奏技巧与表现力']}].map(({Icon,title,tone,tips})=><div className={tone} key={title}><h4><Icon size={21}/>{title}</h4>{tips.map(tip=><p key={tip}><Check size={17}/>{tip}</p>)}</div>)}</div></aside>

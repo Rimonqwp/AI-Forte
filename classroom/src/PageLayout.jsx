@@ -31,7 +31,7 @@ export function RouteFallbackHeader() {
     home();
   };
   return <PageHeader><ClassroomHeader assets={import.meta.env.BASE_URL + 'assets/'}
-    isSearchPage={window.location.hash.startsWith('#scores') || window.location.hash.startsWith('#song?')}
+    isSearchPage={window.location.hash.startsWith('#scores')}
     savedCount={saved.length} checkedIn={checkins.includes(localDay())}
     onHome={home} onResults={text => { window.location.hash = 'scores?q=' + encodeURIComponent(text || ''); }}
     onCommunity={() => pending('community')} onOpen={value => pending('open', value)}

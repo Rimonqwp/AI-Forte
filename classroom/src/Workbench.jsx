@@ -1057,7 +1057,7 @@ export default function Workbench({hash}) {
             {video && <VideoCard video={video} cardRef={videoCardRef}>{result ? (published
               ? <div key={`published-${result.job.id}`} className="wb-song-published wb-stage-enter" role="status"><CheckCircle size={26} weight="fill"/>
                 <div><strong>已发布到曲库</strong><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份六线谱。</p></div>
-                <a className="coral-button" href={'#song?id=' + encodeURIComponent(published.song_id)}>查看歌曲页面</a></div>
+                <button type="button" className="coral-button" onClick={() => window.dispatchEvent(new CustomEvent('classroom:open-song', { detail: { id: published.song_id } }))}>查看曲谱</button></div>
               : <PublishForm key={result.job.id} result={{...result, tab: editedTab}} onPublished={value => { setPublished(value); refreshRecent(); }} onSongMetaChange={setSongMeta}/>) : null}</VideoCard>}
             {video && !jobId && <OptionsCard health={health} instrument={instrument} setInstrument={setInstrument} device={device} setDevice={pickDevice} transcriber={transcriber} setTranscriber={setTranscriber} dettatoInput={dettatoInput} setDettatoInput={setDettatoInput} arranger={arranger} setArranger={pickArranger}
               relayKey={relayKey} setRelayKey={setRelayKey} onStart={start} starting={starting} disabled={!video.allowed || !!offline}/>}

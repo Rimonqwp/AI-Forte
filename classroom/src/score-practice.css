@@ -9,12 +9,12 @@
 .practice-loading{position:fixed;inset:0;z-index:501;display:grid;place-items:center;background:#fff0e5;color:#754c3e}
 
 /* Keep the practice screen inside the existing song dialog content area. */
+.song-detail-mode.detail-overlay{z-index:90}
 .detail-overlay-frame.has-practice{height:calc(100dvh - 64px);display:flex;flex-direction:column;background:#fff8f0}
 .detail-overlay-frame.has-practice .detail-overlay-header{flex-shrink:0}
 .has-practice .song-detail-page[hidden]{display:none!important}
 .detail-practice-caption{display:flex;align-items:center;justify-content:center;gap:7px;font-size:13px;color:#a7674e;flex:1}
 .score-practice.practice-embedded{position:relative;inset:auto;z-index:auto;flex:1;min-height:0;width:100%;overflow:hidden;padding-bottom:0}
-.detail-page-frame.has-practice{display:flex;flex-direction:column;min-height:650px;height:100dvh}
 .has-practice .practice-loading{position:relative;inset:auto;flex:1;min-height:300px}
 @media(max-width:760px){.detail-overlay-frame.has-practice{height:calc(100dvh - 24px)}.detail-practice-caption{font-size:11px}.detail-overlay-frame .practice-heading{gap:4px}.detail-overlay-frame .practice-song-heading h1{font-size:17px}.detail-overlay-frame .practice-artist{display:none}}
 

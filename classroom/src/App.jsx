@@ -61,12 +61,7 @@ export function App({ userName = '音乐同学', managedRoute = false }) {
     stopAudio();setMenu(null);setMobileNav(false);
     if(value.song&&['preview','practice'].includes(value.type)){
       setModal(null);
-      if(value.type==='preview'&&window.location.hash.startsWith('#scores')){
-        sessionStorage.setItem('classroom.lastScoreSearch',window.location.hash);
-        window.location.hash='song?id='+encodeURIComponent(value.song.id);
-      }else{
-        window.dispatchEvent(new CustomEvent('classroom:open-song',{detail:{id:value.song.id}}));
-      }
+      window.dispatchEvent(new CustomEvent('classroom:open-song',{detail:{id:value.song.id}}));
       return;
     }
     setModal(value);setTempo(value.song?.bpm||80);
