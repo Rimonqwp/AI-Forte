@@ -5,9 +5,11 @@ import {
   CaretDown,
   Copy,
   FileAudio,
+  Guitar,
   House,
   MagnifyingGlass,
   MusicNotes,
+  PianoKeys,
   SealCheck,
   Stack,
   UserCircle,
@@ -45,6 +47,33 @@ function day(value) {
   return date.toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' });
 }
 
+function UkuleleIcon({ size = 14 }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M16.2 7.8 19.6 4.4" />
+      <path d="M18.6 3.4 20.6 5.4" />
+      <circle cx="9.6" cy="14.4" r="4.3" />
+      <circle cx="13.2" cy="10.8" r="2.8" />
+      <circle cx="10.2" cy="13.8" r="1.2" />
+      <path d="m7.7 16.3 1.4 1.4" />
+    </svg>
+  );
+}
+
+function InstrumentIcon({ name, size = 14 }) {
+  if (name === '钢琴') return <PianoKeys size={size} weight="duotone" aria-hidden />;
+  if (name === '吉他') return <Guitar size={size} weight="duotone" aria-hidden />;
+  if (name === '尤克里里') return <UkuleleIcon size={size} />;
+  return <MusicNotes size={size} weight="duotone" aria-hidden />;
+}
+
+function instrumentTone(name) {
+  if (name === '吉他') return 'is-guitar';
+  if (name === '钢琴') return 'is-piano';
+  if (name === '尤克里里') return 'is-ukulele';
+  return '';
+}
+
 function Level({ value }) {
   const level = Math.max(0, Math.min(5, Number(value) || 0));
   return (
@@ -78,7 +107,10 @@ function VersionList({ versions }) {
             <span className="acp-mono">{v.id}</span>
           </div>
           <div className="acp-version-tags">
-            <span className="admin-badge orange">{v.instrument}</span>
+            <span className="admin-badge orange">
+              <InstrumentIcon name={v.instrument} size={13} />
+              {v.instrument}
+            </span>
             {v.type && <span className="admin-badge sand">{v.type}</span>}
             {v.key && <span className="admin-badge teal">{v.key} 调</span>}
             {v.badge && <span className="admin-badge coral">{v.badge}</span>}
@@ -102,6 +134,7 @@ function SongRow({ song, versions, open, onToggle, onOpenSong }) {
     for (const v of versions) counts.set(v.instrument, (counts.get(v.instrument) || 0) + 1);
     return [...counts.entries()].sort((a, b) => b[1] - a[1]);
   }, [versions]);
+  const displayInstruments = instruments.length ? instruments : (song.instrument ? [[song.instrument, 0]] : []);
   const source = song.source;
   return (
     <li className={`acp-song${open ? ' is-open' : ''}`}>
@@ -121,7 +154,18 @@ function SongRow({ song, versions, open, onToggle, onOpenSong }) {
             <small>{song.artist}</small>
           </span>
           <span className="acp-cell acp-cell-instrument">
-            <span className="admin-badge orange">{song.instrument}</span>
+            <span className="acp-instrument-icons" aria-label={`乐器：${displayInstruments.map(([name]) => name).join('、') || '未分类'}`}>
+              {displayInstruments.map(([name, count]) => (
+                <span
+                  key={name}
+                  className={`acp-instrument-icon ${instrumentTone(name)}`.trim()}
+                  title={count ? `${name}（${count} 个版本）` : name}
+                  aria-label={name}
+                >
+                  <InstrumentIcon name={name} size={14} />
+                </span>
+              ))}
+            </span>
             <Level value={song.level} />
           </span>
           <span className="acp-cell acp-cell-key">
@@ -249,9 +293,18 @@ export function AdminCatalogPanel({ songs = [], versions = [], versionsCount, up
 
   const instrumentCounts = useMemo(() => {
     const counts = new Map();
-    for (const song of songs) if (song.instrument) counts.set(song.instrument, (counts.get(song.instrument) || 0) + 1);
+    for (const song of songs) {
+      const songInstruments = new Set();
+      for (const v of versionsBySong.get(song.id) || []) {
+        if (v.instrument) songInstruments.add(v.instrument);
+      }
+      if (song.instrument) songInstruments.add(song.instrument);
+      for (const name of songInstruments) {
+        counts.set(name, (counts.get(name) || 0) + 1);
+      }
+    }
     return [...counts.entries()].sort((a, b) => b[1] - a[1]);
-  }, [songs]);
+  }, [songs, versionsBySong]);
 
   const stats = useMemo(() => ({
     home: songs.filter(s => s.home).length,
@@ -265,7 +318,7 @@ export function AdminCatalogPanel({ songs = [], versions = [], versionsCount, up
       if (homeOnly && !song.home) return false;
       if (source === 'official' && song.source) return false;
       if (source === 'user' && !song.source) return false;
-      if (instrument !== 'all' && song.instrument !== instrument) return false;
+      if (instrument !== 'all' && song.instrument !== instrument && !(versionsBySong.get(song.id) || []).some(v => v.instrument === instrument)) return false;
       if (!q) return true;
       const extra = (versionsBySong.get(song.id) || []).map(v => `${v.subtitle} ${v.author}`).join(' ');
       return `${song.id} ${song.title} ${song.artist} ${song.instrument} ${song.key} ${song.style} ${(song.tags || []).join(' ')} ${song.source?.published_by_name || ''} ${extra}`
@@ -316,12 +369,13 @@ export function AdminCatalogPanel({ songs = [], versions = [], versionsCount, up
       {view === 'songs' ? (
         <>
           <div className="acp-filters">
-            <div className="admin-filter-group" role="group" aria-label="按主乐器筛选">
+            <div className="admin-filter-group" role="group" aria-label="按乐器筛选">
               <button type="button" className={`admin-pill${instrument === 'all' ? ' is-active' : ''}`} onClick={() => setInstrument('all')}>
                 全部乐器
               </button>
               {instrumentCounts.map(([name, count]) => (
                 <button key={name} type="button" className={`admin-pill${instrument === name ? ' is-active' : ''}`} onClick={() => setInstrument(name)}>
+                  <InstrumentIcon name={name} size={13} />
                   {name}
                   <span className="acp-pill-count">{count}</span>
                 </button>
@@ -349,7 +403,7 @@ export function AdminCatalogPanel({ songs = [], versions = [], versionsCount, up
 
           <div className="acp-list-head" aria-hidden>
             <span>歌曲</span>
-            <span>主乐器 / 难度</span>
+            <span>乐器 / 难度</span>
             <span>调性 / 速度</span>
             <span>风格 / 语言</span>
             <span>编配版本</span>

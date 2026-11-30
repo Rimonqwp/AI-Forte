@@ -292,6 +292,45 @@
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
+}
+
+.acp-instrument-icons {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.acp-instrument-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  border: 1px solid var(--a-border);
+  background: var(--a-surface-2);
+  color: var(--a-accent-ink);
+  flex: none;
+}
+
+.acp-instrument-icon.is-guitar {
+  background: color-mix(in srgb, #e58a4e 14%, var(--a-surface));
+  border-color: color-mix(in srgb, #e58a4e 30%, var(--a-border));
+  color: #b85d24;
+}
+
+.acp-instrument-icon.is-piano {
+  background: color-mix(in srgb, #4f8a96 14%, var(--a-surface));
+  border-color: color-mix(in srgb, #4f8a96 30%, var(--a-border));
+  color: #2f6672;
+}
+
+.acp-instrument-icon.is-ukulele {
+  background: color-mix(in srgb, #7d9b61 15%, var(--a-surface));
+  border-color: color-mix(in srgb, #7d9b61 32%, var(--a-border));
+  color: #4b6d31;
 }
 
 .acp-home {
