@@ -1,41 +1,41 @@
-# 站内通知系统
+# In-site Notification System
 
-本目录负责头部铃铛里的「通知」。在本目录或任何需要「通知用户」的功能里工作前，先读本文件。
+This directory powers the notifications in the header bell. Read this file before working in this directory or on any feature that needs to notify users.
 
-## 基本规则
+## Basic rules
 
-- 只有已登录的非匿名账号才显示铃铛和通知。未登录、匿名或停留在登录/注册页时，铃铛完全隐藏。不要绕过这条规则。
-- 未读数量显示在铃铛角标上，超过 9 条时显示 `9+`；没有未读时不显示角标。打开通知弹层再关闭后，当前列表自动标记为已读，也可以点「全部已读」。用户可以逐条移除通知，或点击「删除全部」清空当前通知。
-- 已读、已移除状态和事件通知都按账号 UID 隔离，保存在浏览器的 `localStorage`（键名 `puyadao.notifications.<uid>`），最多保留 50 条。这里不接云端，也不要声称通知会跨设备同步。
-- 通知文案按正式上线产品口径书写，禁止出现「示例」「演示」「demo」「sample」等标注（见仓库根目录 `AGENTS.md`）。
-- 不要编造用户没有发生过的事件、数据或奖励。只有在真实事件发生后才推送事件通知。
+- Only signed-in, non-anonymous accounts see the bell and notifications. When the user is signed out, anonymous, or on the login/registration page, hide the bell entirely. Do not bypass this rule.
+- The unread count appears as a badge on the bell, showing `9+` above 9; with no unread notifications, no badge is shown. Opening and then closing the notification popover marks the current list as read automatically; users can also click "全部已读" (Mark All Read). Users can remove notifications one by one or click "删除全部" (Delete All) to clear the current notifications.
+- Read and removed states and event notifications are isolated per account UID and stored in the browser's `localStorage` (key `puyadao.notifications.<uid>`), keeping at most 50 entries. There is no cloud backend here; do not claim that notifications sync across devices.
+- Write notification copy as a production product. Labels such as "示例", "演示", "demo" or "sample" are forbidden (see the repository root `AGENTS.md`).
+- Do not invent events, data or rewards that never happened to the user. Push event notifications only after a real event occurs.
 
-## 两种通知
+## Two kinds of notifications
 
-### 1. 公告类通知：只改 `catalog.js`
+### 1. Announcements: edit `catalog.js` only
 
-适用于面向所有已登录用户的固定内容，例如欢迎语、新功能上线、活动公告、维护提醒。
+Use for fixed content shown to all signed-in users, such as welcome messages, new feature launches, event announcements and maintenance notices.
 
-在 `notificationCatalog` 数组里加一条，铃铛会自动显示，不需要改头部组件：
+Add an entry to the `notificationCatalog` array. The bell picks it up automatically; no header component changes are needed:
 
 ```js
 {
-  id: 'feature-workbench-2026-12',          // 必填，唯一，≤80 字符；上线后不要修改，否则所有人会重新看到未读
-  publishedAt: '2026-12-01T00:00:00+08:00', // 必填，到这个时间才显示
-  expiresAt: '2026-12-31T23:59:59+08:00',   // 可选，过期后自动隐藏
-  icon: 'sparkle',                          // 可选，默认 bell
-  title: { 'zh-CN': '…', 'zh-TW': '…', en: '…' }, // 必填，至少要有 zh-CN
-  body:  { 'zh-CN': '…', 'zh-TW': '…', en: '…' }, // 可选
-  action: {                                 // 可选，通知里的按钮
+  id: 'feature-workbench-2026-12',          // Required, unique, ≤80 characters; never change it after launch, or everyone sees it as unread again
+  publishedAt: '2026-12-01T00:00:00+08:00', // Required; shown only from this time
+  expiresAt: '2026-12-31T23:59:59+08:00',   // Optional; hidden automatically after expiry
+  icon: 'sparkle',                          // Optional; defaults to bell
+  title: { 'zh-CN': '…', 'zh-TW': '…', en: '…' }, // Required; must include at least zh-CN
+  body:  { 'zh-CN': '…', 'zh-TW': '…', en: '…' }, // Optional
+  action: {                                 // Optional; the button inside the notification
     type: 'scores',
     label: { 'zh-CN': '…', 'zh-TW': '…', en: '…' },
   },
 }
 ```
 
-### 2. 事件类通知：调用 `notify()`
+### 2. Event notifications: call `notify()`
 
-适用于由用户自己的操作或后台任务触发的通知，例如转谱完成、收藏夹有更新、账号绑定成功。
+Use for notifications triggered by the user's own actions or background jobs, such as a finished transcription, an updated favorites folder or a successful account binding.
 
 ```js
 import { notify } from './notifications/store.js';
@@ -43,7 +43,7 @@ import { useAccount } from './account-context.js';
 
 const account = useAccount();
 notify(account.user, {
-  id: `transcribe-done-${jobId}`, // 同一 id 再次推送会覆盖原内容；加 renotify: true 会重新标为未读
+  id: `transcribe-done-${jobId}`, // Pushing the same id again overwrites the content; add renotify: true to mark it unread again
   icon: 'guitar',
   title: { 'zh-CN': '转谱完成', 'zh-TW': '轉譜完成', en: 'Transcription ready' },
   body: { 'zh-CN': `《${songTitle}》的吉他谱已经生成。`, 'zh-TW': `《${songTitle}》的吉他譜已經生成。`, en: `Guitar tab for “${songTitle}” is ready.` },
@@ -51,35 +51,35 @@ notify(account.user, {
 });
 ```
 
-- `publishedAt` 不填时使用当前时间。
-- 未登录或匿名用户调用 `notify()` 会直接返回 `false`，不需要在调用方额外判断。
-- 内容不合法（缺少 id/标题、未知图标、不安全链接等）时返回 `false`，不会写入。
+- When `publishedAt` is omitted, the current time is used.
+- Calling `notify()` for a signed-out or anonymous user returns `false` immediately; callers do not need an extra check.
+- Invalid content (missing id/title, unknown icon, unsafe link, etc.) returns `false` and is not stored.
 
-## 字段参考
+## Field reference
 
-| 字段 | 说明 |
+| Field | Description |
 | --- | --- |
 | `icon` | `music` `bell` `heart` `sparkle` `guitar` `chat` `gift` `info` |
-| `action.type` | `scores` 打开乐谱库；`community` 社区问答；`home` 首页；`check-in` 每日打卡；`settings` 账号设定（可加 `section`，如 `favorites`）；`link` 跳转 `href` |
-| `action.href` | 仅 `link` 使用，只允许 `#…` 站内路由、`/…` 站内路径或 `https://…` 外链（外链在新标签页打开） |
-| 文案 | 推荐 `{ 'zh-CN', 'zh-TW', en }` 三语对象；也可以写纯字符串，此时会走 `language.js` 的 `tr()` 翻译表，需要同时补翻译 |
+| `action.type` | `scores` opens the score library; `community` community Q&A; `home` homepage; `check-in` daily check-in; `settings` account settings (may add `section`, e.g. `favorites`); `link` navigates to `href` |
+| `action.href` | Used only by `link`; allows only `#…` in-site routes, `/…` in-site paths or `https://…` external links (external links open in a new tab) |
+| Copy | A three-language `{ 'zh-CN', 'zh-TW', en }` object is recommended; a plain string also works, in which case it goes through the `tr()` translation table in `language.js`, and the translations must be added as well |
 
-## 文件
+## Files
 
-- `catalog.js`：公告类通知目录，新增公告只改这里。
-- `store.js`：通知中心（校验、合并、排序、已读/移除、UID 隔离存储）和 `notify()`。
-- `useNotifications.js`：React hook，头部组件通过它读取通知。
-- 头部 UI 在 `src/ClassroomHeader.jsx`，样式在 `src/classroom-header.css`。
-- 测试：`node --test tests/notifications.test.mjs`。修改 `catalog.js` 后也要运行，测试会检查每条目录通知是否合法、id 是否唯一。
+- `catalog.js`: the announcement catalog; add new announcements here only.
+- `store.js`: the notification center (validation, merging, sorting, read/removed state, UID-isolated storage) and `notify()`.
+- `useNotifications.js`: the React hook the header component uses to read notifications.
+- The header UI lives in `src/ClassroomHeader.jsx`, with styles in `src/classroom-header.css`.
+- Tests: `node --test tests/notifications.test.mjs`. Run them after changing `catalog.js` too; they check that every catalog notification is valid and that ids are unique.
 
-## 待接入的通知
+## Pending notifications
 
-在下面列出需要通知用户的事情，写清楚「什么时候触发 / 通知说什么 / 点按钮去哪里」。AI 助手处理时：公告类直接加进 `catalog.js`；事件类在对应功能触发成功的地方调用 `notify()`。接入完成后，把该项移到「已接入」并注明位置。
+List things that need to notify users below, stating clearly "when it triggers / what the notification says / where the button goes". When an AI assistant handles them: add announcements directly to `catalog.js`; for events, call `notify()` where the corresponding feature succeeds. Once wired up, move the item to "Implemented" and note its location.
 
-<!-- 在这里按格式追加，例如：
-- [ ] 转谱工作台任务完成：转谱成功时通知「《歌名》的吉他谱已经生成」，按钮「查看吉他谱」跳到对应结果。
+<!-- Append entries here in this format, for example:
+- [ ] Transcription workbench job finished: on successful transcription, notify "《Song title》的吉他谱已经生成" with a "查看吉他谱" button that opens the matching result.
 -->
 
-### 已接入
+### Implemented
 
-- [x] 欢迎通知：所有已登录用户可见，按钮「发现我的第一首乐谱」打开乐谱库。位置：`catalog.js` 的 `welcome-2026-11`。
+- [x] Welcome notification: visible to all signed-in users, with a "发现我的第一首乐谱" (Discover My First Score) button that opens the score library. Location: `welcome-2026-11` in `catalog.js`.

@@ -1,18 +1,18 @@
-# AI 协作约定
+# AI Collaboration Guidelines
 
-本文件供在本仓库工作的 AI 助手阅读，适用于仓库根目录及所有子目录。开始修改前，先阅读本文件以及目标目录中的 `AGENTS.md`。
+This file is for AI assistants working in this repository and applies to the repository root and all subdirectories. Before making changes, read this file and any `AGENTS.md` in the target directory.
 
-## 修改与 Git 提交
+## Changes and Git commits
 
-- 每完成一项独立的修改任务，包括代码、样式、配置、文档或素材修改，在完成必要验证后，必须自动创建一个 Git commit，不需要用户再次提醒或确认提交。同一目的涉及多个文件时可以合并提交，不同目的的修改应分别提交。
-- Git 提交信息必须使用中文，简洁说明具体改动。可使用“功能：”“修复：”“样式：”“重构：”“文档：”等中文前缀，例如“修复：搜索面板展开时背景跳动”。
-- 修改前和提交前检查 `git status` 及相关差异，只暂存本次任务产生的改动。若同一文件含有用户已有的修改，应按改动块区分；不要将已有的暂存、未暂存或未跟踪内容一并提交。
-- 使用明确的文件路径或按改动块暂存，避免通过 `git add .` 或 `git add -A` 将无关内容带入提交。不要为了提交而覆盖、撤销用户已有的改动，也不要擅自 amend、reset 或 force push。
-- 默认只在本地创建提交；只有用户明确要求推送时才执行 `git push`。
-- 提交后核对最新提交和工作区状态，向用户报告提交哈希、中文提交信息，以及是否已推送。
-- 用户明确要求暂不提交时，遵从该要求。若 Git 身份、提交钩子或其他问题导致提交失败，保留改动并说明实际原因，不得声称已经提交。只读任务或没有文件改动时，不创建空提交。
+- After completing each independent change, including code, styles, configuration, documentation or assets, and finishing the necessary verification, you must create a Git commit automatically, without waiting for the user to remind you or confirm. Changes to several files for the same purpose may share one commit; changes with different purposes must be committed separately.
+- Git commit messages must be written in Chinese and briefly describe the specific change. You may use Chinese prefixes such as "功能：", "修复：", "样式：", "重构：" and "文档：", for example "修复：搜索面板展开时背景跳动".
+- Check `git status` and the relevant diffs before making changes and before committing, and stage only the changes produced by the current task. If a file already contains user changes, separate them by hunk; never include existing staged, unstaged or untracked content in your commit.
+- Stage explicit file paths or individual hunks; avoid `git add .` or `git add -A`, which can pull unrelated content into a commit. Do not overwrite or revert the user's existing changes in order to commit, and do not amend, reset or force push on your own initiative.
+- Create commits locally by default; run `git push` only when the user explicitly asks to push.
+- After committing, check the latest commit and the working tree status, then report the commit hash, the Chinese commit message, and whether it was pushed.
+- If the user explicitly asks not to commit yet, follow that request. If a commit fails because of Git identity, commit hooks or any other problem, keep the changes and explain the actual reason; never claim that a commit was made. Do not create empty commits for read-only tasks or when no files changed.
 
-## 上线文案规范（禁止“示例 / 演示”标注）
+## Production copy rules (no "example / demo" labels)
 
-- 网站面向正式上线，禁止在页面文案、页脚、徽章、卡片标签、弹窗脚注、tooltip、`aria-label`、服务条款或翻译表中添加任何“示例”“演示”“示意”“原型”“测试数据”“UI example”“demo”“sample”等面向用户的提示或免责说明。
-- 所有新增功能、界面说明与条款均须直接按照正式上线产品口径书写，不再额外加注演示/示例标签。
+- The site is intended for official launch. Do not add any user-facing notices or disclaimers such as "示例", "演示", "示意", "原型", "测试数据", "UI example", "demo" or "sample" to page copy, footers, badges, card labels, dialog footnotes, tooltips, `aria-label`s, terms of service or translation tables.
+- Write all new features, interface descriptions and terms directly as a production product, without adding demo or example labels.
