@@ -61,7 +61,7 @@ def test_models_can_be_added_renamed_hidden_and_made_default(client):
     ids = [a['id'] for a in health['arrangers']]
     assert 'gemini-4-argon' not in ids and 'gpt-6-mini' in ids and ids[-1] == 'rules'
     assert next(a for a in health['arrangers'] if a['default'])['id'] == 'gpt-6-mini'
-    assert next(a for a in health['arrangers'] if a['id'] == 'claude-opus-5-5')['label'] == 'Opus 主力（中转站）'
+    assert next(a for a in health['arrangers'] if a['id'] == 'claude-opus-5-5')['label'] == 'Opus 主力'
     assert main.relay_keys()['gpt-6-mini'] == 'sk-new-secret-1234'
     assert 'sk-new-secret' not in client.get('/api/workbench/health').text
 

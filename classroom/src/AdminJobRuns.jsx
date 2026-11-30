@@ -8,9 +8,11 @@ import {
   Circle,
   CircleNotch,
   Copy,
+  User,
   MagnifyingGlass,
   MinusCircle,
   Sparkle,
+  StopCircle,
   TerminalWindow,
   Trash,
   Warning,
@@ -280,8 +282,12 @@ export function AdminJobRuns({
   onCopy,
   onNavigate,
   onDeleteJob,
+  owners = null,
+  onOpenOwner,
+  onCancelJob,
 }) {
   const [filter, setFilter] = useState('all');
+  const [ownerFilter, setOwnerFilter] = useState('all');
   const [query, setQuery] = useState('');
   const [selectedGroupKey, setSelectedGroupKey] = useState('');
   const [selectedRunId, setSelectedRunId] = useState('');
@@ -292,21 +298,26 @@ export function AdminJobRuns({
   const [panel, setPanel] = useState('log');
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
 
+  const ownerGroups = useMemo(
+    () => (owners && ownerFilter !== 'all' ? groups.filter(g => g.owner?.id === ownerFilter) : groups),
+    [groups, owners, ownerFilter],
+  );
+
   const counts = useMemo(() => {
     const result = { all: 0, active: 0, failed: 0, done: 0 };
-    for (const g of groups) {
+    for (const g of ownerGroups) {
       for (const r of g.runs) {
         for (const f of RUN_FILTERS) if (matchesFilter(r.state, f.id)) result[f.id] += 1;
       }
     }
     return result;
-  }, [groups]);
+  }, [ownerGroups]);
 
   const visibleGroups = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return groups
+    return ownerGroups
       .map(g => {
-        const groupHit = !q || `${g.primary.title} ${g.primary.artist}`.toLowerCase().includes(q);
+        const groupHit = !q || `${g.primary.title} ${g.primary.artist} ${g.owner?.name || ''} ${g.owner?.email || ''}`.toLowerCase().includes(q);
         const runs = g.runs.filter(r => {
           if (!matchesFilter(r.state, filter)) return false;
           if (groupHit) return true;
@@ -316,7 +327,7 @@ export function AdminJobRuns({
         return { ...g, visibleRuns: runs };
       })
       .filter(g => g.visibleRuns.length);
-  }, [groups, filter, query, fullJobMap]);
+  }, [ownerGroups, filter, query, fullJobMap]);
 
   const activeGroup = groups.find(g => g.groupKey === selectedGroupKey) || null;
   const currentRun = activeGroup ? activeGroup.runs.find(r => r.jobId === selectedRunId) || activeGroup.primary : null;
@@ -388,7 +399,7 @@ export function AdminJobRuns({
     const hash = songHash(activeGroup);
     const facts = [
       ['转录模型', modeLabel(currentRun, info)],
-      ['加花模型', info.arranger_label || currentRun.arranger || '—'],
+      ['加花模型', String(info.arranger_label || currentRun.arranger || '').replace(/[（(][^）)]*中转站[^）)]*[）)]/g, '').trim() || '—'],
       ['执行设备', info.remote_device || info.device_label || '—'],
       ['处理耗时', formatSeconds(info.elapsed_seconds)],
       ['乐理信息', musicFacts(currentRun, info) || '—'],
@@ -416,6 +427,18 @@ export function AdminJobRuns({
               {[activeGroup.primary.artist, `${activeGroup.runs.length} 个任务`].filter(Boolean).join(' · ')}
             </small>
           </div>
+          {activeGroup.owner && (
+            <button
+              type="button"
+              className="ajr-owner is-button"
+              disabled={!onOpenOwner || !activeGroup.owner.uid}
+              onClick={() => onOpenOwner?.(activeGroup.owner.uid)}
+              title={onOpenOwner && activeGroup.owner.uid ? '查看这位用户' : undefined}
+            >
+              <User size={13} />
+              {activeGroup.owner.name}
+            </button>
+          )}
           {hash && (
             <button type="button" className="admin-btn compact" onClick={() => onNavigate(hash)}>
               <ArrowSquareOut size={13} />
@@ -486,6 +509,17 @@ export function AdminJobRuns({
                   <ArrowSquareOut size={13} />
                   打开工作台
                 </button>
+                {onCancelJob && ACTIVE_STATES.has(currentRun.state) && (
+                  <button
+                    type="button"
+                    className="admin-btn compact"
+                    title="停止这个正在运行或排队的任务"
+                    onClick={() => void onCancelJob(currentRun.jobId)}
+                  >
+                    <StopCircle size={13} />
+                    取消任务
+                  </button>
+                )}
                 <button
                   type="button"
                   className="admin-btn compact danger"
@@ -647,14 +681,27 @@ export function AdminJobRuns({
               </button>
             ))}
           </div>
+          {owners && (
+            <label className="ajr-owner-filter">
+              <User size={13} />
+              <select value={ownerFilter} onChange={e => setOwnerFilter(e.target.value)} aria-label="按用户筛选">
+                <option value="all">全部用户（{owners.length}）</option>
+                {owners.map(o => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}（{o.count}）
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
           <label className="ajr-search">
             <MagnifyingGlass size={13} />
             <input
               type="search"
               value={query}
               onChange={e => setQuery(e.target.value)}
-              placeholder="歌名、歌手或任务 ID"
-              aria-label="搜索歌名、歌手或任务 ID"
+              placeholder={owners ? '歌名、歌手、用户或任务 ID' : '歌名、歌手或任务 ID'}
+              aria-label={owners ? '搜索歌名、歌手、用户或任务 ID' : '搜索歌名、歌手或任务 ID'}
             />
           </label>
         </div>
@@ -693,6 +740,12 @@ export function AdminJobRuns({
                     <span className={`admin-badge ${group.published ? 'teal' : 'sand'}`}>{group.published ? '已发布' : '未发布'}</span>
                   </div>
                   <small className="ajr-song-sub">
+                    {group.owner && (
+                      <span className="ajr-owner">
+                        <User size={11} />
+                        {group.owner.name}
+                      </span>
+                    )}
                     {[group.primary.artist, `最近 ${formatStamp(group.latestTime)}`].filter(Boolean).join(' · ')}
                   </small>
                   <div className="ajr-song-modes">

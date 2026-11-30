@@ -161,7 +161,7 @@ def rules() -> dict[str, Any]:
 
 
 def arranger_labels(enabled_only: bool = False) -> dict[str, str]:
-    labels = {key: info['label']+'（中转站）' for key, info in models(enabled_only).items()}
+    labels = {key: info['label'] for key, info in models(enabled_only).items()}
     rule = rules()
     if rule.get('enabled', True) or not enabled_only:
         labels[RULES_ID] = rule.get('label') or '仅规则加花（不调用模型）'

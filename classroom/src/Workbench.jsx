@@ -155,7 +155,8 @@ function OptionsCard({health, instrument, setInstrument, device, setDevice, tran
     const models = item.transcribers || ['muscriptor-large'];
     return transcriber === 'both' ? models.includes('dettato') && models.includes('muscriptor-large') : models.includes(transcriber);
   };
-  const arrangers = health?.arrangers || [{id: 'claude-opus-5-5', label: 'Claude Opus 5.5（中转站）'}, {id: 'rules', label: '仅规则加花（不调用模型）'}];
+  const arrangers = (health?.arrangers || [{id: 'claude-opus-5-5', label: 'Claude Opus 5.5'}, {id: 'rules', label: '仅规则加花（不调用模型）'}])
+    .map(item => ({...item, label: String(item.label || '').replace(/[（(][^）)]*中转站[^）)]*[）)]/g, '').trim()}));
   const arrangerLabel = arrangers.find(item => item.id === arranger)?.label || '';
   const canStart = !disabled && !starting && chosen.available && supports(chosen);
   const facts = [
@@ -247,7 +248,7 @@ function Progress({job, onCancel}) {
   const started = job.started_at || job.created_at;
   const [now, setNow] = useState(Date.now() / 1000);
   useEffect(() => { if (!active) return undefined; const timer = setInterval(() => setNow(Date.now() / 1000), 1000); return () => clearInterval(timer); }, [active]);
-  return <section className="wb-progress glass-panel" aria-labelledby="wb-progress-heading" aria-live="polite">
+  return <section className="wb-progress glass-panel wb-stage-enter" aria-labelledby="wb-progress-heading" aria-live="polite">
     <div className="wb-section-heading"><h2 id="wb-progress-heading"><CircleNotch size={24} className={active ? 'wb-spin' : ''}/>处理进度 <small>{STATE_LABEL[job.state]}{active && ` · 已用 ${minutes(now - started)}`}</small></h2>
       {active && <button type="button" className="outline-button" onClick={onCancel}><X size={14}/>取消任务</button>}</div>
     <ol className="wb-steps">
@@ -978,6 +979,7 @@ export default function Workbench({hash}) {
   const activeCount = recent.filter(isActiveJob).length;
   const doneCount = recent.filter(item => item.state === 'done' && !item.dettato_source_job).length;
   const running = job && ['queued', 'running'].includes(job.state);
+  const hasSide = Boolean(jobId || job || recent.length > 0);
 
   return <>
     <PageHeader>
@@ -1050,7 +1052,7 @@ export default function Workbench({hash}) {
       <div className="wb-shell">
         {offline && <p className="wb-error wb-banner" role="alert"><Warning size={18}/>{offline}</p>}
         {videoState.error && <p className="wb-error wb-banner" role="alert"><Warning size={18}/>{videoState.error}</p>}
-        <div className="wb-columns">
+        <div className={`wb-columns${hasSide ? '' : ' is-centered'}`}>
           <div className="wb-main">
             {video && <VideoCard video={video} cardRef={videoCardRef}>{result ? (published
               ? <div key={`published-${result.job.id}`} className="wb-song-published wb-stage-enter" role="status"><CheckCircle size={26} weight="fill"/>
