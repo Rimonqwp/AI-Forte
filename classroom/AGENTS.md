@@ -325,3 +325,7 @@ The user explicitly removed all user-facing "示例", "演示", "示意", "原�
 ## Search results vertical placement
 
 Align the score search results panel vertically with the AI 识谱 and Workbench pages: keep `.library-home-hero` at `calc(var(--hero-intro-height) + 12px)` while `.hero-art-frame` continues painting the full `--classroom-art-height` artwork behind the upper edge of the results panel, and layer `.database-search` above the artwork (`position: relative; z-index: 1`) while keeping open search suggestions above it. This supersedes the earlier instruction to push search results below the full 480px hero artwork height.
+
+## Administrator route access
+
+Unauthenticated visitors and signed-in users without administrator permission must be redirected from `#admin` (including query variants) directly to the homepage. Do not show a login invitation or access-denied page on this route. Wait for signed-in users to finish server permission verification before allowing the console, and replace the denied history entry so Back does not reopen it.

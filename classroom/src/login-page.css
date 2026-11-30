@@ -3,6 +3,7 @@ html:has(.login-page) { overflow-x: clip; }
   --login-ink: #672f22;
   --login-coral: #f78169;
   --login-muted: #a17464;
+  --login-header-height: 67px;
   position: fixed;
   inset: 0 auto 0 0;
   width: 100vw;
@@ -15,18 +16,21 @@ html:has(.login-page) { overflow-x: clip; }
   font-family: 'PingFang SC', 'Microsoft YaHei', sans-serif;
   outline: none;
 }
-.login-page-shell {
-  min-height: 100dvh;
-  display: flex;
-  flex-direction: column;
-}
+.login-page .site-header { height: var(--login-header-height); background: #fff9f3f5; border-bottom: 1px solid #f3dfd0; }
+.login-page .header-inner { width: min(1260px, calc(100% - 104px)); }
+.login-page .site-header .header-inner > nav { gap: 30px; }
+.login-page .site-header nav > button,
+.login-page .site-header nav > .dropdown-wrap > button { font-size: 17px; }
+.login-page .site-header .brand-copy > strong { font-size: 24px; }
+.login-page .site-header .brand-copy > small { font-size: 12px; letter-spacing: 0; }
+.login-page .profile { padding: 4px 12px; font-size: 14px; }
 .login-scene {
   position: relative;
   isolation: isolate;
-  flex: 1;
   display: flex;
   justify-content: flex-end;
   align-items: center;
+  min-height: calc(100dvh - var(--login-header-height));
   padding: 32px calc(3.8vw + 32px) 32px 3.8vw;
   overflow: hidden;
 }
@@ -139,6 +143,11 @@ html:has(.login-page) { overflow-x: clip; }
 .login-help-dialog .login-submit { min-height: 48px; font-size: 17px; }
 .login-terms .login-submit { margin-top: 24px; }
 @media (max-width: 1200px) {
+  .login-page .header-inner { width: calc(100% - 48px); }
+  .login-page .site-header .header-inner > nav { gap: 15px; }
+  .login-page .site-header nav > button, .login-page .site-header nav > .dropdown-wrap > button { font-size: 14px; }
+  .login-page .site-header .brand-copy > strong { font-size: 21px; }
+  .login-page .site-header .brand-copy > small { font-size: 10px; }
   .login-scene { padding: 32px 52px 32px 28px; }
   .login-card { width: 460px; padding-right: 32px; padding-left: 32px; }
   .login-cherry-foreground { width: 220px; top: -72px; right: -54px; }
@@ -148,6 +157,7 @@ html:has(.login-page) { overflow-x: clip; }
   .login-security { font-size: 14px; }
 }
 @media (max-width: 900px) {
+  .login-page .header-inner { width: calc(100% - 36px); }
   .login-scene { padding: 32px 40px 32px 24px; }
   .login-background { object-position: 35% center; }
   .login-card { width: 420px; padding-right: 28px; padding-left: 28px; border-radius: 48px; }
@@ -161,6 +171,15 @@ html:has(.login-page) { overflow-x: clip; }
   .login-security > img { margin: 0 3px; }
 }
 @media (max-width: 600px) {
+  .login-page { --login-header-height: 64px; }
+  .login-page .header-inner { width: calc(100% - 24px); gap: 8px; }
+  .login-page .site-header .brand-copy > strong { font-size: 18px; }
+  .login-page .site-header .brand-copy > small { font-size: 8px; }
+  .login-page .site-header .brand-logo { width: 34px; height: 34px; }
+  .login-page .header-actions { gap: 8px; }
+  .login-page .profile.login-trigger > span { display: none !important; }
+  .login-page .profile.login-trigger { min-width: 34px; min-height: 36px; padding: 4px; justify-content: center; }
+  .login-page .profile.login-trigger > svg { display: block; width: 23px; }
   .login-scene { justify-content: center; padding: 24px 14px; }
   .login-background { object-position: 35% center; }
   .login-card { width: 100%; min-height: 720px; padding: 27px 24px 32px; border-radius: 38px; }

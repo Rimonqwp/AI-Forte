@@ -16,7 +16,6 @@ import {
   House,
   Key,
   LinkSimple,
-  Lock,
   MagnifyingGlass,
   MusicNotes,
   Phone,
@@ -31,7 +30,6 @@ import {
   Warning,
   WarningCircle,
   Waveform,
-  XCircle,
 } from '@phosphor-icons/react';
 import { ClassroomHeader } from './ClassroomHeader.jsx';
 import { PageHeader } from './PageLayout.jsx';
@@ -182,6 +180,14 @@ function openHash(hash) {
   window.location.hash = hash;
 }
 
+function returnHomeWithoutAdminAccess() {
+  if (window.location.hash !== '#admin' && !window.location.hash.startsWith('#admin?')) return;
+  const url = new URL(window.location.href);
+  url.hash = '';
+  window.history.replaceState(window.history.state, '', url);
+  window.dispatchEvent(new HashChangeEvent('hashchange'));
+}
+
 function notifyToast(message, tone = 'info') {
   window.dispatchEvent(new CustomEvent('classroom:toast', { detail: { message, tone } }));
 }
@@ -267,6 +273,7 @@ export default function AdminConsole() {
     if (!signedIn) {
       setAccess({ loading: false, allowed: false, email: '', error: '' });
       setData(null);
+      returnHomeWithoutAdminAccess();
       return;
     }
     setAccess({ loading: true, allowed: false, email: account.user.email || '', error: '' });
@@ -277,6 +284,8 @@ export default function AdminConsole() {
         setAccess({ loading: false, allowed, email: res?.email || account.user.email || '', error: '' });
         if (allowed) {
           void loadOverview(false);
+        } else {
+          returnHomeWithoutAdminAccess();
         }
       })
       .catch(err => {
@@ -287,6 +296,7 @@ export default function AdminConsole() {
           email: account.user?.email || '',
           error: err.message || '权限校验失败。',
         });
+        returnHomeWithoutAdminAccess();
       });
     return () => {
       active = false;
@@ -466,30 +476,7 @@ export default function AdminConsole() {
     </PageHeader>
   );
 
-  if (!signedIn) {
-    return (
-      <>
-        {header}
-        <main className="admin-page is-guard">
-          <section className="admin-guard">
-            <ShieldCheck size={42} weight="duotone" color="#d96a48" />
-            <h1>管理员控制台</h1>
-            <p>请使用管理员账号登录后查看全站用户、转换任务、模式任务、加花模型与曲库数据。</p>
-            <div className="admin-hero-actions">
-              <button className="admin-btn primary" onClick={account.openLogin}>
-                <Lock size={15} />
-                立即登录
-              </button>
-              <button className="admin-btn" onClick={() => openHash('')}>
-                <ArrowLeft size={15} />
-                返回首页
-              </button>
-            </div>
-          </section>
-        </main>
-      </>
-    );
-  }
+  if (!signedIn) return null;
 
   if (access.loading) {
     return (
@@ -506,29 +493,7 @@ export default function AdminConsole() {
     );
   }
 
-  if (!access.allowed) {
-    return (
-      <>
-        {header}
-        <main className="admin-page is-guard">
-          <section className="admin-guard" role="alert">
-            <XCircle size={42} weight="duotone" color="#c9463b" />
-            <h1>无权访问管理员控制台</h1>
-            <p>
-              当前登录账号（{access.email || account.user?.uid}）不在管理员名单中。
-              {access.error ? ` 详情：${access.error}` : ''}
-            </p>
-            <div className="admin-hero-actions">
-              <button className="admin-btn primary" onClick={() => openHash('')}>
-                <ArrowLeft size={15} />
-                返回首页
-              </button>
-            </div>
-          </section>
-        </main>
-      </>
-    );
-  }
+  if (!access.allowed) return null;
 
   const summary = data?.summary;
   const system = data?.system;
