@@ -172,7 +172,7 @@
 .wb-pub-submit { flex-shrink: 0; height: 36px; padding: 0 18px; font-size: 14px; }
 .wb-pub-submit:disabled { opacity: .55; cursor: not-allowed; }
 .wb-pub-submit.is-waiting { opacity: .72; }
-.wb-result.is-switching { opacity: .55; pointer-events: none; transition: opacity .2s; }
+.wb-result.is-switching, .wb-main.is-switching { opacity: .55; pointer-events: none; transition: opacity .2s; }
 .wb-pub-check.is-required { color: #c4553f; font-weight: 700; }
 .wb-pub-check.is-required input { border-color: #ef7c67; box-shadow: 0 0 0 3px rgba(239, 124, 103, .18); }
 .wb-save-status { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 11.5px; color: #9a7464; white-space: nowrap; }

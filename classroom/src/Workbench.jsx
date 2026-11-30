@@ -898,9 +898,9 @@ export default function Workbench({hash}) {
         if (stopped || activeId.current !== jobId) return;
         setJob(current);
         setGroup(current.comparison);
-        setVideo(current.video);
-        // A score kept on screen while switching gives way once the new run turns out not to be finished.
+        // A song kept on screen while switching gives way once the new run turns out not to be finished.
         if (current.state !== 'done') { keepScroll.current = null; setResult(previous => previous && previous.job.id !== jobId ? null : previous); }
+        if (keepScroll.current === null) setVideo(current.video);
         if (current.published) setPublished(current.published);
         if (current.state === 'done') {
           const cached = readyScores.current.get(jobId);
@@ -994,6 +994,8 @@ export default function Workbench({hash}) {
     }
   };
 
+  // The previous song or version stays on screen while the one just opened loads.
+  const switching = !!result && result.job.id !== jobId;
   const marks = useMemo(() => {
     if (!result) return null;
     const map = new Map();
@@ -1007,15 +1009,17 @@ export default function Workbench({hash}) {
     return map;
   }, [result, shown]);
 
-  const openJob = (id, preservePosition = false) => {
+  // preservePosition keeps the listening bar (same song, other model or melody source); keepPlace keeps the page where it is.
+  const openJob = (id, preservePosition = false, keepPlace = preservePosition) => {
     if (activeId.current === id) return;
     activeId.current = id;
-    if (!preservePosition) { listening.current = {}; readyScores.current.clear(); setGroup(null); }
+    const holding = keepPlace && !!result;
+    if (!preservePosition) { listening.current = {}; readyScores.current.clear(); if (!holding) setGroup(null); }
     const cached = readyScores.current.get(id);
     setCompareError(''); setCompareBusy(false); setVideoState({busy: false, error: ''});
-    keepScroll.current = preservePosition && result ? window.scrollY : null;
-    // A switch within the same song keeps the current score on screen (dimmed) until the other one arrives, so the page never collapses.
-    if (!(preservePosition && result && !cached)) {
+    keepScroll.current = holding ? window.scrollY : null;
+    // While held, the current song stays on screen (dimmed) until the other one arrives, so the page never collapses.
+    if (!(holding && !cached)) {
       setVideo(cached?.video || null); setResult(cached || null); setPublished(cached?.job.published || null);
       setJob(cached?.job || null);
     }
@@ -1136,7 +1140,7 @@ export default function Workbench({hash}) {
         {offline && <p className="wb-error wb-banner" role="alert"><Warning size={18}/>{offline}</p>}
         {videoState.error && <p className="wb-error wb-banner" role="alert"><Warning size={18}/>{videoState.error}</p>}
         <div className={`wb-columns${hasSide ? '' : ' is-centered'}`}>
-          <div className="wb-main">
+          <div className={`wb-main${switching ? ' is-switching' : ''}`} aria-busy={switching || undefined}>
             {video && <VideoCard video={video} cardRef={videoCardRef}>{result ? (published
               ? <div key={`published-${result.job.id}`} className="wb-song-published wb-stage-enter" role="status"><CheckCircle size={26} weight="fill"/>
                 <div><strong>已发布到曲库</strong><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份六线谱。</p></div>
@@ -1161,11 +1165,11 @@ export default function Workbench({hash}) {
               </div>
             </section>}
           </div>
-          <aside className="wb-side"><RecentJobs jobs={[...recent].filter(item => !item.dettato_source_job).sort((a, b) => Number(isActiveJob(b)) - Number(isActiveJob(a)))} current={jobId} currentSourceJob={job?.dettato_source_job} onOpen={openJob}/></aside>
+          <aside className="wb-side"><RecentJobs jobs={[...recent].filter(item => !item.dettato_source_job).sort((a, b) => Number(isActiveJob(b)) - Number(isActiveJob(a)))} current={jobId} currentSourceJob={job?.dettato_source_job} onOpen={id => openJob(id, false, true)}/></aside>
         </div>
         {!result && group && <section className="wb-tab glass-panel"><h2><Guitar size={24}/>吉他谱对比</h2>{comparison}</section>}
-        {!result && <VersionSwitcher job={job} jobs={recent} onOpen={openJob}/>}
-        {result && <div className={`wb-result${result.job.id !== jobId ? ' is-switching' : ''}`} aria-busy={result.job.id !== jobId || undefined}>
+        {!result && <VersionSwitcher job={job} jobs={recent} onOpen={id => openJob(id, false, true)}/>}
+        {result && <div className={`wb-result${switching ? ' is-switching' : ''}`} aria-busy={switching || undefined}>
           <section ref={scoreRef} className="wb-tab glass-panel" aria-labelledby="wb-tab-heading">
             <h2 id="wb-tab-heading"><Guitar size={24}/>吉他谱对比 <small>点击小节跳播，按住拖动可选段试听</small></h2>
             {comparison}
@@ -1181,7 +1185,7 @@ export default function Workbench({hash}) {
               audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} title={result.video.suggestion?.title}
               initialListening={listening.current} onListeningChange={rememberListening}/>
           </section>
-          <VersionSwitcher job={job} jobs={result.versions || recent} onOpen={openJob}/>
+          <VersionSwitcher job={job} jobs={result.versions || recent} onOpen={id => openJob(id, false, true)}/>
           <Downloads job={result.job} files={result.files}/>
         </div>}
       </div>
