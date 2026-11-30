@@ -24,6 +24,10 @@
   --a-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+html:has(.admin-page) {
+  scrollbar-gutter: auto;
+}
+
 html:has(.admin-page),
 body:has(.admin-page) {
   overflow: hidden;

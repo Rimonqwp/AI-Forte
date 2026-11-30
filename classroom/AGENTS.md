@@ -339,3 +339,5 @@ Keep the administrator topbar compact: use reduced vertical padding, a smaller m
 ## Administrator scrolling layout
 
 Keep the shared site header and administrator navigation stationary within the viewport. Only the right-hand administrator content region scrolls; on narrow screens keep the horizontal module navigation above that region. Size the layout from the actual header and dynamic viewport height, support native wheel, touch and keyboard scrolling, reset content scroll when switching modules, and restore normal document scrolling after leaving the administrator route.
+
+The administrator site-header background must reach the viewport right edge. Disable the document scrollbar gutter while the administrator layout is active, because its content scrolls internally; preserve the normal document gutter on other routes.
