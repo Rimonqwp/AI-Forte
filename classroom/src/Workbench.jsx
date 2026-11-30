@@ -436,7 +436,7 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
             duration: Math.max(1, Math.round(video.duration)), upload_date: null}
           : {video_id: video.video_id, video_title: video.title, channel: video.channel, channel_url: video.channel_url,
             duration: Math.round(video.duration), upload_date: video.upload_date, thumbnail: video.thumbnail},
-        arrangement: {subtitle: form.subtitle, description: form.description, level: Number(form.level), key: analysis.key.name},
+        arrangement: {subtitle: form.subtitle.trim().slice(0, 60), description: form.description, level: Number(form.level), key: analysis.key.name},
         score: tab,
         models: {transcription: job.options?.transcriber || 'muscriptor-large', arrangement: embellish.status === 'model' ? embellish.model : 'rules'},
         ...(isUpload(video) && {cover: await uploadCover(video, form.title, form.artist)}),
@@ -447,7 +447,8 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
       onPublished(published);
     } catch (error) {
       setState({busy: false, error: error.status === 401 || error.status === 403 ? '请先登录正式账号再发布。'
-        : error.status === 404 ? '曲库服务暂时不能接收发布，修改已自动保存，请稍后再试。' : error.message});
+        : error.status === 404 ? '曲库服务暂时不能接收发布，修改已自动保存，请稍后再试。'
+        : error.status === 422 ? '曲库服务没有接受这份谱面，修改已自动保存，请稍后再试。' : error.message});
       return;
     }
     setState({busy: false, error: ''});
