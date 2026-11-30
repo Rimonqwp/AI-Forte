@@ -221,6 +221,11 @@ export default function AdminConsole() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('overview');
+  const mainContent = useRef(null);
+
+  useEffect(() => {
+    mainContent.current?.scrollTo({ top: 0, behavior: 'instant' });
+  }, [tab]);
 
   // Users tab state
   const [userSearch, setUserSearch] = useState('');
@@ -654,7 +659,7 @@ export default function AdminConsole() {
           </div>
         </aside>
 
-        <div className="admin-main">
+        <div className="admin-main" ref={mainContent} role="region" aria-label="管理员控制台内容" tabIndex={0}>
           <header className="admin-topbar" aria-label="管理员控制台总览栏">
             <div className="admin-topbar-title">
               <span className="admin-eyebrow">

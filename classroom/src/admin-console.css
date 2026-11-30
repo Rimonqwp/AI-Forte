@@ -24,13 +24,38 @@
   --a-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
+html:has(.admin-page),
+body:has(.admin-page) {
+  overflow: hidden;
+}
+
+#root:has(.admin-page) {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  overflow: hidden;
+}
+
+#root:has(.admin-page) > .classroom-navigation {
+  flex: 0 0 auto;
+  z-index: 10;
+}
+
+#root:has(.admin-page) > .classroom-route {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .admin-page {
   width: var(--page-width);
-  min-height: calc(100dvh - 54px);
+  height: 100%;
+  min-height: 0;
   margin: 0 auto;
-  padding: 18px 0 32px;
+  padding: 18px 0 16px;
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
   gap: 20px;
   align-items: start;
   align-content: start;
@@ -80,13 +105,11 @@
 
 /* ---------- Sidebar ---------- */
 .admin-sidebar {
-  position: sticky;
-  top: 16px;
   display: flex;
   flex-direction: column;
   gap: 18px;
-  height: calc(100dvh - 88px);
-  min-height: 320px;
+  height: 100%;
+  min-height: 0;
   padding: 18px 12px 14px;
   background: var(--a-surface);
   border: 1px solid var(--a-border);
@@ -261,6 +284,19 @@
   align-content: start;
   gap: 18px;
   min-width: 0;
+  min-height: 0;
+  height: 100%;
+  overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--a-border-strong) transparent;
+}
+
+.admin-main:focus-visible {
+  outline: 2px solid var(--a-accent);
+  outline-offset: 2px;
 }
 
 .admin-topbar {
@@ -2677,13 +2713,11 @@ button.admin-kpi-card:hover .admin-kpi-go {
 @media (max-width: 960px) {
   .admin-page {
     grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
     align-items: start;
     gap: 14px;
-    min-height: calc(100dvh - 70px);
   }
   .admin-sidebar {
-    position: sticky;
-    top: 8px;
     z-index: 5;
     align-self: start;
     height: auto;
@@ -2736,7 +2770,6 @@ button.admin-kpi-card:hover .admin-kpi-go {
   .admin-page {
     padding-top: 12px;
     padding-bottom: 24px;
-    min-height: calc(100dvh - 69px);
   }
   .admin-topbar {
     padding: 12px 14px;

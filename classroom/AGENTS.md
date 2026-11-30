@@ -335,3 +335,7 @@ Unauthenticated visitors and signed-in users without administrator permission mu
 Keep administrator module headers concise: omit the descriptive subtitle below the module title across all console sections, including Overview. Retain the title, live metadata and action buttons.
 
 Keep the administrator topbar compact: use reduced vertical padding, a smaller module heading and tightly spaced metadata, vertically center desktop actions, and prevent sparse page content from stretching the topbar. Preserve wrapped mobile controls with comfortable button hit areas.
+
+## Administrator scrolling layout
+
+Keep the shared site header and administrator navigation stationary within the viewport. Only the right-hand administrator content region scrolls; on narrow screens keep the horizontal module navigation above that region. Size the layout from the actual header and dynamic viewport height, support native wheel, touch and keyboard scrolling, reset content scroll when switching modules, and restore normal document scrolling after leaving the administrator route.
