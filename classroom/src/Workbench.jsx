@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowRight, ArrowSquareOut, ArrowUp, CalendarBlank, CaretLeft, CaretRight, CheckCircle, CheckSquare, Headphones, Heart, Clock, CloudArrowUp, DownloadSimple, Eye, FolderOpen, Guitar, Info, Link, MusicNotes, PencilSimple, PianoKeys, Receipt, SlidersHorizontal, Sparkle, Star, UserCircle, Warning, X, XCircle, CircleNotch, Robot, ListChecks, YoutubeLogo, UploadSimple, FileAudio, VinylRecord } from '@phosphor-icons/react';
 import { ClassroomHeader } from './ClassroomHeader.jsx';
@@ -758,6 +758,8 @@ export default function Workbench({hash}) {
   const [songMeta, setSongMeta] = useState(null);
   // Publish-form edits made in this visit, so switching the model or melody source never loses them while they save.
   const publishDrafts = useRef(new Map());
+  // Scroll position to hold while switching the model or melody source of the song on show.
+  const keepScroll = useRef(null);
   const [videoOutOfView, setVideoOutOfView] = useState(false);
   const videoCardRef = useRef(null);
   const scoreRef = useRef(null);
@@ -897,13 +899,15 @@ export default function Workbench({hash}) {
         setJob(current);
         setGroup(current.comparison);
         setVideo(current.video);
+        // A score kept on screen while switching gives way once the new run turns out not to be finished.
+        if (current.state !== 'done') { keepScroll.current = null; setResult(previous => previous && previous.job.id !== jobId ? null : previous); }
         if (current.published) setPublished(current.published);
         if (current.state === 'done') {
           const cached = readyScores.current.get(jobId);
           const data = cached && cached.job.finished_at === current.finished_at ? cached
             : await workbenchRequest(`/jobs/${jobId}/result`);
           if (!stopped && activeId.current === jobId) {
-            readyScores.current.set(jobId, data); setResult(data); setVideo(data.video); refreshRecent();
+            readyScores.current.set(jobId, data); setResult(data); setVideo(data.video); setPublished(current.published || null); refreshRecent();
           }
           return;
         }
@@ -947,8 +951,18 @@ export default function Workbench({hash}) {
     return () => { stopped = true; clearTimeout(timer); };
   }, [groupRoot, peerActive, job?.state, jobId]);
 
-  useEffect(() => {
+  // Opening a song brings its score into view; switching the model or melody source of the song on show keeps the reader where they are.
+  useLayoutEffect(() => {
     if (!result) return undefined;
+    if (keepScroll.current !== null) {
+      if (result.job.id !== activeId.current) return undefined;
+      const top = keepScroll.current;
+      keepScroll.current = null;
+      window.scrollTo({top, behavior: 'instant'});
+      // The new score lays out after this render; hold the position through that first frame too.
+      const frame = requestAnimationFrame(() => window.scrollTo({top, behavior: 'instant'}));
+      return () => cancelAnimationFrame(frame);
+    }
     const frame = requestAnimationFrame(() => scoreRef.current?.scrollIntoView({block: 'start'}));
     return () => cancelAnimationFrame(frame);
   }, [result?.job?.id]);
@@ -999,8 +1013,13 @@ export default function Workbench({hash}) {
     if (!preservePosition) { listening.current = {}; readyScores.current.clear(); setGroup(null); }
     const cached = readyScores.current.get(id);
     setCompareError(''); setCompareBusy(false); setVideoState({busy: false, error: ''});
-    setVideo(cached?.video || null); setResult(cached || null); setPublished(cached?.job.published || null);
-    setJob(cached?.job || null); setJobId(id);
+    keepScroll.current = preservePosition && result ? window.scrollY : null;
+    // A switch within the same song keeps the current score on screen (dimmed) until the other one arrives, so the page never collapses.
+    if (!(preservePosition && result && !cached)) {
+      setVideo(cached?.video || null); setResult(cached || null); setPublished(cached?.job.published || null);
+      setJob(cached?.job || null);
+    }
+    setJobId(id);
     setHashQuietly('job=' + id + (listening.current.bar ? '&bar=' + (listening.current.bar + 1) : ''));
   };
   useEffect(() => {
@@ -1146,7 +1165,7 @@ export default function Workbench({hash}) {
         </div>
         {!result && group && <section className="wb-tab glass-panel"><h2><Guitar size={24}/>吉他谱对比</h2>{comparison}</section>}
         {!result && <VersionSwitcher job={job} jobs={recent} onOpen={openJob}/>}
-        {result && <div className="wb-result">
+        {result && <div className={`wb-result${result.job.id !== jobId ? ' is-switching' : ''}`} aria-busy={result.job.id !== jobId || undefined}>
           <section ref={scoreRef} className="wb-tab glass-panel" aria-labelledby="wb-tab-heading">
             <h2 id="wb-tab-heading"><Guitar size={24}/>吉他谱对比 <small>点击小节跳播，按住拖动可选段试听</small></h2>
             {comparison}
