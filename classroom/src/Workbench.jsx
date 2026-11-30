@@ -668,8 +668,13 @@ export default function Workbench({hash}) {
   const [health, setHealth] = useState(null);
   const [offline, setOffline] = useState('');
   const [instrument, setInstrument] = useState('guitar');
+  // Defaults come from the admin console (via /health); a user's own pick is kept while it stays available.
   const [arranger, setArranger] = useState('claude-opus-5-5');
   const [device, setDevice] = useState('gcp');
+  const arrangerPicked = useRef(false);
+  const devicePicked = useRef(false);
+  const pickArranger = value => { arrangerPicked.current = true; setArranger(value); };
+  const pickDevice = value => { devicePicked.current = true; setDevice(value); };
   const [transcriber, setTranscriber] = useState('both');
   const [dettatoInput, setDettatoInput] = useState('mix-refined');
   const [relayKey, setRelayKey] = useState('');
@@ -730,6 +735,17 @@ export default function Workbench({hash}) {
   }, []);
   const refreshHealth = () => workbenchRequest('/health').then(data => { setHealth(data); setOffline(''); }).catch(error => setOffline(error.message));
   useEffect(() => { refreshHealth(); refreshRecent(); }, []);
+  useEffect(() => {
+    if (!health) return;
+    const arrangers = health.arrangers || [];
+    if (arrangers.length && (!arrangerPicked.current || !arrangers.some(item => item.id === arranger))) {
+      setArranger((arrangers.find(item => item.default) || arrangers[0]).id);
+    }
+    const devices = health.devices || [];
+    if (devices.length && (!devicePicked.current || !devices.some(item => item.id === device))) {
+      setDevice((devices.find(item => item.default) || devices[0]).id);
+    }
+  }, [health]); // eslint-disable-line react-hooks/exhaustive-deps
   const hasActiveRecent = recent.slice(0, 8).some(item => ['queued', 'running'].includes(item.state));
   useEffect(() => {
     if (!hasActiveRecent) return undefined;
@@ -1041,7 +1057,7 @@ export default function Workbench({hash}) {
                 <div><strong>已发布到曲库</strong><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份六线谱。</p></div>
                 <a className="coral-button" href={'#song?id=' + encodeURIComponent(published.song_id)}>查看歌曲页面</a></div>
               : <PublishForm key={result.job.id} result={{...result, tab: editedTab}} onPublished={value => { setPublished(value); refreshRecent(); }} onSongMetaChange={setSongMeta}/>) : null}</VideoCard>}
-            {video && !jobId && <OptionsCard health={health} instrument={instrument} setInstrument={setInstrument} device={device} setDevice={setDevice} transcriber={transcriber} setTranscriber={setTranscriber} dettatoInput={dettatoInput} setDettatoInput={setDettatoInput} arranger={arranger} setArranger={setArranger}
+            {video && !jobId && <OptionsCard health={health} instrument={instrument} setInstrument={setInstrument} device={device} setDevice={pickDevice} transcriber={transcriber} setTranscriber={setTranscriber} dettatoInput={dettatoInput} setDettatoInput={setDettatoInput} arranger={arranger} setArranger={pickArranger}
               relayKey={relayKey} setRelayKey={setRelayKey} onStart={start} starting={starting} disabled={!video.allowed || !!offline}/>}
             {!result && job && <Progress job={job} onCancel={cancel}/>}
             {result && <Summary key={`summary-${result.job.id}`} result={{...result, ...shown, tab: editedTab}}/>}

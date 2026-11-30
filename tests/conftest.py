@@ -28,3 +28,9 @@ def relational_database():
         connector = getattr(engine, 'cloud_sql_connector', None)
         if connector:
             connector.close()
+
+
+@pytest.fixture(autouse=True)
+def isolated_workbench_settings(tmp_path, monkeypatch):
+    """Model and device lists saved from the admin console must not leak into tests."""
+    monkeypatch.setenv('WORKBENCH_SETTINGS', str(tmp_path/'workbench-settings.json'))

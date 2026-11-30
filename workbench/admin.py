@@ -20,8 +20,7 @@ from fastapi import HTTPException, Request
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
 
-from . import cloud_run, jobs, media
-from .embellish import MODEL as DEFAULT_EMBELLISH_MODEL
+from . import cloud_run, jobs, media, settings
 from .embellish import MODELS as EMBELLISH_MODELS
 
 PROJECT_ID = os.environ.get('FIREBASE_PROJECT_ID', 'puyadao-75dd0')
@@ -197,6 +196,7 @@ def _format_user(raw: dict[str, Any]) -> dict[str, Any]:
         'level_custom': level_custom,
         'custom_claims': custom_claims,
         'providers': providers,
+        'email_login_enabled': has_password,
         'password': {
             'has_password': has_password,
             'provider_linked': has_password_provider,
@@ -340,9 +340,17 @@ def update_user_account(uid: str, updates: dict[str, Any], actor_uid: str) -> di
             raise HTTPException(422, '新密码至少需要 6 位字符。')
         if len(pw) > 128:
             raise HTTPException(422, '新密码长度不能超过 128 位。')
+        if not (payload.get('email') or target.get('email')):
+            raise HTTPException(400, '该账号尚未绑定邮箱，请先填写邮箱后再开启普通邮箱登录。')
         payload['password'] = pw
 
     if updates.get('delete_password'):
+        other_providers = [
+            p for p in (target.get('providerUserInfo') or [])
+            if (p.get('providerId') or '') not in ('', 'password')
+        ]
+        if not other_providers:
+            raise HTTPException(400, '该账号仅绑定了邮箱密码登录，无法关闭普通邮箱登录。')
         delete_providers.append('password')
 
     if updates.get('delete_provider'):
@@ -793,15 +801,17 @@ def build_overview(store: jobs.Store, relay_keys_fn, devices_fn, force: bool = F
     # Build Embellishment Models summary.
     keys = relay_keys_fn()
     model_stats: dict[str, dict[str, Any]] = {}
+    default_arranger = settings.default_arranger()
     for model_id, info in EMBELLISH_MODELS.items():
-        host = urlparse(info['endpoint']).netloc
+        host = urlparse(settings.endpoint_url(info['endpoint'])).netloc
         model_stats[model_id] = {
             'id': model_id,
             'label': info['label'],
             'endpoint_host': host,
             'key_env': info['key_env'],
             'key_configured': bool(keys.get(model_id)),
-            'is_default': model_id == DEFAULT_EMBELLISH_MODEL,
+            'is_default': model_id == default_arranger,
+            'enabled': info['enabled'],
             'runs': 0,
             'model_applied': 0,
             'fallback_count': 0,
@@ -812,11 +822,12 @@ def build_overview(store: jobs.Store, relay_keys_fn, devices_fn, force: bool = F
         }
     model_stats['rules'] = {
         'id': 'rules',
-        'label': '仅规则加花（本地规则）',
+        'label': settings.rules().get('label') or '仅规则加花（本地规则）',
         'endpoint_host': 'local',
         'key_env': '',
         'key_configured': True,
-        'is_default': False,
+        'is_default': default_arranger == 'rules',
+        'enabled': bool(settings.rules().get('enabled', True)),
         'runs': 0,
         'model_applied': 0,
         'fallback_count': 0,

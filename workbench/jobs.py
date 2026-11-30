@@ -26,7 +26,7 @@ import uuid
 import weakref
 from pathlib import Path
 
-from . import arrange, dettato_runner, dettato_vocals, embellish, lyrics, media, remote, seam_review, singalong, timing, vocal_alignment, vocal_refined
+from . import arrange, dettato_runner, dettato_vocals, embellish, lyrics, media, remote, seam_review, settings, singalong, timing, vocal_alignment, vocal_refined
 from . import voice_evidence as mix_pitch
 from .note_cleanup import cleanup_piano
 from .analysis import analyse
@@ -38,12 +38,12 @@ WEIGHTS = Path(os.environ.get('MUSCRIPTOR_WEIGHTS', ROOT/'models'/'muscriptor-la
 LOCAL_CACHE = Path(os.environ.get('WORKBENCH_MODEL_CACHE', Path.home()/'Library'/'Caches'/'puyadao-workbench'/'models'))
 STEPS = [('download', '获取视频音频'), ('model', '准备 MuScriptor 模型'), ('transcribe', 'MuScriptor 转录'),
          ('analyse', '估计节拍与调性'), ('arrange', '规则编配指弹'), ('embellish', '加花模型挑选'), ('check', '可弹性检查与导出')]
-ARRANGERS = {**{key: value['label']+'（中转站）' for key, value in embellish.MODELS.items()}, 'rules': '仅规则加花（不调用模型）'}
+# Both lists are edited in the admin console (workbench/settings.py) and read again on every use.
+ARRANGERS = settings.Live(settings.arranger_labels)
 INSTRUMENTS = {'guitar': '吉他 · 指弹六线谱'}
 TRANSCRIBERS = {'muscriptor-large': 'MuScriptor Large', 'dettato': 'Dettato'}
 RAW_MIDI = {'muscriptor-large': 'muscriptor.mid', 'dettato': 'dettato.mid'}
-DEVICES = {'mac': '本机 Mac（Apple 芯片）', 'gpu': remote.LABEL+'（局域网另一台电脑）', 'cloud': '云 GPU 服务器（SSH 隧道）',
-           'gcp': 'Google Cloud RTX PRO 6000（按需启动，转完自动关机）'}
+DEVICES = settings.Live(settings.device_labels)
 FILES = {
     'audio': 'source/song.wav', 'thumbnail': 'source/thumbnail.jpg', 'notes': 'transcription/notes.json',
     'muscriptor-midi': 'transcription/muscriptor.mid', 'dettato-midi': 'transcription/dettato.mid',
@@ -1126,9 +1126,10 @@ def embellishment_options(folder, keys):
     options = [{'id': 'final', 'label': f"{embellish.MODELS[own_model]['label']} 加花" if own_model in embellish.MODELS else '全部规则加花',
                 'ready': True}]
     for model, info in embellish.MODELS.items():
-        if model != own_model:
+        ready = (folder/'arrangement'/'models'/model/'tab.json').is_file()
+        if model != own_model and (info.get('enabled', True) or ready):
             options.append({'id': model, 'label': f"{info['label']} 加花", 'model': model,
-                            'ready': (folder/'arrangement'/'models'/model/'tab.json').is_file(), 'key': bool(keys.get(model))})
+                            'ready': ready, 'key': bool(keys.get(model))})
     if own_model:
         options.append({'id': 'rules', 'label': EMBELLISHMENT_BASES['rules'], 'ready': True})
     options.append({'id': 'plain', 'label': EMBELLISHMENT_BASES['plain'], 'ready': True})

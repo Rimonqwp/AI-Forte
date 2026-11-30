@@ -97,3 +97,24 @@ export async function cancelWorkbenchJob(jobId) {
   }
   return data;
 }
+
+// Embellishment models and transcription devices offered on the AI transcription workbench.
+export async function fetchAdminSettings() {
+  return adminRequest('/settings');
+}
+
+export async function saveAdminModels(body) {
+  return adminRequest('/settings/models', { method: 'PUT', body: JSON.stringify(body) });
+}
+
+export async function saveAdminDevices(body) {
+  return adminRequest('/settings/devices', { method: 'PUT', body: JSON.stringify(body) });
+}
+
+export async function testAdminModel(modelId) {
+  return adminRequest(`/settings/models/${encodeURIComponent(modelId)}/test`, { method: 'POST' });
+}
+
+export async function testAdminDevice(deviceId) {
+  return adminRequest(`/settings/devices/${encodeURIComponent(deviceId)}/test`, { method: 'POST' });
+}

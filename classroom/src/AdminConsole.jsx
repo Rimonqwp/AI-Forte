@@ -13,6 +13,7 @@ import {
   Cpu,
   Envelope,
   FileAudio,
+  GraphicsCard,
   House,
   Key,
   LinkSimple,
@@ -37,6 +38,7 @@ import { useAccount } from './account-context.js';
 import { useCloudState, localDay } from './useCloudState.js';
 import { useCatalog } from './useCatalog.js';
 import { AdminUserDetailModal } from './AdminUserDetailModal.jsx';
+import { AdminSettingsPanel } from './AdminSettingsPanel.jsx';
 import {
   cancelWorkbenchJob,
   checkAdminAccess,
@@ -379,6 +381,7 @@ export default function AdminConsole() {
         u.display_name,
         u.phone_number,
         ...(u.providers || []).map(p => `${p.provider_id} ${p.label} ${p.email}`),
+        !u.is_anonymous ? (u.email_login_enabled ?? u.password?.has_password ? '邮箱登录已开启' : '未开启邮箱登录') : '',
         ...(u.songs || []).map(s => `${s.title} ${s.artist}`),
       ]
         .join(' ')
@@ -505,6 +508,7 @@ export default function AdminConsole() {
     { id: 'modes', label: '模式任务', Icon: Sliders, count: summary?.mode_groups_total, desc: '转录模型与 Dettato 四种模式的对比结果' },
     { id: 'embellish', label: '加花模型', Icon: Sparkle, count: summary?.embellish_runs_total, desc: '中转站大模型与本地规则加花引擎的配置与调用记录' },
     { id: 'catalog', label: '曲库与上传', Icon: BookOpen, count: summary?.catalog_songs_total, desc: '曲库歌曲、编配版本与本地上传音频' },
+    { id: 'settings', label: '模型与显卡', Icon: GraphicsCard, count: null, desc: '管理 AI 识谱工作台可选的加花模型与转录显卡：启用、命名、排序、默认与连接方式' },
   ];
   const activeNav = navItems.find(item => item.id === tab) || navItems[0];
   const syncState = loading ? 'busy' : error ? 'error' : data ? 'ok' : 'idle';
@@ -963,6 +967,11 @@ export default function AdminConsole() {
                               {u.is_admin && <span className="admin-badge coral">管理员</span>}
                               {u.built_in_admin && <span className="admin-badge purple">主管理员</span>}
                               {u.is_anonymous && <span className="admin-badge sand">匿名</span>}
+                              {!u.is_anonymous && (
+                                <span className={`admin-badge ${(u.email_login_enabled ?? u.password?.has_password) ? 'sage' : 'sand'}`}>
+                                  {(u.email_login_enabled ?? u.password?.has_password) ? '邮箱登录已开启' : '未开启邮箱登录'}
+                                </span>
+                              )}
                               {u.disabled && <span className="admin-badge danger">已禁用</span>}
                             </div>
                             <span className="admin-user-sub">{subtitle}</span>
@@ -1362,6 +1371,8 @@ export default function AdminConsole() {
             </section>
           )}
 
+          {tab === 'settings' && <AdminSettingsPanel onChanged={() => void loadOverview(true)} notify={message => notifyToast(message)} />}
+
           {data && tab === 'embellish' && (
             <>
               <section className="admin-panel">
@@ -1370,7 +1381,13 @@ export default function AdminConsole() {
                     <Sparkle size={18} weight="duotone" />
                     加花模型配置与调用统计
                   </h2>
-                  <p>覆盖所有中转站大模型与本地规则加花引擎</p>
+                  <div className="admin-chip-row">
+                    <p>覆盖所有中转站大模型与本地规则加花引擎</p>
+                    <button type="button" className="admin-btn compact" onClick={() => setTab('settings')}>
+                      <Sliders size={13} />
+                      管理模型与显卡
+                    </button>
+                  </div>
                 </div>
                 <div className="admin-model-grid">
                   {(data.embellishment?.models || []).map(model => (
@@ -1379,6 +1396,7 @@ export default function AdminConsole() {
                         <strong>{model.label}</strong>
                         <div className="admin-chip-row">
                           {model.is_default && <span className="admin-badge coral">默认</span>}
+                          {model.enabled === false && <span className="admin-badge sand">已停用</span>}
                           <span className={`admin-badge ${model.key_configured ? 'sage' : 'danger'}`}>
                             {model.key_configured ? '密钥就绪' : '未配置密钥'}
                           </span>

@@ -8,6 +8,7 @@ Keys are never written to disk by this service or returned by it.
 import hashlib
 import importlib.util
 import os
+import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -18,8 +19,8 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import admin, jobs, media, remote
-from .embellish import MODEL, MODELS, EmbellishError
+from . import admin, embellish, jobs, media, remote, settings
+from .embellish import MODELS, EmbellishError
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -73,22 +74,30 @@ async def private(request, call_next):
 @app.get('/api/workbench/health')
 def health():
     keys = relay_keys()
+    default = settings.default_arranger()
     return {'ok': True, 'weights': jobs.WEIGHTS.exists(), 'relay_key': any(keys.values()),
-            'arrangers': [{'id': k, 'label': v, 'default': k == MODEL, 'key': bool(keys.get(k)), 'key_env': MODELS.get(k, {}).get('key_env')}
-                          for k, v in jobs.ARRANGERS.items()],
+            'arrangers': [{'id': k, 'label': v, 'default': k == default, 'key': bool(keys.get(k)),
+                           'key_env': (MODELS[k]['key_env'] or None) if k in MODELS else None}
+                          for k, v in settings.arranger_labels(enabled_only=True).items()],
             'instruments': [{'id': k, 'label': v} for k, v in jobs.INSTRUMENTS.items()],
             'transcriber': 'muscriptor-large', 'transcribers': jobs.TRANSCRIBERS, 'devices': devices()}
 
 
 def devices():
-    local_models = (['muscriptor-large'] if jobs.WEIGHTS.exists() else []) + (['dettato'] if importlib.util.find_spec('dettato') else [])
-    items = [{'id': 'mac', 'label': jobs.DEVICES['mac'], 'available': bool(local_models), 'default': True,
-              'transcribers': local_models, 'detail': 'MuScriptor 使用 Apple MPS，Dettato 使用 CPU'}]
-    for target in remote.TARGETS:
-        found = remote.find(target, wait=False)
+    """The enabled transcription devices in the order set in the admin console, with their live status."""
+    default = settings.default_device()
+    items = []
+    for entry in settings.devices(enabled_only=True):
+        target = entry['id']
+        if entry.get('kind') == 'mac':
+            local_models = (['muscriptor-large'] if jobs.WEIGHTS.exists() else []) + (['dettato'] if importlib.util.find_spec('dettato') else [])
+            items.append({'id': target, 'label': entry['label'], 'available': bool(local_models), 'default': target == default,
+                          'transcribers': local_models, 'detail': 'MuScriptor 使用 Apple MPS，Dettato 使用 CPU'})
+            continue
         if target in ('cloud', 'gcp') and not remote.config(target):
             continue  # Offered only once WORKBENCH_CLOUD_SSH / WORKBENCH_GCP_JOB is set.
-        items.append({'id': target, 'label': jobs.DEVICES[target], 'available': found['available'], 'default': False,
+        found = remote.find(target, wait=False)
+        items.append({'id': target, 'label': entry['label'], 'available': found['available'], 'default': target == default,
                       'detail': found['detail'], 'device': (found.get('device') or {}).get('name'),
                       'transcribers': found.get('transcribers', ['muscriptor-large'])})
     return items
@@ -162,8 +171,8 @@ class JobRequest(BaseModel):
     url: str | None = Field(default=None, max_length=500)
     upload_id: str | None = Field(default=None, max_length=40)
     instrument: str = 'guitar'
-    arranger: str = MODEL
-    device: str = 'mac'
+    arranger: str | None = Field(default=None, max_length=80)  # None: the default set in the admin console.
+    device: str | None = Field(default=None, max_length=80)
     model_review: bool = True
     transcriber: Literal['muscriptor-large', 'dettato', 'both'] = 'muscriptor-large'
     dettato_input: Literal['vocal', 'mix', 'mix-refined', 'vocal-refined'] = 'vocal'
@@ -176,10 +185,12 @@ class JobRequest(BaseModel):
 def create(body: JobRequest):
     if body.instrument not in jobs.INSTRUMENTS:
         raise HTTPException(422, '暂时只支持吉他指弹六线谱。')
-    if body.arranger not in jobs.ARRANGERS:
-        raise HTTPException(422, '不支持的加花模型。')
-    if body.device not in jobs.DEVICES:
-        raise HTTPException(422, '不支持的转录设备。')
+    body.arranger = body.arranger or settings.default_arranger()
+    body.device = body.device or settings.default_device()
+    if body.arranger not in settings.arranger_labels(enabled_only=True):
+        raise HTTPException(422, '这个加花模型不存在或已停用。')
+    if body.device not in {d['id'] for d in settings.devices(enabled_only=True)}:
+        raise HTTPException(422, '这个转录设备不存在或已停用。')
     selected = list(jobs.TRANSCRIBERS) if body.transcriber == 'both' else [body.transcriber]
     if body.device in remote.TARGETS:
         found = remote.find(body.device, max_age=0)
@@ -270,6 +281,8 @@ def make_embellishment(job_id: str, model: str):
         raise HTTPException(409, '任务还没有完成。')
     if model not in MODELS:
         raise HTTPException(404, '没有这个加花模型。')
+    if not MODELS[model]['enabled']:
+        raise HTTPException(409, '这个加花模型已被管理员停用。')
     try:
         return jobs.embellish_with_model(app.state.store, job, model, relay_keys())
     except jobs.EmbellishmentUnavailable as exc:
@@ -436,3 +449,138 @@ def admin_update_user(uid: str, body: AdminUserUpdateRequest, claims: dict = Dep
 def admin_delete_user(uid: str, claims: dict = Depends(admin.require_admin)):
     actor_uid = claims.get('uid') or claims.get('sub') or ''
     return admin.delete_user_account(uid, actor_uid)
+
+
+# ---------- Admin: embellishment models and transcription devices ----------
+
+class AdminModelItem(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    id: str | None = Field(default=None, max_length=64)
+    model: str = Field(max_length=120)
+    label: str = Field(max_length=60)
+    endpoint: str = Field(max_length=300)
+    enabled: bool = True
+    api_key: str | None = Field(default=None, max_length=400)
+    clear_key: bool = False
+
+
+class AdminRules(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    label: str = Field(max_length=60)
+    enabled: bool = True
+
+
+class AdminModelsRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    models: list[AdminModelItem] = Field(max_length=30)
+    rules: AdminRules
+    default_arranger: str = Field(max_length=64)
+
+
+class AdminDeviceItem(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    id: str | None = Field(default=None, max_length=64)
+    kind: Literal['mac', 'gpu', 'cloud', 'gcp', 'worker', 'ssh']
+    label: str = Field(max_length=80)
+    enabled: bool = True
+    url: str | None = Field(default=None, max_length=300)
+    token: str | None = Field(default=None, max_length=300)
+    clear_token: bool = False
+    ssh: str | None = Field(default=None, max_length=200)
+    ssh_key: str | None = Field(default=None, max_length=300)
+    home: str | None = Field(default=None, max_length=200)
+
+
+class AdminDevicesRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    devices: list[AdminDeviceItem] = Field(max_length=30)
+    default_device: str = Field(max_length=64)
+
+
+def admin_settings_view():
+    view = settings.admin_view(ENV)
+    status = {d['id']: d for d in devices()}
+    for row in view['devices']:
+        live = status.get(row['id'])
+        if live:
+            row['status'] = {k: live.get(k) for k in ('available', 'detail', 'device', 'transcribers')}
+        elif row['enabled'] and row['kind'] in ('cloud', 'gcp'):
+            row['status'] = {'available': False, 'detail': '未在 .env 配置，工作台中不会显示', 'device': None, 'transcribers': []}
+        else:
+            row['status'] = None
+    return view
+
+
+@app.get('/api/workbench/admin/settings')
+def admin_read_settings(_claims: dict = Depends(admin.require_admin)):
+    return admin_settings_view()
+
+
+@app.put('/api/workbench/admin/settings/models')
+def admin_save_models(body: AdminModelsRequest, _claims: dict = Depends(admin.require_admin)):
+    try:
+        settings.update_models(body.model_dump(), ENV)
+    except settings.SettingsError as exc:
+        raise HTTPException(422, str(exc)) from None
+    return admin_settings_view()
+
+
+@app.put('/api/workbench/admin/settings/devices')
+def admin_save_devices(body: AdminDevicesRequest, _claims: dict = Depends(admin.require_admin)):
+    try:
+        settings.update_devices(body.model_dump(), ENV)
+    except settings.SettingsError as exc:
+        raise HTTPException(422, str(exc)) from None
+    remote.forget()
+    return admin_settings_view()
+
+
+@app.post('/api/workbench/admin/settings/models/{model_id}/test')
+def admin_test_model(model_id: str, _claims: dict = Depends(admin.require_admin)):
+    """One tiny chat request through the relay, to check the address, key and model ID together."""
+    if model_id not in MODELS:
+        raise HTTPException(404, '没有这个加花模型，请先保存。')
+    info = MODELS[model_id]
+    key = relay_keys().get(model_id)
+    if not key:
+        return {'ok': False, 'detail': '没有可用的 API Key：请为这个模型填写密钥，或在 .env 设置 WORKBENCH_RELAY_KEY。'}
+    url = settings.endpoint_url(info['endpoint'])
+    payload = {'model': info['model'], 'max_tokens': 16, 'messages': [{'role': 'user', 'content': 'ping'}]}
+    started = time.time()
+    try:
+        response = embellish.requests.post(url, headers={'Authorization': 'Bearer '+key}, json=payload,
+                                           timeout=(10, 60), allow_redirects=False)
+    except embellish.requests.RequestException as exc:
+        return {'ok': False, 'detail': f'无法连接接口地址（{type(exc).__name__}）。'}
+    elapsed = round(time.time()-started, 2)
+    if response.status_code in (401, 403):
+        return {'ok': False, 'detail': '接口拒绝了 API Key。', 'elapsed': elapsed}
+    if 'model_not_found' in response.text or response.status_code == 404:
+        return {'ok': False, 'detail': f"这个密钥没有开通模型 {info['model']}，或接口地址不对（HTTP {response.status_code}）。", 'elapsed': elapsed}
+    if response.status_code == 429:
+        return {'ok': False, 'detail': '额度不足或请求过于频繁（HTTP 429）。', 'elapsed': elapsed}
+    if not response.ok:
+        return {'ok': False, 'detail': f'接口返回错误（HTTP {response.status_code}）。', 'elapsed': elapsed}
+    try:
+        data = response.json()
+        data['choices'][0]['message']
+    except (ValueError, KeyError, IndexError, TypeError):
+        return {'ok': False, 'detail': '接口有响应，但返回的不是 Chat Completions 格式。', 'elapsed': elapsed}
+    return {'ok': True, 'detail': f"连接正常，{info['model']} 在 {elapsed} 秒内返回。", 'elapsed': elapsed}
+
+
+@app.post('/api/workbench/admin/settings/devices/{device_id}/test')
+def admin_test_device(device_id: str, _claims: dict = Depends(admin.require_admin)):
+    entry = settings.device(device_id)
+    if not entry:
+        raise HTTPException(404, '没有这个设备，请先保存。')
+    if entry.get('kind') == 'mac':
+        local = next((d for d in devices() if d['id'] == device_id), None)
+        if local is None:
+            local_models = (['muscriptor-large'] if jobs.WEIGHTS.exists() else []) + (['dettato'] if importlib.util.find_spec('dettato') else [])
+            local = {'available': bool(local_models), 'transcribers': local_models, 'detail': 'MuScriptor 使用 Apple MPS，Dettato 使用 CPU'}
+        return {k: local.get(k) for k in ('available', 'detail', 'transcribers')} | {'device': 'Apple 芯片'}
+    found = remote.find(device_id, max_age=0)
+    return {'available': found['available'], 'detail': found['detail'], 'device': (found.get('device') or {}).get('name'),
+            'memory_gb': (found.get('device') or {}).get('memory_gb'), 'host': found.get('host'),
+            'transcribers': found.get('transcribers', [])}

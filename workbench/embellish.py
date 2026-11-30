@@ -4,27 +4,19 @@ The model only selects candidate ids; it cannot add or move notes, and the resul
 for playability afterwards. Only note data and the song title are sent: no audio, URL or account data.
 """
 import json
-import os
 import re
 from pathlib import Path
 
 import requests
 
+from . import settings
+
 MODEL = 'claude-opus-5-5'
 # Each model is reached through the relay address where its channel is enabled, with its own relay key
-# (key_env in .env); both can be overridden there. Every model gets the same prompt and candidates, so
-# results compare fairly.
-MODELS = {
-    'claude-opus-5-5': {'label': 'Claude Opus 5.5', 'key_env': 'WORKBENCH_OPUS_KEY',
-                        'endpoint': os.environ.get('WORKBENCH_OPUS_ENDPOINT', 'https://happyapi.org/v1/chat/completions')},
-    'gemini-4-argon': {'label': 'Gemini 4 Argon', 'key_env': 'WORKBENCH_GEMINI_KEY',
-                       'endpoint': os.environ.get('WORKBENCH_GEMINI_ENDPOINT', 'https://cn.happyapi.org/v1/chat/completions')},
-    'gemini-4-carbon': {'label': 'Gemini 4 Carbon', 'key_env': 'WORKBENCH_GEMINI_KEY',
-                        'endpoint': os.environ.get('WORKBENCH_GEMINI_ENDPOINT', 'https://cn.happyapi.org/v1/chat/completions')},
-    'gemini-4-hydrogen': {'label': 'Gemini 4 Hydrogen', 'key_env': 'WORKBENCH_GEMINI_KEY',
-                          'endpoint': os.environ.get('WORKBENCH_GEMINI_ENDPOINT', 'https://cn.happyapi.org/v1/chat/completions')},
-}
-ENDPOINT = MODELS[MODEL]['endpoint']
+# (key_env in .env). The list is edited in the admin console (workbench/settings.py); every model gets the
+# same prompt and candidates, so results compare fairly.
+MODELS = settings.Live(settings.models)
+ENDPOINT = settings.builtin_models()[0]['endpoint']
 SYSTEM = (Path(__file__).parent/'prompts'/'embellish.txt').read_text(encoding='utf-8').strip()
 NAMES = 'C C# D Eb E F F# G Ab A Bb B'.split()
 
@@ -49,7 +41,8 @@ def build_request(title, analysis, state, model=MODEL):
     draft = {'song': {'title': title, 'key': analysis['key']['name'], 'bpm': g.bpm, 'capo': state['capo'], 'bars': state['bars']},
              'bars': bars, 'candidates': candidates}
     # Generous output budget: reasoning models spend part of it before the JSON answer.
-    return {'model': model, 'max_tokens': 8000,
+    api_model = MODELS[model]['model'] if model in MODELS else model
+    return {'model': api_model, 'max_tokens': 8000,
             'messages': [{'role': 'system', 'content': SYSTEM},
                          {'role': 'user', 'content': json.dumps(draft, ensure_ascii=False, separators=(',', ':'))}]}
 
@@ -81,9 +74,11 @@ def parse_response(data, count):
 
 
 def request_selection(key, title, analysis, state, model=MODEL, timeout=(15, 300)):
+    if model not in MODELS:
+        raise EmbellishError('这个加花模型已被管理员移除，已改用规则加花。')
     payload = build_request(title, analysis, state, model)
     try:
-        response = requests.post(MODELS[model]['endpoint'], headers={'Authorization': 'Bearer '+key}, json=payload,
+        response = requests.post(settings.endpoint_url(MODELS[model]['endpoint']), headers={'Authorization': 'Bearer '+key}, json=payload,
                                  timeout=timeout, allow_redirects=False)
     except requests.RequestException as exc:
         raise EmbellishError('无法连接中转站，已改用规则加花。') from exc
