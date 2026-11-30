@@ -360,21 +360,69 @@ function Downloads({job, files}) {
   </section>;
 }
 
-function PublishForm({result, onPublished, onSongMetaChange}) {
+// Publish-form fields shared by every run of the same song; the rest belong to one arrangement.
+const SONG_FIELDS = ['title', 'artist', 'lyricist', 'composer', 'language', 'style', 'tags'];
+const ARRANGEMENT_FIELDS = ['subtitle', 'description', 'level', 'reviewed'];
+const DRAFT_FIELDS = [...SONG_FIELDS, ...ARRANGEMENT_FIELDS];
+const pick = (source, names) => Object.fromEntries(names.filter(name => source?.[name] !== undefined).map(name => [name, source[name]]));
+const SAVE_LABEL = {pending: '正在保存…', saving: '正在保存…', saved: '已自动保存', error: '保存失败'};
+
+function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
   const {video, tab, analysis, embellish, job} = result;
   const account = useAccount();
   const signedIn = !!account.user && !account.user.isAnonymous;
+  const songRoot = job.comparison_parent || job.id;
+  // Saved edits win over the recognition: the server copy first, then anything typed in this visit that is still on its way.
   const [form, setForm] = useState(() => ({
     title: video.suggestion?.title || video.title, artist: video.suggestion?.artist || '',
     lyricist: video.suggestion?.lyricist || '', composer: video.suggestion?.composer || '', language: '华语', style: '流行',
     tags: '指弹, 流行', subtitle: `${editionName(job)} 指弹版（${embellish.status === 'model' ? MODEL_NAMES[embellish.model] || 'AI' : '规则'}加花）`,
     description: '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。', level: tab.level, reviewed: false,
+    ...pick(job.song_draft, SONG_FIELDS), ...pick(job.arrangement_draft, ARRANGEMENT_FIELDS),
+    ...drafts.current.get('song:' + songRoot), ...drafts.current.get('job:' + job.id),
   }));
   useEffect(() => {
     onSongMetaChange?.({title: form.title, artist: form.artist});
   }, [form.title, form.artist, onSongMetaChange]);
   const [state, setState] = useState({busy: false, error: ''});
-  const change = (name, value) => setForm(previous => ({...previous, [name]: value}));
+  const [saveState, setSaveState] = useState('idle');
+  const mounted = useRef(true);
+  const initialForm = useRef(form);
+  const latestForm = useRef(form);
+  const unsaved = useRef(false);
+  latestForm.current = form;
+  const persist = useCallback(async (draft, leaving = false) => {
+    unsaved.current = false;
+    if (!leaving) setSaveState('saving');
+    try {
+      await workbenchRequest(`/jobs/${job.id}/draft`, {method: 'PUT', keepalive: leaving, body: JSON.stringify({
+        ...pick(draft, DRAFT_FIELDS), level: Number(draft.level) || 3, reviewed: !!draft.reviewed,
+      })});
+      if (mounted.current && !unsaved.current) setSaveState('saved');
+    } catch {
+      if (mounted.current) { unsaved.current = true; setSaveState('error'); }
+    }
+  }, [job.id]);
+  // Every edit is kept right away for this visit (switching the melody source or model reopens it) and saved shortly after.
+  useEffect(() => {
+    if (form === initialForm.current) return undefined;
+    drafts.current.set('song:' + songRoot, pick(form, SONG_FIELDS));
+    drafts.current.set('job:' + job.id, pick(form, ARRANGEMENT_FIELDS));
+    unsaved.current = true;
+    setSaveState('pending');
+    const timer = setTimeout(() => persist(form), 500);
+    return () => clearTimeout(timer);
+  }, [form]);
+  // Leaving before the short wait ends still saves the last edit.
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; if (unsaved.current) persist(latestForm.current, true); };
+  }, [persist]);
+  const reviewBox = useRef(null);
+  const change = (name, value) => {
+    setForm(previous => ({...previous, [name]: value}));
+    if (name === 'reviewed' && value) setState(current => ({...current, error: ''}));
+  };
   const submit = async event => {
     event.preventDefault();
     if (!signedIn) { account.openLogin(); return; }
@@ -411,6 +459,12 @@ function PublishForm({result, onPublished, onSongMetaChange}) {
   const missing = SONG_FACTS.find(({name, required}) => required && !String(form[name]).trim());
   const submitChecked = event => {
     if (missing) { event.preventDefault(); setState({busy: false, error: `请先填写${missing.label}。`}); setEditing(missing.name); return; }
+    if (!form.reviewed) {
+      event.preventDefault();
+      setState({busy: false, error: '请先试听并检查谱面，再勾选“我已试听并检查过谱面”。'});
+      reviewBox.current?.focus();
+      return;
+    }
     submit(event);
   };
   const chip = (name, label) => {
@@ -418,6 +472,7 @@ function PublishForm({result, onPublished, onSongMetaChange}) {
     return <button type="button" key={name} className={`wb-fact-chip${value ? '' : ' is-empty'}`} onClick={() => setEditing(name)} aria-label={`修改${label}`} title={`修改${label}`}>
       <small>{label}</small>{value || '未填写'}</button>;
   };
+  const needsReview = !form.reviewed && state.error.startsWith('请先试听');
   return <form className="wb-song-publish wb-stage-enter" onSubmit={submitChecked} noValidate aria-label="识别结果与发布">
     <div className="wb-recog">
       <MusicNotes size={18} weight="duotone" aria-hidden="true"/><span className="wb-recog-label">识别为</span>
@@ -432,15 +487,24 @@ function PublishForm({result, onPublished, onSongMetaChange}) {
     </div>
     {state.error && <p className="wb-error" role="alert"><Warning size={16}/>{state.error}</p>}
     <div className="wb-song-publish-bar">
-      <label className={`wb-pub-check${form.reviewed ? ' is-checked' : ''}`}><input type="checkbox" checked={form.reviewed} onChange={event => change('reviewed', event.target.checked)}/>我已试听并检查过谱面</label>
+      <label className={`wb-pub-check${form.reviewed ? ' is-checked' : ''}${needsReview ? ' is-required' : ''}`}><input ref={reviewBox} type="checkbox" checked={form.reviewed} onChange={event => change('reviewed', event.target.checked)}/>我已试听并检查过谱面</label>
       <span className="wb-pub-author" title={signedIn ? authorName : undefined}>
         {signedIn ? <UserAvatar className="wb-author-avatar" user={account.user} assets={assets} alt=""/> : <UserCircle size={16}/>}
         {signedIn ? `编配：${authorName}` : '登录后以你的账号署名'}</span>
-      <button type="submit" className="coral-button wb-pub-submit" disabled={!form.reviewed || state.busy}>{state.busy ? <CircleNotch size={17} className="wb-spin"/> : <CloudArrowUp size={17}/>}{signedIn ? '发布到曲库' : '登录后发布'}</button>
+      {saveState !== 'idle' && <SaveStatus state={saveState} onRetry={() => persist(latestForm.current)}/>}
+      <button type="submit" className={`coral-button wb-pub-submit${form.reviewed ? '' : ' is-waiting'}`} disabled={state.busy}>{state.busy ? <CircleNotch size={17} className="wb-spin"/> : <CloudArrowUp size={17}/>}{signedIn ? '发布到曲库' : '登录后发布'}</button>
     </div>
-    <SongEditDialog open={!!editing} focus={editing} form={form} authorName={signedIn ? authorName : ''}
-      onSave={draft => { setForm(previous => ({...previous, ...draft})); setState(current => ({...current, error: ''})); setEditing(null); }} onClose={() => setEditing(null)}/>
+    <SongEditDialog open={!!editing} focus={editing} form={form} authorName={signedIn ? authorName : ''} onChange={change}
+      saveState={saveState} onRetry={() => persist(latestForm.current)} onClose={() => { setEditing(null); setState(current => ({...current, error: ''})); }}/>
   </form>;
+}
+
+function SaveStatus({state, onRetry}) {
+  return <span className={`wb-save-status is-${state}`} role="status" aria-live="polite">
+    {state === 'error' ? <Warning size={14}/> : state === 'saved' ? <CheckCircle size={14} weight="fill"/> : <CircleNotch size={14} className="wb-spin"/>}
+    {SAVE_LABEL[state]}
+    {state === 'error' && <button type="button" onClick={onRetry}>重试</button>}
+  </span>;
 }
 
 // Song fields checked before publishing; a missing required one opens the editor at that field.
@@ -451,16 +515,14 @@ const SONG_FACTS = [
   {name: 'description', label: '版本简介', wide: true},
 ];
 
-function SongEditDialog({open, focus, form, authorName, onSave, onClose}) {
+// Edits apply to the form as they are typed and save automatically; closing the dialog keeps them.
+function SongEditDialog({open, focus, form, authorName, onChange, saveState, onRetry, onClose}) {
   const presence = useMotionPresence(open);
   const dialog = useRef(null);
   const opener = useRef(null);
-  const [draft, setDraft] = useState(form);
-  const change = (name, value) => setDraft(previous => ({...previous, [name]: value}));
   useEffect(() => {
     if (!open) return undefined;
     opener.current = document.activeElement;
-    setDraft(form);
     return lockPageScroll();
   }, [open]);
   useEffect(() => {
@@ -473,14 +535,14 @@ function SongEditDialog({open, focus, form, authorName, onSave, onClose}) {
   useEffect(() => { if (!presence.present) restoreOverlayFocus(opener.current, null); }, [presence.present]);
   if (!presence.present) return null;
   const input = (name, label, props = {}) => <label className="wb-edit-field" data-field={name}><span>{label}{props.required && <i aria-hidden="true">*</i>}</span>
-    <input name={name} value={draft[name]} onChange={event => change(name, event.target.value)} {...props}/></label>;
+    <input name={name} value={form[name]} onChange={event => onChange(name, event.target.value)} {...props}/></label>;
   return createPortal(<dialog ref={dialog} className="wb-edit-dialog" data-motion="dialog" data-motion-state={presence.phase} inert={!open || undefined}
     aria-labelledby="wb-edit-title" onCancel={event => { event.preventDefault(); onClose(); }}
     onPointerDown={event => { if (event.target === event.currentTarget) onClose(); }}>
-    <form className="wb-edit-frame" onSubmit={event => { event.preventDefault(); event.stopPropagation(); onSave(draft); }}>
+    <form className="wb-edit-frame" onSubmit={event => { event.preventDefault(); event.stopPropagation(); onClose(); }}>
       <header className="wb-edit-head">
         <span className="wb-edit-badge" aria-hidden="true"><PencilSimple size={20} weight="duotone"/></span>
-        <div><h2 id="wb-edit-title">修改歌曲与编配信息</h2><p>识别结果来自视频标题与说明，改好后发布到曲库时使用。</p></div>
+        <div><h2 id="wb-edit-title">修改歌曲与编配信息</h2><p>识别结果来自视频标题与说明，修改会自动保存，发布到曲库时使用。</p></div>
         <button type="button" className="wb-edit-close" aria-label="关闭" onClick={onClose}><X size={18}/></button>
       </header>
       <div className="wb-edit-body">
@@ -490,23 +552,23 @@ function SongEditDialog({open, focus, form, authorName, onSave, onClose}) {
           {input('artist', '原唱 / 演出者', {required: true, maxLength: 100})}
           {input('lyricist', '作词', {maxLength: 100, placeholder: '视频说明没有写，可留空'})}
           {input('composer', '作曲', {maxLength: 100, placeholder: '视频说明没有写，可留空'})}
-          <div className="wb-edit-field" data-field="language"><span>语言</span><CustomSelect label="语言" value={draft.language} onChange={value => change('language', value)} options={LANGUAGES}/></div>
+          <div className="wb-edit-field" data-field="language"><span>语言</span><CustomSelect label="语言" value={form.language} onChange={value => onChange('language', value)} options={LANGUAGES}/></div>
           {input('style', '风格', {required: true, maxLength: 20})}
         </div>
         <h3>这份编配</h3>
         <div className="wb-edit-grid">
           <label className="wb-edit-field is-wide" data-field="description"><span>版本简介</span>
-            <textarea name="description" value={draft.description} maxLength={120} rows={2} onChange={event => change('description', event.target.value)}/></label>
+            <textarea name="description" value={form.description} maxLength={120} rows={2} onChange={event => onChange('description', event.target.value)}/></label>
           <div className="wb-edit-field" data-field="level"><span>难度</span>
             <div className="wb-edit-level" role="radiogroup" aria-label="难度">{[1, 2, 3, 4, 5].map(level =>
-              <button type="button" key={level} role="radio" aria-checked={Number(draft.level) === level} aria-label={`${level} 星`} onClick={() => change('level', level)}>
-                <Star size={20} weight={level <= draft.level ? 'fill' : 'regular'}/></button>)}<small>{draft.level} 星</small></div></div>
+              <button type="button" key={level} role="radio" aria-checked={Number(form.level) === level} aria-label={`${level} 星`} onClick={() => onChange('level', level)}>
+                <Star size={20} weight={level <= form.level ? 'fill' : 'regular'}/></button>)}<small>{form.level} 星</small></div></div>
           <div className="wb-edit-field"><span>编配作者</span><p className="wb-edit-author">{authorName || '登录后自动使用你的账号名'}</p></div>
         </div>
       </div>
       <footer className="wb-edit-foot">
-        <button type="button" className="outline-button" onClick={onClose}>取消</button>
-        <button type="submit" className="coral-button"><CheckCircle size={17} weight="fill"/>保存修改</button>
+        {saveState !== 'idle' && <SaveStatus state={saveState} onRetry={onRetry}/>}
+        <button type="submit" className="coral-button"><CheckCircle size={17} weight="fill"/>完成</button>
       </footer>
     </form>
   </dialog>, document.body);
@@ -694,6 +756,8 @@ export default function Workbench({hash}) {
   const [saved] = useCloudState('favorites', []);
   const [checkins, setCheckins] = useCloudState('checkins', []);
   const [songMeta, setSongMeta] = useState(null);
+  // Publish-form edits made in this visit, so switching the model or melody source never loses them while they save.
+  const publishDrafts = useRef(new Map());
   const [videoOutOfView, setVideoOutOfView] = useState(false);
   const videoCardRef = useRef(null);
   const scoreRef = useRef(null);
@@ -1058,7 +1122,7 @@ export default function Workbench({hash}) {
               ? <div key={`published-${result.job.id}`} className="wb-song-published wb-stage-enter" role="status"><CheckCircle size={26} weight="fill"/>
                 <div><strong>已发布到曲库</strong><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份六线谱。</p></div>
                 <button type="button" className="coral-button" onClick={() => window.dispatchEvent(new CustomEvent('classroom:open-song', { detail: { id: published.song_id } }))}>查看曲谱</button></div>
-              : <PublishForm key={result.job.id} result={{...result, tab: editedTab}} onPublished={value => { setPublished(value); refreshRecent(); }} onSongMetaChange={setSongMeta}/>) : null}</VideoCard>}
+              : <PublishForm key={result.job.id} result={{...result, tab: editedTab}} drafts={publishDrafts} onPublished={value => { setPublished(value); refreshRecent(); }} onSongMetaChange={setSongMeta}/>) : null}</VideoCard>}
             {video && !jobId && <OptionsCard health={health} instrument={instrument} setInstrument={setInstrument} device={device} setDevice={pickDevice} transcriber={transcriber} setTranscriber={setTranscriber} dettatoInput={dettatoInput} setDettatoInput={setDettatoInput} arranger={arranger} setArranger={pickArranger}
               relayKey={relayKey} setRelayKey={setRelayKey} onStart={start} starting={starting} disabled={!video.allowed || !!offline}/>}
             {!result && job && <Progress job={job} onCancel={cancel}/>}

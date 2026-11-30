@@ -373,6 +373,28 @@ def mark_published(job_id: str, body: Published):
     return app.state.store.update(job_id, lambda j: j.update(published=body.model_dump()))
 
 
+class SongDraft(BaseModel):
+    """Publish-form edits saved as they are typed; song facts are shared by every run of the same song."""
+    model_config = ConfigDict(extra='forbid')
+    title: str = Field(default='', max_length=100)
+    artist: str = Field(default='', max_length=100)
+    lyricist: str = Field(default='', max_length=100)
+    composer: str = Field(default='', max_length=100)
+    language: str = Field(default='', max_length=20)
+    style: str = Field(default='', max_length=20)
+    tags: str = Field(default='', max_length=200)
+    subtitle: str = Field(default='', max_length=120)
+    description: str = Field(default='', max_length=120)
+    level: int = Field(default=3, ge=1, le=5)
+    reviewed: bool = False
+
+
+@app.put('/api/workbench/jobs/{job_id}/draft')
+def save_draft(job_id: str, body: SongDraft):
+    get_job(job_id)
+    return jobs.save_song_draft(app.state.store, job_id, body.model_dump())
+
+
 @app.get('/api/workbench/jobs/{job_id}/files/{name}')
 def file(job_id: str, name: str):
     job = get_job(job_id)

@@ -241,6 +241,24 @@ def queue_model(runner, job, model, key=None, input_mode=None):
         return run
 
 
+SONG_FIELDS = ('title', 'artist', 'lyricist', 'composer', 'language', 'style', 'tags')
+
+
+def save_song_draft(store, job_id, draft):
+    """Keep the publish form's edits: song facts go to every run of the song (models and melody sources),
+    the arrangement fields only to this run."""
+    song = {key: draft[key] for key in SONG_FIELDS}
+    arrangement = {key: value for key, value in draft.items() if key not in SONG_FIELDS}
+    group = comparison(store, store.get(job_id))
+    family = {group['root']} | {run['id'] for run in group['models'] + group['dettato_inputs'] if run['id']}
+    for member in family - {job_id}:
+        try:
+            store.update(member, lambda j: j.update(song_draft=song))
+        except KeyError:
+            pass
+    return store.update(job_id, lambda j: j.update(song_draft=song, arrangement_draft=arrangement))
+
+
 def comparison_video(store, root):
     video = read_json(store.folder(root['id'])/'source'/'info.json') or dict(root['video'])
     if root.get('version_family') and video.get('suggestion', {}).get('title'):
