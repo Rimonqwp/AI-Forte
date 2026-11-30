@@ -177,7 +177,34 @@ function SaveBar({ dirty, saving, onReset, onSave }) {
   );
 }
 
-export function AdminSettingsPanel({ onChanged, notify }) {
+function UsageLine({ stat }) {
+  if (!stat?.runs) return <span className="ast-usage is-empty">暂无加花调用</span>;
+  const keep = stat.avg_keep_ratio === null || stat.avg_keep_ratio === undefined ? null : Math.round(stat.avg_keep_ratio * 100);
+  return (
+    <span className="ast-usage">
+      <span>
+        调用 <b>{stat.runs.toLocaleString('zh-CN')}</b> 次
+      </span>
+      {stat.id !== RULES && (
+        <span>
+          采纳 <b>{stat.model_applied}</b> · 回退 <b className={stat.fallback_count ? 'is-warn' : ''}>{stat.fallback_count}</b>
+        </span>
+      )}
+      {keep !== null && (
+        <span>
+          平均保留 <b>{keep}%</b>
+        </span>
+      )}
+      {stat.id !== RULES && (
+        <span>
+          <b>{Number(stat.total_tokens || 0).toLocaleString('zh-CN')}</b> Tokens
+        </span>
+      )}
+    </span>
+  );
+}
+
+export function AdminSettingsPanel({ onChanged, notify, stats = [] }) {
   const [view, setView] = useState(null);
   const [draft, setDraft] = useState(null);
   const [loadError, setLoadError] = useState('');
@@ -187,6 +214,8 @@ export function AdminSettingsPanel({ onChanged, notify }) {
   const [editing, setEditing] = useState({});
   const [tests, setTests] = useState({});
   const [addingDevice, setAddingDevice] = useState(false);
+
+  const statsById = useMemo(() => new Map((stats || []).map(item => [item.id, item])), [stats]);
 
   const apply = next => {
     setView(next);
@@ -342,6 +371,10 @@ export function AdminSettingsPanel({ onChanged, notify }) {
     ...(draft.rules.enabled ? [RULES] : []),
   ]);
 
+  const removedStats = (stats || []).filter(
+    item => item.runs && item.id !== RULES && !view.models.some(m => m.id === item.id),
+  );
+
   return (
     <div className="ast">
       {/* ---------- Embellishment models ---------- */}
@@ -429,6 +462,7 @@ export function AdminSettingsPanel({ onChanged, notify }) {
                       <span className="admin-mono">{m.model || '未填写模型 ID'}</span>
                       {host && <span>{host}</span>}
                     </small>
+                    {stored && <UsageLine stat={statsById.get(m.id)} />}
                   </div>
                   <RowActions
                     index={index}
@@ -525,6 +559,7 @@ export function AdminSettingsPanel({ onChanged, notify }) {
                   <span className="admin-mono">rules</span>
                   <span>不调用模型；任何模型调用失败时也会自动改用规则加花</span>
                 </small>
+                <UsageLine stat={statsById.get(RULES)} />
               </div>
               <div className="ast-actions">
                 <button
@@ -569,6 +604,13 @@ export function AdminSettingsPanel({ onChanged, notify }) {
           <p className="ast-hint is-warn">
             <Warning size={14} />
             当前默认加花模型已停用或尚未保存，请重新选择一个启用的默认模型。
+          </p>
+        )}
+        {removedStats.length > 0 && (
+          <p className="ast-hint">
+            <Info size={14} />
+            已移除模型的历史调用：
+            {removedStats.map(item => `${item.label || item.id} ${item.runs} 次`).join('，')}
           </p>
         )}
       </section>
