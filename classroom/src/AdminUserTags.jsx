@@ -3,7 +3,7 @@ import { PencilSimple, Tag, Trash, X } from '@phosphor-icons/react';
 import { assignAdminUserTags, createAdminTag, deleteAdminTag, updateAdminTag } from './admin-api.js';
 import './admin-user-tags.css';
 
-const COLORS = [
+export const COLORS = [
   ['purple', '紫色'], ['coral', '珊瑚色'], ['sage', '绿色'],
   ['teal', '青色'], ['sand', '米色'], ['orange', '橙色'],
 ];

@@ -510,6 +510,26 @@ def admin_delete_tag(tag_id: str, _claims: dict = Depends(admin.require_admin)):
     return user_tags.delete(app.state.store.root, tag_id)
 
 
+class AdminUserBatchRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    uids: list[str] = Field(min_length=1, max_length=500)
+    add_tag_ids: list[str] = Field(default_factory=list, max_length=20)
+    remove_tag_ids: list[str] = Field(default_factory=list, max_length=200)
+    level: int | None = Field(default=None, ge=1, le=99)
+    disabled: bool | None = None
+    admin: bool | None = None
+
+
+@app.post('/api/workbench/admin/users/batch')
+def admin_batch_users(body: AdminUserBatchRequest, claims: dict = Depends(admin.require_admin)):
+    account = {key: value for key, value in (('level', body.level), ('disabled', body.disabled)) if value is not None}
+    if not (body.add_tag_ids or body.remove_tag_ids or account or body.admin is not None):
+        raise HTTPException(422, '请至少选择一项要批量修改的内容。')
+    actor_uid = claims.get('uid') or claims.get('sub') or ''
+    return admin.batch_update_users(app.state.store, body.uids, actor_uid, add_tags=body.add_tag_ids,
+                                    remove_tags=body.remove_tag_ids, account=account, make_admin=body.admin)
+
+
 @app.put('/api/workbench/admin/users/{uid}/tags')
 def admin_assign_tags(uid: str, body: AdminUserTagsRequest, _claims: dict = Depends(admin.require_admin)):
     return admin.set_user_tags(app.state.store, uid, body.tag_ids)

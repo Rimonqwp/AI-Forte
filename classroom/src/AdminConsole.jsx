@@ -10,6 +10,7 @@ import {
   House,
   MagnifyingGlass,
   MusicNotes,
+  PencilSimple,
   ShieldCheck,
   Sparkle,
   SquaresFour,
@@ -26,6 +27,7 @@ import { useCloudState, localDay } from './useCloudState.js';
 import { useCatalog } from './useCatalog.js';
 import { AdminUserDetailModal } from './AdminUserDetailModal.jsx';
 import { UserTagBadges } from './AdminUserTags.jsx';
+import { AdminUserBatchDialog } from './AdminUserBatchDialog.jsx';
 import { AdminSettingsPanel } from './AdminSettingsPanel.jsx';
 import { AdminJobRuns } from './AdminJobRuns.jsx';
 import { AdminCatalogPanel } from './AdminCatalogPanel.jsx';
@@ -228,6 +230,8 @@ export default function AdminConsole() {
   const [userScope, setUserScope] = useState('registered');
   const [selectedUserUid, setSelectedUserUid] = useState(null);
   const [roleBusyUid, setRoleBusyUid] = useState('');
+  const [checkedUids, setCheckedUids] = useState(() => new Set());
+  const [batchOpen, setBatchOpen] = useState(false);
 
   // Jobs tab state
   const [busyAction, setBusyAction] = useState('');
@@ -426,7 +430,40 @@ export default function AdminConsole() {
     });
   }, [data?.users, userSearch, userScope]);
 
-  const jobMap = useMemo(() => new Map((data?.jobs || []).map(j => [j.id, j])), [data?.jobs]);
+  // Batch selection keeps users chosen under other filters; only users still in the data count.
+  const checkedUsers = useMemo(
+    () => (data?.users || []).filter(u => checkedUids.has(u.uid)),
+    [data?.users, checkedUids],
+  );
+  useEffect(() => {
+    if (!checkedUsers.length) setBatchOpen(false);
+  }, [checkedUsers.length]);
+  const visibleChecked = filteredUsers.filter(u => checkedUids.has(u.uid)).length;
+  const allVisibleChecked = filteredUsers.length > 0 && visibleChecked === filteredUsers.length;
+  const toggleChecked = uid => setCheckedUids(current => {
+    const next = new Set(current);
+    if (next.has(uid)) next.delete(uid);
+    else next.add(uid);
+    return next;
+  });
+  const toggleAllVisible = () => setCheckedUids(current => {
+    const next = new Set(current);
+    for (const u of filteredUsers) {
+      if (allVisibleChecked) next.delete(u.uid);
+      else next.add(u.uid);
+    }
+    return next;
+  });
+  const finishBatch = result => {
+    const failed = result.failed?.length || 0;
+    notifyToast(
+      failed ? `已更新 ${result.updated} 位用户，${failed} 位未能修改账号设置。` : `已批量更新 ${result.updated} 位用户。`,
+      failed ? 'warning' : 'success',
+    );
+    void refreshUserTags();
+  };
+
+  const jobMap =useMemo(() => new Map((data?.jobs || []).map(j => [j.id, j])), [data?.jobs]);
 
   // Every user's workbench jobs, grouped per user and song (all modes of one song sit together).
   const jobGroups = useMemo(() => {
@@ -959,23 +996,58 @@ export default function AdminConsole() {
                 </div>
               ) : (
                 <div className="admin-user-list">
+                  <div className={`admin-user-batchbar${checkedUsers.length ? ' is-active' : ''}`}>
+                    <label className="aub-check">
+                      <input
+                        type="checkbox"
+                        checked={allVisibleChecked}
+                        ref={node => { if (node) node.indeterminate = visibleChecked > 0 && !allVisibleChecked; }}
+                        onChange={toggleAllVisible}
+                      />
+                      全选当前列表（{filteredUsers.length}）
+                    </label>
+                    <span className="aub-count">
+                      {checkedUsers.length ? `已选 ${checkedUsers.length} 位用户` : '勾选用户后可批量编辑标签、等级、账号状态与管理员权限'}
+                    </span>
+                    {checkedUsers.length > 0 && (
+                      <div className="aub-bar-actions">
+                        <button type="button" className="admin-btn compact" onClick={() => setCheckedUids(new Set())}>
+                          清除选择
+                        </button>
+                        <button type="button" className="admin-btn primary compact" onClick={() => setBatchOpen(true)}>
+                          <PencilSimple size={13} />
+                          批量编辑
+                        </button>
+                      </div>
+                    )}
+                  </div>
                   {filteredUsers.map(u => {
                     const subtitle = u.email || u.phone_number || (u.is_anonymous ? '匿名访客会话' : '未绑定邮箱');
+                    const checked = checkedUids.has(u.uid);
                     return (
                       <article
                         key={u.uid}
-                        className="admin-user-card is-compact"
+                        className={`admin-user-card is-compact${checked ? ' is-selected' : ''}`}
                         role="button"
                         tabIndex={0}
                         aria-label={`查看 ${u.display_name || u.email || u.uid} 详细信息`}
                         onClick={() => setSelectedUserUid(u.uid)}
                         onKeyDown={event => {
+                          if (event.target !== event.currentTarget) return;
                           if (event.key === 'Enter' || event.key === ' ') {
                             event.preventDefault();
                             setSelectedUserUid(u.uid);
                           }
                         }}
                       >
+                        <label className="admin-user-select" onClick={event => event.stopPropagation()}>
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleChecked(u.uid)}
+                            aria-label={`选择 ${u.display_name || u.email || u.uid}`}
+                          />
+                        </label>
                         <div className="admin-user-id">
                           {u.photo_url ? (
                             <img className="admin-avatar" src={u.photo_url} alt={`${u.display_name || u.email || u.uid} 头像`} />
@@ -1080,6 +1152,14 @@ export default function AdminConsole() {
           )}
         </div>
       </main>
+      {batchOpen && checkedUsers.length > 0 && (
+        <AdminUserBatchDialog
+          users={checkedUsers}
+          tags={data?.user_tags || []}
+          onClose={() => setBatchOpen(false)}
+          onDone={finishBatch}
+        />
+      )}
       {selectedUser && (
         <AdminUserDetailModal
           user={selectedUser}

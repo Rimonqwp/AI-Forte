@@ -423,6 +423,35 @@ def set_user_tags(store: jobs.Store, uid: str, tag_ids: list[str]) -> dict[str, 
     return user_tags.assign(store.root, uid, tag_ids)
 
 
+def batch_update_users(store: jobs.Store, uids: list[str], actor_uid: str, *, add_tags: list[str],
+                       remove_tags: list[str], account: dict[str, Any], make_admin: bool | None) -> dict[str, Any]:
+    """Apply one set of changes to many users. Tags change atomically; account changes run per user
+    and each refusal (such as disabling the primary administrator) is reported without stopping the rest."""
+    uids = list(dict.fromkeys(uids))
+    found: set[str] = set()
+    for start in range(0, len(uids), 100):
+        result = _identity_call('POST', 'accounts:lookup', payload={'localId': uids[start:start + 100]})
+        found.update(user.get('localId') for user in result.get('users') or [])
+    missing = [uid for uid in uids if uid not in found]
+    if missing:
+        raise HTTPException(404, f'找不到其中 {len(missing)} 位用户，请刷新列表后重试。')
+    if add_tags or remove_tags:
+        user_tags.batch_assign(store.root, uids, add_tags, remove_tags)
+    failed: list[dict[str, str]] = []
+    if account or make_admin is not None:
+        for uid in uids:
+            try:
+                if account:
+                    update_user_account(uid, dict(account), actor_uid)
+                if make_admin is not None:
+                    set_user_admin_role(uid, make_admin, actor_uid)
+            except HTTPException as exc:
+                failed.append({'uid': uid, 'error': str(exc.detail)})
+            except RuntimeError as exc:
+                failed.append({'uid': uid, 'error': str(exc)})
+    return {'updated': len(uids) - len(failed), 'failed': failed}
+
+
 def update_user_account(uid: str, updates: dict[str, Any], actor_uid: str) -> dict[str, Any]:
     data = _identity_call('POST', 'accounts:lookup', payload={'localId': [uid]})
     users = data.get('users') or []

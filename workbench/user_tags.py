@@ -110,3 +110,30 @@ def assign(root: Path, uid: str, tag_ids: list[str]) -> dict:
             data['assignments'].pop(uid, None)
         _write(root, data)
         return {'uid': uid, 'custom_tags': for_user(data, uid)}
+
+
+def batch_assign(root: Path, uids: list[str], add: list[str], remove: list[str]) -> dict[str, list[dict]]:
+    """Add and remove tags for many users in one write: either every user changes or none does."""
+    with _lock:
+        data = _read(root)
+        add = list(dict.fromkeys(add))
+        drop = set(remove)
+        for tag_id in [*add, *drop]:
+            _tag(data, tag_id)
+        if drop.intersection(add):
+            raise HTTPException(422, '同一个标签不能同时添加和移除。')
+        planned: dict[str, list[str]] = {}
+        for uid in dict.fromkeys(uids):
+            ids = [item for item in data['assignments'].get(uid, []) if item not in drop]
+            ids += [item for item in add if item not in ids]
+            planned[uid] = ids
+        over = sum(len(ids) > 20 for ids in planned.values())
+        if over:
+            raise HTTPException(422, f'有 {over} 位用户的自定义标签将超过 20 个，请先移除部分标签。')
+        for uid, ids in planned.items():
+            if ids:
+                data['assignments'][uid] = ids
+            else:
+                data['assignments'].pop(uid, None)
+        _write(root, data)
+        return {uid: for_user(data, uid) for uid in planned}
