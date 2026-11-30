@@ -376,7 +376,7 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
   const [form, setForm] = useState(() => ({
     title: video.suggestion?.title || video.title, artist: video.suggestion?.artist || '',
     lyricist: video.suggestion?.lyricist || '', composer: video.suggestion?.composer || '', language: '华语', style: '流行',
-    tags: '指弹, 流行', subtitle: `${editionName(job)} 指弹版（${embellish.status === 'model' ? MODEL_NAMES[embellish.model] || 'AI' : '规则'}加花）`,
+    tags: '官方 AI 乐谱, 指弹, 流行', subtitle: `${editionName(job)} 指弹版（${embellish.status === 'model' ? MODEL_NAMES[embellish.model] || 'AI' : '规则'}加花）`,
     description: '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。', level: tab.level, reviewed: false,
     ...pick(job.song_draft, SONG_FIELDS), ...pick(job.arrangement_draft, ARRANGEMENT_FIELDS),
     ...drafts.current.get('song:' + songRoot), ...drafts.current.get('job:' + job.id),
@@ -428,9 +428,10 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
     if (!signedIn) { account.openLogin(); return; }
     setState({busy: true, error: ''});
     try {
+      const parsedTags = form.tags.split(/[,，、\s]+/).map(tag => tag.trim()).filter(Boolean);
       const body = {
         song: {title: form.title, artist: form.artist, lyricist: form.lyricist, composer: form.composer, language: form.language, style: form.style,
-          tags: form.tags.split(/[,，、\s]+/).map(tag => tag.trim()).filter(Boolean).slice(0, 8)},
+          tags: ['官方 AI 乐谱', ...parsedTags.filter(tag => tag !== '官方 AI 乐谱')].slice(0, 8)},
         source: isUpload(video)
           ? {platform: 'upload', video_id: video.upload_id, video_title: video.file_name || video.title, channel: video.channel || '',
             duration: Math.max(1, Math.round(video.duration)), upload_date: null}

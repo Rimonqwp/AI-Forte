@@ -1127,6 +1127,7 @@ export default function AdminConsole() {
                 onDeleteJob={handleDeleteJob}
                 onCancelJob={handleCancelJob}
                 onOpenOwner={uid => setSelectedUserUid(uid)}
+                onPublished={() => void loadOverview(true)}
               />
             </section>
           )}

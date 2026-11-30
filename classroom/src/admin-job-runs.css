@@ -438,9 +438,48 @@
 .ajr-detail-top {
   display: flex;
   align-items: center;
-  gap: 12px;
+  flex-wrap: wrap;
+  gap: 10px 12px;
   padding-bottom: 12px;
   border-bottom: 1px solid var(--a-border);
+}
+
+.ajr-yt-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 280px;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--a-border);
+  border-radius: 999px;
+  background: var(--a-surface);
+  color: var(--a-text);
+  font-size: 11.5px;
+  text-decoration: none;
+  transition: border-color 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.ajr-yt-link svg:first-child {
+  color: #d93025;
+  flex-shrink: 0;
+}
+
+.ajr-yt-link svg:last-child {
+  color: var(--a-subtle);
+  flex-shrink: 0;
+}
+
+.ajr-yt-link span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ajr-yt-link:hover {
+  border-color: color-mix(in srgb, #d93025 40%, var(--a-border));
+  background: var(--a-surface-2);
+  color: var(--a-strong);
 }
 
 .ajr-detail-grid {

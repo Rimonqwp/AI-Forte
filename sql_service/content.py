@@ -18,6 +18,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from . import content_schema as s
 
+OFFICIAL_AI_TAG = '官方 AI 乐谱'
 CATEGORIES = {'乐谱选择', '练习方法', '学歌指导', '指法技巧', '演奏分享',
               '钢琴演奏', '吉他弹唱', '尤克里里', '翻唱', '合奏', '比赛作品', '学习交流'}
 
@@ -340,21 +341,22 @@ def create_router(identity):
         created = now()
         name = author(user)
         meta, source = body.song, body.source
+        song_tags = [OFFICIAL_AI_TAG, *[tag for tag in meta.tags if tag != OFFICIAL_AI_TAG]][:8]
         with request.app.state.engine.begin() as db:
             if upload and db.scalar(select(s.songs.c.id).where(s.songs.c.id == song_id)) is None:
                 wanted = (normalize(meta.title), normalize(meta.artist))
                 song_id = next((row.id for row in db.execute(select(s.songs.c.id, s.songs.c.title, s.songs.c.artist))
                                 if (normalize(row.title), normalize(row.artist)) == wanted), song_id)
-            existing = db.execute(select(s.songs.c.id, s.songs.c.search_text).where(s.songs.c.id == song_id).with_for_update()).first()
+            existing = db.execute(select(s.songs.c.id, s.songs.c.search_text, s.songs.c.tags).where(s.songs.c.id == song_id).with_for_update()).first()
             if existing is None:
                 position = (db.scalar(select(func.max(s.songs.c.position))) or 0)+1
                 db.execute(s.songs.insert().values(
                     id=song_id, title=meta.title, artist=meta.artist, instrument='吉他', level=body.arrangement.level,
-                    key=body.arrangement.key, bpm=round(body.score.bpm), cover=cover_path(song_id) if upload else source.thumbnail, date=None, badge='新上架',
-                    color='purple', style=meta.style, language=meta.language, tags=meta.tags, types=['吉他谱'],
+                    key=body.arrangement.key, bpm=round(body.score.bpm), cover=cover_path(song_id) if upload else source.thumbnail, date=None, badge=OFFICIAL_AI_TAG,
+                    color='purple', style=meta.style, language=meta.language, tags=song_tags, types=['吉他谱'],
                     home=False, demo=False, position=position,
                     search_text=normalize(' '.join([meta.title, meta.artist, '吉他', meta.lyricist, meta.composer, source.channel,
-                                                    name, *meta.tags, '吉他谱 六线谱 指弹 乐谱']))))
+                                                    name, *song_tags, '吉他谱 六线谱 指弹 乐谱']))))
                 if upload:
                     db.execute(s.song_covers.insert().values(song_id=song_id, content_type='image/jpeg', body=body._cover_bytes, created_at=created))
                 db.execute(s.song_sources.insert().values(
@@ -363,15 +365,23 @@ def create_router(identity):
                     channel=source.channel, channel_url=source.channel_url, duration_seconds=source.duration,
                     upload_date=source.upload_date, thumbnail=source.thumbnail, lyricist=meta.lyricist,
                     composer=meta.composer, published_by=user['uid'], published_by_name=name, created_at=created))
-            elif normalize(name) not in existing.search_text:
-                # Arrangers can add versions; the song entry itself keeps its first publisher's details,
-                # but the new arranger's name still becomes searchable.
-                db.execute(s.songs.update().where(s.songs.c.id == song_id).values(
-                    search_text=s.songs.c.search_text+normalize(' '+name)))
+            else:
+                updates = {}
+                existing_tags = list(existing.tags or [])
+                if OFFICIAL_AI_TAG not in existing_tags:
+                    updates['tags'] = [OFFICIAL_AI_TAG, *existing_tags][:8]
+                next_search = existing.search_text or ''
+                for extra in (name, OFFICIAL_AI_TAG):
+                    if normalize(extra) not in next_search:
+                        next_search += normalize(' ' + extra)
+                if next_search != (existing.search_text or ''):
+                    updates['search_text'] = next_search
+                if updates:
+                    db.execute(s.songs.update().where(s.songs.c.id == song_id).values(**updates))
             db.execute(s.arrangements.insert().values(
                 song_id=song_id, id=arrangement_id, performanceId='original', author=name, avatar='acous',
                 instrument='吉他', type='吉他谱', key=body.arrangement.key, subtitle=body.arrangement.subtitle,
-                badge='新上架', description=body.arrangement.description or '由 MuScriptor 转录、经可弹性检查的指弹六线谱。',
+                badge=OFFICIAL_AI_TAG, description=body.arrangement.description or '由 MuScriptor 转录、经可弹性检查的指弹六线谱。',
                 sheet='workbench-tab', level=body.arrangement.level, certified=False, authorLevel=None, demo=False,
                 created_at=created))
             db.execute(s.scores.insert().values(

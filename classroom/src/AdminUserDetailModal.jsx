@@ -1360,6 +1360,7 @@ export function AdminUserDetailModal({
                       onCopy={onCopy}
                       onNavigate={navigateAndClose}
                       onDeleteJob={handleDeleteJob}
+                      onPublished={() => void onRefresh?.()}
                     />
                   </div>
                 )}

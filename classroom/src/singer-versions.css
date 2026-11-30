@@ -115,3 +115,13 @@
 :root[data-theme=dark] .detail-list-byline{color:#bea492}
 :root[data-theme=dark] .detail-list-key{background:#342b25;border-color:#4e4036;color:#f0e1d3}
 :root[data-theme=dark] .detail-list-practice{background:#3b2a22;border-color:#7a4b3a;color:#f6b497}
+
+.detail-song-tags .detail-ai-tag{display:inline-flex;align-items:center;gap:4px;background:#e2f3f2;border:1px solid #a9d9d6;color:#1f6f70;font-weight:700}
+.detail-song-tags .detail-ai-tag svg{color:#238385;flex-shrink:0}
+.detail-source-url{display:inline-flex;align-items:center;gap:4px;color:#9b4d38;text-decoration:underline;text-underline-offset:2px;word-break:break-all}
+.detail-source-url svg{color:#d93025;flex-shrink:0}
+.detail-source-url:hover{color:#c94d2f}
+:root[data-theme=dark] .detail-song-tags .detail-ai-tag{background:#1f383a;border-color:#356568;color:#8ee1e2}
+:root[data-theme=dark] .detail-song-tags .detail-ai-tag svg{color:#6cd0d2}
+:root[data-theme=dark] .detail-source-url{color:#f2a88e}
+:root[data-theme=dark] .detail-source-url:hover{color:#ffc1aa}

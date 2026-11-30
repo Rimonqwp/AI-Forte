@@ -7,6 +7,7 @@ import {
   CheckCircle,
   Circle,
   CircleNotch,
+  CloudArrowUp,
   Copy,
   User,
   MagnifyingGlass,
@@ -19,8 +20,13 @@ import {
   WarningCircle,
   Waveform,
   XCircle,
+  YoutubeLogo,
 } from '@phosphor-icons/react';
 import { fetchAdminJobDetail } from './admin-api.js';
+import { writeContent } from './content-api.js';
+import { uploadCover } from './upload-cover.js';
+import { loadCatalog } from './useCatalog.js';
+import { workbenchRequest } from './workbench-api.js';
 import './admin-job-runs.css';
 
 const RUN_FILTERS = [
@@ -285,6 +291,7 @@ export function AdminJobRuns({
   owners = null,
   onOpenOwner,
   onCancelJob,
+  onPublished,
 }) {
   const [filter, setFilter] = useState('all');
   const [ownerFilter, setOwnerFilter] = useState('all');
@@ -297,6 +304,7 @@ export function AdminJobRuns({
   const [reloadTick, setReloadTick] = useState(0);
   const [panel, setPanel] = useState('log');
   const [confirmDeleteId, setConfirmDeleteId] = useState('');
+  const [publishingId, setPublishingId] = useState('');
 
   const ownerGroups = useMemo(
     () => (owners && ownerFilter !== 'all' ? groups.filter(g => g.owner?.id === ownerFilter) : groups),
@@ -397,6 +405,91 @@ export function AdminJobRuns({
     const problemsTotal = info.check?.problems_count ?? problems.length;
     const deleting = busyAction === `del-job:${currentRun.jobId}`;
     const hash = songHash(activeGroup);
+    const resolvedSongHash = hash || (info.published?.song_id ? `song?id=${encodeURIComponent(info.published.song_id)}` : '');
+    const videoInfo = info.video || full?.video || activeGroup.runs.map(r => fullJobMap.get(r.jobId)?.video).find(Boolean) || null;
+    const youtubeUrl = videoInfo && videoInfo.source !== 'upload' && !videoInfo.upload_id
+      ? (videoInfo.url || (videoInfo.video_id ? `https://www.youtube.com/watch?v=${videoInfo.video_id}` : ''))
+      : '';
+    const isRunPublished = Boolean(currentRun.published || info.published?.song_id);
+    const canPublishRun = (info.state || currentRun.state) === 'done' && !isRunPublished;
+    const isPublishing = publishingId === currentRun.jobId;
+
+    const handlePublishForUser = async () => {
+      if (isPublishing) return;
+      setPublishingId(currentRun.jobId);
+      try {
+        const res = await workbenchRequest(`/jobs/${currentRun.jobId}/result`);
+        const { video, tab, analysis, embellish, job: resultJob } = res;
+        if (!video || !tab) throw new Error('该任务缺少可发布的谱面结果。');
+        const isUpload = video.source === 'upload' || Boolean(video.upload_id);
+        const songDraft = resultJob?.song_draft || {};
+        const arrDraft = resultJob?.arrangement_draft || {};
+        const title = String(songDraft.title || video.suggestion?.title || video.title || currentRun.title || '未命名曲谱').trim().slice(0, 100);
+        const artist = String(songDraft.artist || video.suggestion?.artist || video.channel || currentRun.artist || '未知歌手').trim().slice(0, 100);
+        const lyricist = String(songDraft.lyricist || video.suggestion?.lyricist || '').trim().slice(0, 100);
+        const composer = String(songDraft.composer || video.suggestion?.composer || '').trim().slice(0, 100);
+        const allowedLanguages = new Set(['华语', '粤语', '英语', '日语', '韩语', '其他']);
+        const language = allowedLanguages.has(songDraft.language) ? songDraft.language : '华语';
+        const style = String(songDraft.style || '流行').trim().slice(0, 20) || '流行';
+        const rawTags = String(songDraft.tags || '指弹, 流行')
+          .split(/[,，、\s]+/)
+          .map(t => t.trim())
+          .filter(t => t && t.length <= 12);
+        const tags = ['官方 AI 乐谱', ...rawTags.filter(t => t !== '官方 AI 乐谱')].slice(0, 8);
+        const rawSubtitle = String(arrDraft.subtitle || `${modeLabel(currentRun, info)} 指弹版`).trim().slice(0, 60);
+        const subtitle = rawSubtitle.length >= 2 ? rawSubtitle : 'AI 指弹版';
+        const description = String(arrDraft.description || '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。').trim().slice(0, 120);
+        const level = Math.max(1, Math.min(5, Math.round(Number(arrDraft.level ?? tab.level ?? 3) || 3)));
+        const keyName = String(analysis?.key?.name || 'C').trim().slice(0, 12) || 'C';
+        const duration = Math.max(1, Math.min(600, Math.round(Number(video.duration || 1) || 1)));
+        const source = isUpload
+          ? {
+              platform: 'upload',
+              video_id: video.upload_id,
+              video_title: String(video.file_name || video.title || title).trim().slice(0, 300),
+              channel: String(video.channel || '').trim().slice(0, 200),
+              duration,
+              upload_date: null,
+            }
+          : {
+              platform: 'youtube',
+              video_id: video.video_id,
+              video_title: String(video.title || title).trim().slice(0, 300),
+              channel: String(video.channel || '').trim().slice(0, 200),
+              channel_url: /^https:\/\/www\.youtube\.com\/[A-Za-z0-9@/_.-]{1,200}$/.test(video.channel_url || '') ? video.channel_url : '',
+              duration,
+              upload_date: /^\d{4}-\d{2}-\d{2}$/.test(video.upload_date || '') ? video.upload_date : null,
+              thumbnail: /^https:\/\/i\.ytimg\.com\/vi\/[^/]+\/(maxresdefault|hqdefault)\.jpg$/.test(video.thumbnail || '')
+                ? video.thumbnail
+                : `https://i.ytimg.com/vi/${video.video_id}/hqdefault.jpg`,
+            };
+        const body = {
+          song: { title, artist, lyricist, composer, language, style, tags },
+          source,
+          arrangement: { subtitle, description, level, key: keyName },
+          score: tab,
+          models: {
+            transcription: resultJob?.options?.transcriber || 'muscriptor-large',
+            arrangement: embellish?.status === 'model' ? embellish.model : 'rules',
+          },
+          ...(isUpload && { cover: await uploadCover(video, title, artist) }),
+        };
+        const published = await writeContent('/workbench/publish', 'POST', body);
+        await workbenchRequest(`/jobs/${currentRun.jobId}/published`, {
+          method: 'POST',
+          body: JSON.stringify({ song_id: published.song_id, arrangement_id: published.arrangement_id }),
+        }).catch(() => {});
+        await loadCatalog().catch(() => {});
+        window.dispatchEvent(new CustomEvent('classroom:toast', { detail: { message: '已帮用户发布到曲库（官方 AI 乐谱）。', tone: 'info' } }));
+        setReloadTick(t => t + 1);
+        await onPublished?.(published);
+      } catch (err) {
+        window.dispatchEvent(new CustomEvent('classroom:toast', { detail: { message: err?.message || '发布失败，请稍后重试。', tone: 'error' } }));
+      } finally {
+        setPublishingId('');
+      }
+    };
+
     const facts = [
       ['转录模型', modeLabel(currentRun, info)],
       ['加花模型', String(info.arranger_label || currentRun.arranger || '').replace(/[（(][^）)]*中转站[^）)]*[）)]/g, '').trim() || '—'],
@@ -439,10 +532,34 @@ export function AdminJobRuns({
               {activeGroup.owner.name}
             </button>
           )}
-          {hash && (
-            <button type="button" className="admin-btn compact" onClick={() => onNavigate(hash)}>
+          {youtubeUrl && (
+            <a
+              className="ajr-yt-link"
+              href={youtubeUrl}
+              target="_blank"
+              rel="noreferrer"
+              title={`定位到 YouTube 原视频：${youtubeUrl}`}
+            >
+              <YoutubeLogo size={15} weight="fill" />
+              <span className="ajr-mono">{youtubeUrl}</span>
+              <ArrowSquareOut size={12} />
+            </a>
+          )}
+          {canPublishRun && (
+            <button
+              type="button"
+              className="admin-btn compact primary"
+              disabled={isPublishing}
+              onClick={handlePublishForUser}
+            >
+              <CloudArrowUp size={14} />
+              {isPublishing ? '发布中…' : '帮用户发布'}
+            </button>
+          )}
+          {resolvedSongHash && (
+            <button type="button" className="admin-btn compact" onClick={() => onNavigate(resolvedSongHash)}>
               <ArrowSquareOut size={13} />
-              歌曲页
+              查看曲谱
             </button>
           )}
         </div>
