@@ -25,6 +25,7 @@ import { useAccount } from './account-context.js';
 import { useCloudState, localDay } from './useCloudState.js';
 import { useCatalog } from './useCatalog.js';
 import { AdminUserDetailModal } from './AdminUserDetailModal.jsx';
+import { UserTagBadges } from './AdminUserTags.jsx';
 import { AdminSettingsPanel } from './AdminSettingsPanel.jsx';
 import { AdminJobRuns } from './AdminJobRuns.jsx';
 import { AdminCatalogPanel } from './AdminCatalogPanel.jsx';
@@ -244,25 +245,36 @@ export default function AdminConsole() {
     return [...map.values()];
   }, [catalog.songs, data?.catalog?.songs]);
 
-  const refreshInFlight = useRef(false);
-  const loadOverview = useCallback(async (force = false, { silent = false } = {}) => {
-    if (silent && refreshInFlight.current) return;
-    refreshInFlight.current = true;
-    if (!silent) {
-      setLoading(true);
-      setError('');
-    }
-    try {
-      const result = await fetchAdminOverview({ refresh: force });
-      setData(result);
-      if (silent) setError('');
-    } catch (err) {
-      if (!silent) setError(err.message || '加载管理数据失败。');
-    } finally {
-      refreshInFlight.current = false;
-      if (!silent) setLoading(false);
-    }
+  const refreshInFlight = useRef(null);
+  const loadOverview = useCallback((force = false, { silent = false } = {}) => {
+    if (silent && refreshInFlight.current) return refreshInFlight.current;
+    const request = (async () => {
+      if (!silent) {
+        setLoading(true);
+        setError('');
+      }
+      try {
+        const result = await fetchAdminOverview({ refresh: force });
+        if (refreshInFlight.current === request) setData(result);
+        if (silent) setError('');
+      } catch (err) {
+        if (!silent) setError(err.message || '加载管理数据失败。');
+      } finally {
+        if (refreshInFlight.current === request) {
+          refreshInFlight.current = null;
+          setLoading(false);
+        }
+      }
+    })();
+    refreshInFlight.current = request;
+    return request;
   }, []);
+
+  const refreshUserTags = useCallback(async () => {
+    // A poll already in progress may contain tag data from before the edit.
+    await refreshInFlight.current;
+    return loadOverview(false, { silent: true });
+  }, [loadOverview]);
 
   useEffect(() => {
     if (!access.allowed) return undefined;
@@ -392,6 +404,7 @@ export default function AdminConsole() {
         u.email,
         u.display_name,
         u.phone_number,
+        ...(u.custom_tags || []).map(tag => tag.name),
         ...(u.providers || []).map(p => `${p.provider_id} ${p.label} ${p.email}`),
         !u.is_anonymous ? (u.email_login_enabled ?? u.password?.has_password ? '邮箱登录已开启' : '未开启邮箱登录') : '',
         ...(u.songs || []).map(s => `${s.title} ${s.artist}`),
@@ -905,7 +918,7 @@ export default function AdminConsole() {
                   <MagnifyingGlass size={16} />
                   <input
                     type="search"
-                    placeholder="搜索邮箱、昵称、UID、绑定方式或歌曲…"
+                    placeholder="搜索邮箱、昵称、UID、标签、绑定方式或歌曲…"
                     value={userSearch}
                     onChange={e => setUserSearch(e.target.value)}
                   />
@@ -973,6 +986,7 @@ export default function AdminConsole() {
                                 </span>
                               )}
                               {u.disabled && <span className="admin-badge danger">已禁用</span>}
+                              <UserTagBadges tags={u.custom_tags} />
                             </div>
                             <span className="admin-user-sub">{subtitle}</span>
                           </div>
@@ -1059,6 +1073,8 @@ export default function AdminConsole() {
         <AdminUserDetailModal
           user={selectedUser}
           currentUid={account.user?.uid}
+          userTags={data?.user_tags || []}
+          onTagsChanged={refreshUserTags}
           catalogSongs={mergedCatalogSongs}
           catalogVersions={catalog.versions || []}
           allJobs={data?.jobs || []}

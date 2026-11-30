@@ -28,6 +28,7 @@ import {
 import { lockPageScroll } from './overlay-lifecycle.js';
 import { deleteAdminJob, deleteAdminUser, deleteAdminUserLogins, updateAdminUser } from './admin-api.js';
 import { AdminJobRuns } from './AdminJobRuns.jsx';
+import { AdminUserTags, UserTagBadges } from './AdminUserTags.jsx';
 import { cloudStoreFor } from './cloud-stores.js';
 import { cacheKey } from './account-data.js';
 import { loginHistory } from './login-history-store.js';
@@ -157,6 +158,8 @@ function Thumb({ src, FallbackIcon = MusicNotes, className = 'aum-thumb' }) {
 export function AdminUserDetailModal({
   user,
   currentUid,
+  userTags = [],
+  onTagsChanged,
   catalogSongs = [],
   catalogVersions = [],
   allJobs = [],
@@ -691,6 +694,7 @@ export function AdminUserDetailModal({
                   {user.built_in_admin && <span className="admin-badge purple">主管理员</span>}
                   {user.is_anonymous && <span className="admin-badge sand">匿名</span>}
                   {user.disabled && <span className="admin-badge danger">已禁用</span>}
+                  <UserTagBadges tags={user.custom_tags} />
                 </div>
               </div>
             </div>
@@ -849,6 +853,8 @@ export function AdminUserDetailModal({
                     </label>
                   </div>
                 </form>
+
+                <AdminUserTags key={user.uid} user={user} tags={userTags} onChanged={onTagsChanged || (() => onRefresh(false))} />
 
                 <div className="aum-card">
                   <div className="aum-card-head">

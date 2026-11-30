@@ -80,6 +80,11 @@ export async function deleteAdminUser(uid) {
   });
 }
 
+export const createAdminTag = body => adminRequest('/tags', { method: 'POST', body: JSON.stringify(body) });
+export const updateAdminTag = (id, body) => adminRequest(`/tags/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+export const deleteAdminTag = id => adminRequest(`/tags/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export const assignAdminUserTags = (uid, tagIds) => adminRequest(`/users/${encodeURIComponent(uid)}/tags`, { method: 'PUT', body: JSON.stringify({ tag_ids: tagIds }) });
+
 export async function deleteAdminUserLogins(uid, { at, provider } = {}) {
   const params = new URLSearchParams();
   if (at !== undefined && at !== null) params.set('at', String(at));

@@ -20,7 +20,7 @@ from fastapi import HTTPException, Request
 from google.auth.transport import requests as google_requests
 from google.oauth2 import id_token as google_id_token
 
-from . import cloud_run, jobs, media, settings
+from . import cloud_run, jobs, media, settings, user_tags
 from .embellish import MODELS as EMBELLISH_MODELS
 
 PROJECT_ID = os.environ.get('FIREBASE_PROJECT_ID', 'puyadao-75dd0')
@@ -414,6 +414,13 @@ def set_user_admin_role(uid: str, make_admin: bool, actor_uid: str) -> dict[str,
     refreshed = _identity_call('POST', 'accounts:lookup', payload={'localId': [uid]})
     updated = (refreshed.get('users') or [target])[0]
     return _format_user(updated)
+
+
+def set_user_tags(store: jobs.Store, uid: str, tag_ids: list[str]) -> dict[str, Any]:
+    result = _identity_call('POST', 'accounts:lookup', payload={'localId': [uid]})
+    if not any(user.get('localId') == uid for user in result.get('users') or []):
+        raise HTTPException(404, '找不到该用户。')
+    return user_tags.assign(store.root, uid, tag_ids)
 
 
 def update_user_account(uid: str, updates: dict[str, Any], actor_uid: str) -> dict[str, Any]:
@@ -848,6 +855,7 @@ def build_overview(store: jobs.Store, relay_keys_fn, devices_fn, force: bool = F
         login_events_map = _read_login_events(store)
     song_lookup = {s.get('id'): s for s in catalog_songs}
     enriched_users = []
+    tag_data = user_tags.snapshot(store.root)
     for u in users:
         u_jobs = jobs_by_uid.get(u['uid'], [])
         u_songs_map: dict[str, dict[str, Any]] = {}
@@ -878,6 +886,7 @@ def build_overview(store: jobs.Store, relay_keys_fn, devices_fn, force: bool = F
         u_last_ip = str(login_bucket.get('last_ip') or '')
         enriched_users.append({
             **u,
+            'custom_tags': user_tags.for_user(tag_data, u['uid']),
             'last_login_ip': u_last_ip,
             'login_events': u_login_events,
             'jobs': u_jobs,
@@ -1089,6 +1098,7 @@ def build_overview(store: jobs.Store, relay_keys_fn, devices_fn, force: bool = F
             'catalog_error': catalog_error,
         },
         'users': enriched_users,
+        'user_tags': tag_data['tags'],
         'jobs': enriched_jobs,
         'mode_tasks': {
             'groups': mode_groups,

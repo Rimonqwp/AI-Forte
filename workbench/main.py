@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import admin, embellish, jobs, media, remote, settings
+from . import admin, embellish, jobs, media, remote, settings, user_tags
 from .embellish import MODELS, EmbellishError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -477,6 +477,42 @@ def admin_delete_user(uid: str, claims: dict = Depends(admin.require_admin)):
 @app.delete('/api/workbench/admin/users/{uid}/logins')
 def admin_delete_user_logins(uid: str, at: int | None = None, provider: str | None = None, _claims: dict = Depends(admin.require_admin)):
     return admin.delete_login_events(app.state.store, uid, at=at, provider=provider)
+
+
+class AdminTagRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    name: str = Field(min_length=1, max_length=24)
+    color: Literal['coral', 'sage', 'purple', 'teal', 'sand', 'orange'] = 'purple'
+
+
+class AdminUserTagsRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    tag_ids: list[str] = Field(max_length=20)
+
+
+@app.get('/api/workbench/admin/tags')
+def admin_list_tags(_claims: dict = Depends(admin.require_admin)):
+    return {'tags': user_tags.snapshot(app.state.store.root)['tags']}
+
+
+@app.post('/api/workbench/admin/tags', status_code=201)
+def admin_create_tag(body: AdminTagRequest, _claims: dict = Depends(admin.require_admin)):
+    return user_tags.create(app.state.store.root, body.name, body.color)
+
+
+@app.patch('/api/workbench/admin/tags/{tag_id}')
+def admin_update_tag(tag_id: str, body: AdminTagRequest, _claims: dict = Depends(admin.require_admin)):
+    return user_tags.update(app.state.store.root, tag_id, body.name, body.color)
+
+
+@app.delete('/api/workbench/admin/tags/{tag_id}')
+def admin_delete_tag(tag_id: str, _claims: dict = Depends(admin.require_admin)):
+    return user_tags.delete(app.state.store.root, tag_id)
+
+
+@app.put('/api/workbench/admin/users/{uid}/tags')
+def admin_assign_tags(uid: str, body: AdminUserTagsRequest, _claims: dict = Depends(admin.require_admin)):
+    return admin.set_user_tags(app.state.store, uid, body.tag_ids)
 
 
 # ---------- Admin: embellishment models and transcription devices ----------
