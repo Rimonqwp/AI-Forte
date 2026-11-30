@@ -634,7 +634,6 @@ export default function AdminConsole() {
                 {activeNav.label}
               </span>
               <h1>{activeNav.label}</h1>
-              <p>{activeNav.desc}</p>
               <div className="admin-hero-meta">
                 <span className="admin-meta-email">
                   <UserCircle size={14} />

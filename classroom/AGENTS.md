@@ -329,3 +329,7 @@ Align the score search results panel vertically with the AI 识谱 and Workbench
 ## Administrator route access
 
 Unauthenticated visitors and signed-in users without administrator permission must be redirected from `#admin` (including query variants) directly to the homepage. Do not show a login invitation or access-denied page on this route. Wait for signed-in users to finish server permission verification before allowing the console, and replace the denied history entry so Back does not reopen it.
+
+## Administrator module headings
+
+Keep administrator module headers concise: omit the descriptive subtitle below the module title across all console sections, including Overview. Retain the title, live metadata and action buttons.
