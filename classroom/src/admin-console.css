@@ -90,7 +90,9 @@ body:has(.admin-page) {
 }
 
 .admin-page.is-guard {
-  display: block;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  place-items: center;
 }
 
 .admin-page :is(button, a, summary):focus-visible {
@@ -2654,8 +2656,8 @@ button.admin-kpi-card:hover .admin-kpi-go {
 
 /* ---------- Guard / Empty ---------- */
 .admin-guard {
-  max-width: 540px;
-  margin: 48px auto;
+  width: min(540px, 100%);
+  margin: 0;
   padding: 34px 28px;
   display: grid;
   justify-items: center;
