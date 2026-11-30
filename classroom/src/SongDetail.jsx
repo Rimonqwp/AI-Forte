@@ -1,6 +1,6 @@
 import { lockPageScroll, restoreOverlayFocus } from './overlay-lifecycle.js';
 import { MotionPresence, MotionSwap, useMotionPresence, useMotionSurface } from './Motion.jsx';
-import { useCatalog } from './useCatalog.js';
+import { loadCatalog, useCatalog } from './useCatalog.js';
 import { useAccount } from './account-context.js';
 import { recordScoreVisit } from './score-history.js';
 import { useTrackScorePreview } from './recent-preview-stats.js';
@@ -131,9 +131,19 @@ export function ClassroomApp() {
     };
   },[]);
 
+  const retriedOverlayId = useRef('');
   const overlaySong = overlayId ? songCatalog.find(song=>song.id===overlayId.id) || null : null;
   useEffect(()=>{
-    if(!overlayId || catalog.loading || overlaySong) return;
+    if(!overlayId){ retriedOverlayId.current=''; return; }
+    if(catalog.loading) return;
+    if(overlaySong){ retriedOverlayId.current=''; return; }
+    const key=`${overlayId.id}:${overlayId.versionId||''}`;
+    if(retriedOverlayId.current!==key){
+      retriedOverlayId.current=key;
+      void loadCatalog();
+      return;
+    }
+    retriedOverlayId.current='';
     setOverlayId(null);
     setToast({message:'歌曲不存在或已下架。',tone:'warning'});
     clearTimeout(toastTimer.current);
