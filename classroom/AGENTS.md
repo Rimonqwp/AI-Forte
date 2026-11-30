@@ -333,3 +333,5 @@ Unauthenticated visitors and signed-in users without administrator permission mu
 ## Administrator module headings
 
 Keep administrator module headers concise: omit the descriptive subtitle below the module title across all console sections, including Overview. Retain the title, live metadata and action buttons.
+
+Keep the administrator topbar compact: use reduced vertical padding, a smaller module heading and tightly spaced metadata, vertically center desktop actions, and prevent sparse page content from stretching the topbar. Preserve wrapped mobile controls with comfortable button hit areas.

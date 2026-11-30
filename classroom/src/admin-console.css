@@ -33,6 +33,7 @@
   grid-template-columns: 236px minmax(0, 1fr);
   gap: 20px;
   align-items: start;
+  align-content: start;
   color: var(--a-text);
 }
 
@@ -257,19 +258,20 @@
 /* ---------- Main column ---------- */
 .admin-main {
   display: grid;
+  align-content: start;
   gap: 18px;
   min-width: 0;
 }
 
 .admin-topbar {
   display: flex;
-  align-items: flex-end;
+  align-items: center;
   justify-content: space-between;
-  gap: 16px 24px;
+  gap: 10px 16px;
   flex-wrap: wrap;
-  padding: 20px 22px;
+  padding: 12px 18px;
   border: 1px solid var(--a-border);
-  border-radius: 20px;
+  border-radius: 16px;
   background:
     radial-gradient(120% 160% at 100% 0%, var(--a-accent-soft), transparent 58%),
     var(--a-surface);
@@ -278,7 +280,7 @@
 
 .admin-topbar-title {
   display: grid;
-  gap: 4px;
+  gap: 2px;
   min-width: 0;
 }
 
@@ -286,7 +288,7 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 650;
   color: var(--a-accent-ink);
 }
@@ -296,8 +298,8 @@
 }
 
 .admin-topbar-title h1 {
-  margin: 2px 0 0;
-  font-size: 26px;
+  margin: 0;
+  font-size: 20px;
   font-weight: 800;
   line-height: 1.2;
   letter-spacing: -0.01em;
@@ -312,10 +314,10 @@
 .admin-hero-meta {
   display: flex;
   align-items: center;
-  gap: 6px 16px;
+  gap: 4px 12px;
   flex-wrap: wrap;
-  margin-top: 6px;
-  font-size: 12px;
+  margin-top: 2px;
+  font-size: 11px;
   color: var(--a-subtle);
   font-variant-numeric: tabular-nums;
 }
@@ -335,6 +337,12 @@
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+
+.admin-topbar .admin-btn {
+  min-height: 32px;
+  padding: 0 11px;
+  font-size: 12px;
 }
 
 /* ---------- Buttons ---------- */
@@ -2656,11 +2664,14 @@ button.admin-kpi-card:hover .admin-kpi-go {
     min-height: calc(100dvh - 69px);
   }
   .admin-topbar {
-    padding: 16px;
-    border-radius: 16px;
+    padding: 12px 14px;
+    border-radius: 14px;
   }
   .admin-topbar-title h1 {
-    font-size: 22px;
+    font-size: 20px;
+  }
+  .admin-topbar .admin-btn {
+    min-height: 36px;
   }
   .admin-hero-actions {
     width: 100%;
