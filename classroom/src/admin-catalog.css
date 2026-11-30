@@ -1,0 +1,541 @@
+/* 曲库与上传 — library songs with expandable arrangement versions, plus uploaded audio. */
+
+.acp {
+  gap: 16px;
+}
+
+/* ---------- Stat strip ---------- */
+.acp-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  border: 1px solid var(--a-border);
+  border-radius: 14px;
+  background: var(--a-surface-2);
+  overflow: hidden;
+}
+
+.acp-stats > div {
+  display: grid;
+  gap: 2px;
+  padding: 12px 16px;
+  min-width: 0;
+}
+
+.acp-stats > div + div {
+  border-left: 1px solid var(--a-border);
+}
+
+.acp-stats span {
+  color: var(--a-muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.acp-stats strong {
+  color: var(--a-strong);
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.2;
+  font-variant-numeric: tabular-nums;
+}
+
+.acp-stats small {
+  color: var(--a-subtle);
+  font-size: 11.5px;
+}
+
+/* ---------- Head: view tabs + search ---------- */
+.acp-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.acp-tabs {
+  display: inline-flex;
+  padding: 3px;
+  gap: 2px;
+  border-radius: 12px;
+  background: var(--a-surface-3);
+}
+
+.acp-tabs button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--a-muted);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.16s ease, color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.acp-tabs button:hover {
+  color: var(--a-text);
+}
+
+.acp-tabs button.is-active {
+  background: var(--a-surface);
+  color: var(--a-accent-ink);
+  box-shadow: 0 1px 2px rgba(110, 62, 38, 0.1);
+}
+
+.acp-tabs em {
+  min-width: 20px;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--a-border-strong) 60%, transparent);
+  color: var(--a-muted);
+  font-size: 11px;
+  font-style: normal;
+  line-height: 18px;
+  text-align: center;
+}
+
+.acp-tabs button.is-active em {
+  background: var(--a-accent-soft);
+  color: var(--a-accent-ink);
+}
+
+.acp-search {
+  flex: 0 1 340px;
+}
+
+/* ---------- Filters ---------- */
+.acp-filters {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.acp-divider {
+  width: 1px;
+  height: 20px;
+  background: var(--a-border);
+}
+
+.acp-pill-count {
+  color: var(--a-subtle);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.admin-pill.is-active .acp-pill-count {
+  color: inherit;
+  opacity: 0.75;
+}
+
+.acp-sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  margin-left: auto;
+  padding: 0 4px 0 10px;
+  border: 1px solid var(--a-border);
+  border-radius: 999px;
+  background: var(--a-surface);
+  color: var(--a-muted);
+}
+
+.acp-sort select {
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--a-text);
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* ---------- Song list ---------- */
+.acp-list-head,
+.acp-song-toggle {
+  display: grid;
+  grid-template-columns: 52px minmax(140px, 1.7fr) minmax(110px, 1fr) minmax(90px, 0.8fr) minmax(80px, 0.7fr) minmax(120px, 1.1fr) minmax(90px, 0.9fr) 16px;
+  align-items: center;
+  gap: 14px;
+}
+
+.acp-list-head {
+  /* Same columns as a row: 10px row inset on the left; open button (92px) + gaps on the right. */
+  padding: 0 118px 0 11px;
+  color: var(--a-subtle);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.acp-list-head span:first-child {
+  grid-column: span 2;
+}
+
+.acp-songs,
+.acp-uploads,
+.acp-versions {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.acp-song {
+  border: 1px solid var(--a-border);
+  border-radius: 14px;
+  background: var(--a-surface);
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
+}
+
+.acp-song:hover {
+  border-color: var(--a-border-strong);
+}
+
+.acp-song.is-open {
+  border-color: color-mix(in srgb, var(--a-accent) 35%, var(--a-border));
+  box-shadow: var(--a-shadow);
+}
+
+.acp-song-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-right: 14px;
+}
+
+.acp-song-toggle {
+  flex: 1;
+  min-width: 0;
+  padding: 10px 0 10px 10px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.acp-song-toggle:focus-visible {
+  outline: 2px solid var(--a-accent);
+  outline-offset: -2px;
+  border-radius: 14px;
+}
+
+.acp-cover {
+  display: grid;
+  place-items: center;
+  width: 52px;
+  height: 52px;
+  border-radius: 10px;
+  background: var(--a-surface-3);
+  color: var(--a-subtle);
+  overflow: hidden;
+}
+
+.acp-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.acp-song-title,
+.acp-cell,
+.acp-upload-main {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.acp-song-title strong,
+.acp-upload-main strong {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--a-strong);
+  font-size: 14px;
+  font-weight: 700;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.acp-song-title small,
+.acp-upload-main small,
+.acp-cell small {
+  color: var(--a-muted);
+  font-size: 12px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.acp-cell b {
+  color: var(--a-text);
+  font-size: 13px;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.acp-cell-instrument {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.acp-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 7px;
+  border-radius: 999px;
+  background: var(--a-accent-soft);
+  color: var(--a-accent-ink);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 18px;
+  flex: none;
+}
+
+.acp-level {
+  display: inline-flex;
+  gap: 3px;
+}
+
+.acp-level i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--a-border-strong);
+}
+
+.acp-level i.is-on {
+  background: var(--a-orange);
+}
+
+.acp-caret {
+  color: var(--a-subtle);
+  transition: transform 0.2s ease;
+}
+
+.acp-song.is-open .acp-caret {
+  transform: rotate(180deg);
+  color: var(--a-accent);
+}
+
+.acp-open {
+  flex: none;
+  width: 92px;
+  justify-content: center;
+}
+
+/* ---------- Expanded versions ---------- */
+.acp-song-detail {
+  display: grid;
+  gap: 10px;
+  margin: 0 14px 14px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--a-surface-2);
+}
+
+.acp-song-meta {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  color: var(--a-muted);
+  font-size: 12px;
+}
+
+.acp-mono {
+  font-family: var(--a-mono);
+  font-size: 11.5px;
+  color: var(--a-muted);
+}
+
+.acp-song-meta code {
+  margin-left: 4px;
+  color: var(--a-text);
+}
+
+.acp-tags {
+  display: inline-flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.acp-tags em {
+  font-style: normal;
+  color: var(--a-muted);
+}
+
+.acp-versions {
+  gap: 6px;
+}
+
+.acp-versions li {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.6fr) minmax(200px, 1.6fr) 54px minmax(110px, 0.9fr) 86px;
+  align-items: center;
+  gap: 14px;
+  padding: 9px 12px;
+  border: 1px solid var(--a-border);
+  border-radius: 10px;
+  background: var(--a-surface);
+}
+
+.acp-version-main {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+
+.acp-version-main strong {
+  color: var(--a-strong);
+  font-size: 13px;
+  font-weight: 650;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.acp-version-tags {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.acp-version-author {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--a-text);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.acp-certified {
+  color: var(--a-sage);
+}
+
+.acp-version-date {
+  color: var(--a-muted);
+  font-size: 12px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.acp-versions-empty {
+  margin: 0;
+  color: var(--a-muted);
+  font-size: 12.5px;
+}
+
+/* ---------- Uploads ---------- */
+.acp-uploads li {
+  display: grid;
+  grid-template-columns: 52px minmax(180px, 1.8fr) minmax(80px, 0.6fr) minmax(130px, 1fr) minmax(90px, 0.7fr) auto;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px 10px 10px;
+  border: 1px solid var(--a-border);
+  border-radius: 14px;
+  background: var(--a-surface);
+}
+
+.acp-copy {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--a-border);
+  border-radius: 8px;
+  background: var(--a-surface-2);
+  color: var(--a-muted);
+  cursor: pointer;
+}
+
+.acp-copy:hover {
+  border-color: var(--a-border-strong);
+  color: var(--a-text);
+}
+
+/* ---------- Empty + foot ---------- */
+.acp-empty {
+  display: grid;
+  justify-items: center;
+  gap: 6px;
+  padding: 36px 16px;
+  border: 1px dashed var(--a-border-strong);
+  border-radius: 14px;
+  color: var(--a-subtle);
+  text-align: center;
+}
+
+.acp-empty strong {
+  color: var(--a-text);
+  font-size: 14px;
+}
+
+.acp-empty p {
+  margin: 0;
+  color: var(--a-muted);
+  font-size: 12.5px;
+}
+
+.acp-foot {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  margin: 0;
+  color: var(--a-muted);
+  font-size: 12px;
+}
+
+.acp-foot button {
+  border: 0;
+  background: none;
+  color: var(--a-accent-ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* ---------- Narrow layouts ---------- */
+@media (max-width: 1180px) {
+  .acp-list-head { display: none; }
+  .acp-song-toggle {
+    grid-template-columns: 52px minmax(140px, 1.6fr) minmax(110px, 1fr) minmax(120px, 1.1fr) 16px;
+  }
+  .acp-cell-key,
+  .acp-cell-style,
+  .acp-cell-source { display: none; }
+  .acp-versions li { grid-template-columns: minmax(160px, 1.4fr) minmax(180px, 1.6fr) 54px minmax(100px, 0.9fr); }
+  .acp-version-date { display: none; }
+}
+
+@media (max-width: 860px) {
+  .acp-stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .acp-stats > div:nth-child(4) { border-left: 0; }
+  .acp-stats > div:nth-child(n + 4) { border-top: 1px solid var(--a-border); }
+}
+
+/* ---------- Dark ---------- */
+:root[data-theme=dark] .acp-tabs button.is-active {
+  box-shadow: none;
+}

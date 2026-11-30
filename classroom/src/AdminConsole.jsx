@@ -6,7 +6,6 @@ import {
   CaretRight,
   Clock,
   Cpu,
-  FileAudio,
   GraphicsCard,
   House,
   MagnifyingGlass,
@@ -28,6 +27,7 @@ import { useCatalog } from './useCatalog.js';
 import { AdminUserDetailModal } from './AdminUserDetailModal.jsx';
 import { AdminSettingsPanel } from './AdminSettingsPanel.jsx';
 import { AdminJobRuns } from './AdminJobRuns.jsx';
+import { AdminCatalogPanel } from './AdminCatalogPanel.jsx';
 import {
   cancelWorkbenchJob,
   checkAdminAccess,
@@ -73,22 +73,6 @@ function formatShortTime(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
   return date.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
-}
-
-function formatDuration(seconds) {
-  if (seconds === null || seconds === undefined || Number.isNaN(Number(seconds))) return '—';
-  const total = Math.round(Number(seconds));
-  if (total < 60) return `${total} 秒`;
-  const m = Math.floor(total / 60);
-  const s = total % 60;
-  return `${m} 分 ${String(s).padStart(2, '0')} 秒`;
-}
-
-function formatBytes(bytes) {
-  if (!bytes) return '0 B';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / 1024 / 1024).toFixed(2)} MB`;
 }
 
 function formatNumber(n) {
@@ -235,9 +219,6 @@ export default function AdminConsole() {
 
   // Jobs tab state
   const [busyAction, setBusyAction] = useState('');
-
-  // Catalog tab state
-  const [catalogSearch, setCatalogSearch] = useState('');
 
   useEffect(() => {
     const previous = document.title;
@@ -494,13 +475,6 @@ export default function AdminConsole() {
       })),
     ];
   }, [data?.mode_tasks, data?.system]);
-
-  const filteredCatalogSongs = useMemo(() => {
-    const songs = data?.catalog?.songs || [];
-    const q = catalogSearch.trim().toLowerCase();
-    if (!q) return songs;
-    return songs.filter(s => `${s.id} ${s.title} ${s.artist} ${s.instrument} ${s.key} ${(s.tags || []).join(' ')}`.toLowerCase().includes(q));
-  }, [data?.catalog?.songs, catalogSearch]);
 
   const header = (
     <PageHeader>
@@ -1069,136 +1043,15 @@ export default function AdminConsole() {
           )}
 
           {data && tab === 'catalog' && (
-            <>
-              <section className="admin-panel">
-                <div className="admin-panel-head">
-                  <h2>
-                    <BookOpen size={18} weight="duotone" />
-                    曲库歌曲与编配版本
-                  </h2>
-                  <p>
-                    共 {formatNumber(filteredCatalogSongs.length)} 首歌曲 · 总计 {formatNumber(data.catalog?.versions_count)} 个编配版本
-                  </p>
-                </div>
-
-                <div className="admin-toolbar">
-                  <label className="admin-search">
-                    <MagnifyingGlass size={16} />
-                    <input
-                      type="search"
-                      placeholder="搜索曲库歌曲名、歌手、乐器、调性或标签…"
-                      value={catalogSearch}
-                      onChange={e => setCatalogSearch(e.target.value)}
-                    />
-                  </label>
-                </div>
-
-                <div className="admin-table-wrap">
-                  <table className="admin-table">
-                    <thead>
-                      <tr>
-                        <th>歌曲与 ID</th>
-                        <th>乐器 / 难度</th>
-                        <th>调性 / 速度</th>
-                        <th>风格 / 语言</th>
-                        <th>编配版本</th>
-                        <th>来源与发布者</th>
-                        <th>操作</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      {filteredCatalogSongs.map(song => (
-                        <tr key={song.id}>
-                          <td>
-                            <div className="admin-song-title">
-                              <strong>{song.title}</strong>
-                              <small>{song.artist}</small>
-                              <span className="admin-mono">{song.id}</span>
-                            </div>
-                          </td>
-                          <td>
-                            <div className="admin-chip-row">
-                              <span className="admin-badge orange">{song.instrument}</span>
-                              <span className="admin-badge sand">{song.level} 星</span>
-                              {song.home && <span className="admin-badge coral">首页推荐</span>}
-                            </div>
-                          </td>
-                          <td>
-                            {song.key} · {song.bpm} BPM
-                          </td>
-                          <td>
-                            {song.style} / {song.language}
-                          </td>
-                          <td>{song.version_count} 个版本</td>
-                          <td>
-                            {song.source ? (
-                              <div>
-                                <div>{song.source.platform}</div>
-                                <div className="admin-mono">{song.source.published_by_name || song.source.published_by}</div>
-                              </div>
-                            ) : (
-                              <span style={{ color: 'var(--muted)' }}>官方曲库</span>
-                            )}
-                          </td>
-                          <td>
-                            <button className="admin-btn compact" onClick={() => openHash(`song?id=${encodeURIComponent(song.id)}`)}>
-                              <ArrowSquareOut size={13} />
-                              查看曲谱
-                            </button>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              </section>
-
-              <section className="admin-panel">
-                <div className="admin-panel-head">
-                  <h2>
-                    <FileAudio size={18} weight="duotone" />
-                    本地上传音频缓存
-                  </h2>
-                  <p>共 {formatNumber(data.uploads?.length || 0)} 个文件</p>
-                </div>
-                {!(data.uploads || []).length ? (
-                  <div className="admin-empty">
-                    <FileAudio size={28} />
-                    <p>当前暂无本地上传的音频文件。</p>
-                  </div>
-                ) : (
-                  <div className="admin-table-wrap">
-                    <table className="admin-table">
-                      <thead>
-                        <tr>
-                          <th>标题 / 文件名</th>
-                          <th>上传 ID</th>
-                          <th>时长</th>
-                          <th>文件大小</th>
-                          <th>上传时间</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {data.uploads.map(up => (
-                          <tr key={up.upload_id}>
-                            <td>
-                              <div className="admin-song-title">
-                                <strong>{up.title}</strong>
-                                <small>{up.filename}</small>
-                              </div>
-                            </td>
-                            <td className="admin-mono">{up.upload_id}</td>
-                            <td>{formatDuration(up.duration)}</td>
-                            <td>{formatBytes(up.size_bytes)}</td>
-                            <td>{formatDateTime(up.created_at)}</td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </section>
-            </>
+            <AdminCatalogPanel
+              songs={data.catalog?.songs || []}
+              versions={catalog.versions || []}
+              versionsCount={data.catalog?.versions_count}
+              uploads={data.uploads || []}
+              jobs={data.jobs || []}
+              onOpenSong={id => openHash(`song?id=${encodeURIComponent(id)}`)}
+              onCopy={copyText}
+            />
           )}
         </div>
       </main>
