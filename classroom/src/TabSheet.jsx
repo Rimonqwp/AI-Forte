@@ -88,7 +88,7 @@ const rowTops = pane => {
   return rows.map(row => ({row, top: row.offsetTop - first, height: row.offsetHeight}));
 };
 
-export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishment, editor, visibleRows}) {
+export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishment, editor, visibleRows, hideToolbar = false, autoScroll = true, followHighlight = true, zoom = 100, controlRef, onPlaybackState}) {
   const host = useRef(null);
   const perRow = useBarsPerRow(host);
   const [playing, setPlaying] = useState(false);
@@ -376,7 +376,7 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
   // While playing, the current row stays within the first three visible rows: reaching the fourth glides
   // the score up one row so it becomes the third. Seeking above the view brings that row to the top.
   useEffect(() => {
-    if (!playing || dragging || cursorBar < 0) return;
+    if (!autoScroll || !playing || dragging || cursorBar < 0) return;
     const pane = host.current?.querySelector('.tab-rows');
     const bar = pane?.querySelector(`[data-bar="${cursorBar}"]`);
     if (!pane || !bar) return;
@@ -389,7 +389,7 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
     const shown = Math.max(0, tops.findIndex(item => item.top + item.height / 2 > pane.scrollTop));
     if (current > shown + 2) glide(pane, tops[Math.max(0, current - 2)].top);
     else if (current < shown) glide(pane, tops[current].top);
-  }, [cursorBar, playing, dragging]);
+  }, [autoScroll, cursorBar, playing, dragging]);
   // A fixed number of whole rows fits the pane; it is measured, since lyrics and chords change row heights.
   useEffect(() => {
     const pane = host.current?.querySelector('.tab-rows');
@@ -572,10 +572,44 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
     };
   }, []);
 
+  const duration = useMemo(() => Math.max(0, timing.time(tab.bars * 16)), [timing, tab.bars]);
+  const elapsed = cursor === null ? timing.time(startBar * 16) : timing.time(cursor);
+  const stopAndReset = () => {
+    stop(); setCursor(null); setRange(null); setCue(0);
+    const pane = host.current?.querySelector('.tab-rows');
+    if (pane) pane.scrollTop = 0;
+  };
+  const seekTime = value => {
+    const clamped = Math.max(0, Math.min(duration, value));
+    const step = Math.max(0, Math.min(tab.bars * 16 - 1, timing.step(clamped)));
+    const bar = Math.floor(step / 16);
+    setRange(null);
+    setCue(bar);
+    if (playback.current) playFrom(step, null);
+    else { setCursor(step); setPlayError(''); }
+  };
+  useEffect(() => {
+    if (!controlRef) return;
+    controlRef.current = {
+      togglePlayback,
+      stopAndReset,
+      seekTime,
+      setRate,
+      getScrollTop: () => host.current?.querySelector('.tab-rows')?.scrollTop || 0,
+      setScrollTop: top => {
+        const pane = host.current?.querySelector('.tab-rows');
+        if (pane) pane.scrollTop = top || 0;
+      },
+    };
+  });
+  useEffect(() => {
+    onPlaybackState?.({playing, loading, pending, elapsed, duration, rate, rangeLabel, startBar, endBar});
+  }, [playing, loading, pending, elapsed, duration, rate, rangeLabel, startBar, endBar, onPlaybackState]);
+
   return <div className={`tab-sheet${strumsByBar.size ? ' has-strums' : ''}${sectionsByBar.size ? ' has-sections' : ''}${lyricsByBar.size ? ' has-lyrics' : ''}`} ref={host}>
-    <div className="tab-sheet-toolbar" role="group" aria-label="试听控制">
+    {!hideToolbar && <div className="tab-sheet-toolbar" role="group" aria-label="试听控制">
       <button type="button" className="tab-play" onClick={togglePlayback} aria-keyshortcuts="Space" title="空格播放或暂停" disabled={pending} aria-label={loading ? '取消加载吉他音色' : playing ? '暂停' : endBar === null ? '从选中的小节开始试听' : '试听选中的小节范围'} aria-busy={loading || pending}>{playing ? <Pause size={18} weight="fill"/> : <Play size={18} weight="fill"/>}{loading ? '正在准备…' : playing ? '暂停' : '试听'}</button>
-      <button type="button" className="tab-tool" onClick={() => { stop(); setCursor(null); setRange(null); setCue(0); }} aria-label="停止并回到开头"><Stop size={15} weight="fill"/></button>
+      <button type="button" className="tab-tool" onClick={stopAndReset} aria-label="停止并回到开头"><Stop size={15} weight="fill"/></button>
       <CustomSelect label="试听速度" className="tab-rate" value={String(rate)} onChange={value => setRate(Number(value))}
         options={[0.5, 0.75, 1].map(value => ({value: String(value), label: `速度 ${Math.round(value * 100)}%`}))}/>
       {sources.length > 1 && <div className="tab-source" role="radiogroup" aria-label="试听内容">
@@ -595,10 +629,10 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
         <CircleNotch size={14} className="tab-spin"/>{embellishment.busy.ready ? '正在载入…' : `正在请 ${embellishment.busy.label.replace(/ 加花$/, '')} 挑选加花，约需一分钟…`}</span>}
       {embellishment?.error && !embellishment.busy && !singalong && <span className="tab-embellish-note is-error" role="alert">{embellishment.error}</span>}
       <span className="tab-sheet-facts">{source !== 'original' && '尼龙弦吉他 · '}变调夹 {tab.capo} 品 · {Math.round(tab.bpm)} BPM · {tab.bars} 小节 · {rangeLabel}</span>
-      {audioUrl && <audio ref={audio} src={audioUrl} preload="auto" onEnded={event => {
-        if (event.currentTarget.ended && playback.current?.media === event.currentTarget) { stop(); setCursor(null); }
-      }}/>}
-    </div>
+    </div>}
+    {audioUrl && <audio ref={audio} src={audioUrl} preload="auto" onEnded={event => {
+      if (event.currentTarget.ended && playback.current?.media === event.currentTarget) { stop(); setCursor(null); }
+    }}/>}
     {playError && <p className="tab-play-error" role="alert">{playError}</p>}
     {pending && (editionError
       ? <p className="tab-play-error" role="alert">{editionError} <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button></p>
@@ -611,7 +645,7 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
       {tab.shape_chords && <span>{tab.capo > 0 && '和弦名为变调夹后的指法。'}{estimated.size > 0 && '带 ? 的和弦为估计。'}</span>}
       <span className="tab-legend-text">h 击弦 · p 勾弦 · / \ 滑弦 · &lt;12&gt; 泛音 · ~ 揉弦</span>
     </div>
-    <div className={`tab-rows${editable ? ' is-editing' : ''}`} {...(editable ? {ref: sheetProps.ref} : sheetProps)} role="group" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Escape" aria-label={`${title || ''}六线谱`}>
+    <div className={`tab-rows${editable ? ' is-editing' : ''}`} style={zoom !== 100 ? {zoom: zoom / 100} : undefined} {...(editable ? {ref: sheetProps.ref} : sheetProps)} role="group" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Escape" aria-label={`${title || ''}六线谱`}>
       {rows.map(row => <div className="tab-row" key={row[0]} style={{'--bars': row.length}}>
         <div className="tab-strings" aria-hidden="true">
           {LABELS.map(label => <span key={label}>{label}</span>)}
@@ -623,7 +657,7 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
           const Bar = editable ? 'div' : 'button';
           const slot = editable && selection?.slot && Math.floor(selection.slot.step / 16) === bar ? selection.slot : null;
           return <Bar key={bar} data-bar={bar}
-          className={`tab-bar${playing && bar === cursorBar ? ' is-playing' : ''}${bar === cueBar ? ' is-start' : ''}`}
+          className={`tab-bar${followHighlight && playing && bar === cursorBar ? ' is-playing' : ''}${bar === cueBar ? ' is-start' : ''}`}
           {...(editable ? {role: 'group', onClick: event => pickInBar(event, bar)} : {
             type: 'button', 'aria-pressed': inRange, 'data-in-range': inRange || undefined,
             onClick: event => {

@@ -26,7 +26,7 @@ import uuid
 import weakref
 from pathlib import Path
 
-from . import arrange, dettato_runner, dettato_vocals, embellish, lyrics, media, remote, seam_review, singalong, timing, vocal_alignment, vocal_refined
+from . import arrange, dettato_runner, dettato_vocals, embellish, lyrics, media, remote, seam_review, settings, singalong, timing, vocal_alignment, vocal_refined
 from . import voice_evidence as mix_pitch
 from .note_cleanup import cleanup_piano
 from .analysis import analyse
@@ -38,12 +38,12 @@ WEIGHTS = Path(os.environ.get('MUSCRIPTOR_WEIGHTS', ROOT/'models'/'muscriptor-la
 LOCAL_CACHE = Path(os.environ.get('WORKBENCH_MODEL_CACHE', Path.home()/'Library'/'Caches'/'puyadao-workbench'/'models'))
 STEPS = [('download', '获取视频音频'), ('model', '准备 MuScriptor 模型'), ('transcribe', 'MuScriptor 转录'),
          ('analyse', '估计节拍与调性'), ('arrange', '规则编配指弹'), ('embellish', '加花模型挑选'), ('check', '可弹性检查与导出')]
-ARRANGERS = {**{key: value['label']+'（中转站）' for key, value in embellish.MODELS.items()}, 'rules': '仅规则加花（不调用模型）'}
-INSTRUMENTS = {'guitar': '吉他 · 指弹六线谱'}
+# Both lists are edited in the admin console (workbench/settings.py) and read again on every use.
+ARRANGERS = settings.Live(settings.arranger_labels)
+INSTRUMENTS = {'guitar': '吉他 · 指弹六线谱', 'piano': '钢琴 · 双手五线谱'}
 TRANSCRIBERS = {'muscriptor-large': 'MuScriptor Large', 'dettato': 'Dettato'}
 RAW_MIDI = {'muscriptor-large': 'muscriptor.mid', 'dettato': 'dettato.mid'}
-DEVICES = {'mac': '本机 Mac（Apple 芯片）', 'gpu': remote.LABEL+'（局域网另一台电脑）', 'cloud': '云 GPU 服务器（SSH 隧道）',
-           'gcp': 'Google Cloud RTX PRO 6000（按需启动，转完自动关机）'}
+DEVICES = settings.Live(settings.device_labels)
 FILES = {
     'audio': 'source/song.wav', 'thumbnail': 'source/thumbnail.jpg', 'notes': 'transcription/notes.json',
     'muscriptor-midi': 'transcription/muscriptor.mid', 'dettato-midi': 'transcription/dettato.mid',
@@ -58,6 +58,11 @@ FILES = {
     'accompaniment-midi': 'arrangement/final/accompaniment.mid', 'text': 'arrangement/final/fingerstyle_tab.txt',
     'tab': 'arrangement/final/tab.json', 'rules-gp5': 'arrangement/rules/fingerstyle.gp5',
     'rules-midi': 'arrangement/rules/fingerstyle.mid', 'rules-text': 'arrangement/rules/fingerstyle_tab.txt',
+    **{f'piano-{mode}-{name}': f'arrangement/piano/{mode}/{path}' for mode in ('solo', 'original') for name, path in
+       (('xml', 'piano.musicxml'), ('midi', 'piano.mid'), ('right', 'right.mid'), ('left', 'left.mid'))},
+    **{f'piano-{mode}-{level}-{name}': f'arrangement/piano/{mode}/{level}/{path}' for mode in ('solo', 'original') for level in ('easy', 'medium', 'hard')
+       for name, path in (('xml', 'piano.musicxml'), ('midi', 'piano.mid'), ('right', 'right.mid'), ('left', 'left.mid'))},
+    'transkun-stem-midi': 'transcription/piano/piano-stem.mid', 'transkun-mix-midi': 'transcription/piano/piano-mix.mid',
 }
 
 
@@ -134,7 +139,19 @@ def transcriber(job):
     return job['options'].get('transcriber', 'muscriptor-large')
 
 
-def steps(model):
+def is_piano(job):
+    return job.get('options', {}).get('instrument') == 'piano'
+
+
+def piano():
+    """The piano pipeline (it imports this module)."""
+    from . import piano_jobs
+    return piano_jobs
+
+
+def steps(model, instrument='guitar'):
+    if instrument == 'piano':
+        return [{'id': key, 'label': label, 'state': 'pending', 'progress': 0., 'detail': ''} for key, label in piano().STEPS]
     labels = {'model': '准备 '+TRANSCRIBERS[model]+' 模型', 'transcribe': TRANSCRIBERS[model]+' 转录'}
     return [{'id': key, 'label': labels.get(key, label), 'state': 'pending', 'progress': 0., 'detail': ''}
             for key, label in STEPS]
@@ -145,7 +162,7 @@ def new_job(store, video, options, job_id=None, comparison_parent=None, source_j
     if options.get('transcriber') == 'dettato':
         options = dict(options, model_review=False, dettato_input=options.get('dettato_input', 'vocal'))
     job = {'id': job_id, 'state': 'queued', 'created_at': time.time(), 'video': {k: v for k, v in video.items() if k != 'description'},
-           'options': options, 'steps': steps(options.get('transcriber', 'muscriptor-large')),
+           'options': options, 'steps': steps(options.get('transcriber', 'muscriptor-large'), options.get('instrument')),
            'error': None, 'published': None}
     if comparison_parent:
         job['comparison_parent'] = comparison_parent
@@ -241,6 +258,24 @@ def queue_model(runner, job, model, key=None, input_mode=None):
         return run
 
 
+SONG_FIELDS = ('title', 'artist', 'lyricist', 'composer', 'language', 'style', 'tags')
+
+
+def save_song_draft(store, job_id, draft):
+    """Keep the publish form's edits: song facts go to every run of the song (models and melody sources),
+    the arrangement fields only to this run."""
+    song = {key: draft[key] for key in SONG_FIELDS}
+    arrangement = {key: value for key, value in draft.items() if key not in SONG_FIELDS}
+    group = comparison(store, store.get(job_id))
+    family = {group['root']} | {run['id'] for run in group['models'] + group['dettato_inputs'] if run['id']}
+    for member in family - {job_id}:
+        try:
+            store.update(member, lambda j: j.update(song_draft=song))
+        except KeyError:
+            pass
+    return store.update(job_id, lambda j: j.update(song_draft=song, arrangement_draft=arrangement))
+
+
 def comparison_video(store, root):
     video = read_json(store.folder(root['id'])/'source'/'info.json') or dict(root['video'])
     if root.get('version_family') and video.get('suggestion', {}).get('title'):
@@ -276,7 +311,8 @@ class Runner:
         self.workers = {}
 
     def worker_for(self, job_id):
-        model = self.store.get(job_id)['options'].get('transcriber', 'muscriptor-large')
+        job = self.store.get(job_id)
+        model = 'piano' if is_piano(job) else transcriber(job)  # Piano jobs never wait behind guitar ones.
         with self.store.lock:
             if model not in self.workers:
                 self.workers[model] = ModelWorker(self.store, self.relay_keys, self.cancelled)
@@ -298,7 +334,7 @@ class Runner:
                 self.submit(job['id'])
                 continue
             out = self.store.folder(job['id'])/'transcription'
-            sent = [read_json(folder/'remote.json', {}) for folder in (out, out/'vocal')]
+            sent = [read_json(folder/'remote.json', {}) for folder in (out, out/'vocal', out/'piano')]
             if any(s.get('state') == 'running' and s.get('worker_job') for s in sent) and job['options'].get('device') in remote.TARGETS:
                 self.store.update(job['id'], lambda j: j.update(state='queued', error=None))
                 self.submit(job['id'])
@@ -329,7 +365,8 @@ class ModelWorker:
                     continue
                 if key:
                     self.keys[job_id] = key
-                Pipeline(self, job_id).run()
+                kind = piano().PianoPipeline if is_piano(self.store.get(job_id)) else Pipeline
+                kind(self, job_id).run()
             except Exception:  # The worker must survive any single job.
                 traceback.print_exc()
             finally:
@@ -338,6 +375,8 @@ class ModelWorker:
 
 
 class Pipeline:
+    STEPS = None  # A subclass's own steps; guitar jobs use the module's.
+
     def __init__(self, runner, job_id):
         self.runner, self.store, self.id = runner, runner.store, job_id
         self.folder = self.store.folder(job_id)
@@ -366,7 +405,7 @@ class Pipeline:
         job = self.store.update(self.id, lambda j: j.update(state='running', started_at=time.time()))
         current = None
         try:
-            for key, _ in STEPS:
+            for key, _ in self.STEPS or STEPS:
                 current = key
                 getattr(self, 'do_'+key)(job)
             self.store.update(self.id, lambda j: j.update(state='done', finished_at=time.time()))
@@ -1126,9 +1165,10 @@ def embellishment_options(folder, keys):
     options = [{'id': 'final', 'label': f"{embellish.MODELS[own_model]['label']} 加花" if own_model in embellish.MODELS else '全部规则加花',
                 'ready': True}]
     for model, info in embellish.MODELS.items():
-        if model != own_model:
+        ready = (folder/'arrangement'/'models'/model/'tab.json').is_file()
+        if model != own_model and (info.get('enabled', True) or ready):
             options.append({'id': model, 'label': f"{info['label']} 加花", 'model': model,
-                            'ready': (folder/'arrangement'/'models'/model/'tab.json').is_file(), 'key': bool(keys.get(model))})
+                            'ready': ready, 'key': bool(keys.get(model))})
     if own_model:
         options.append({'id': 'rules', 'label': EMBELLISHMENT_BASES['rules'], 'ready': True})
     options.append({'id': 'plain', 'label': EMBELLISHMENT_BASES['plain'], 'ready': True})
@@ -1279,6 +1319,8 @@ def accompaniment_tab(folder, style):
 def result(store, job_id):
     """Everything the review page needs, read back from the files on disk."""
     job = store.get(job_id)
+    if is_piano(job):
+        return piano().result(store, job)
     folder = store.folder(job_id)
     final = folder/'arrangement'/'final'
     versions = []

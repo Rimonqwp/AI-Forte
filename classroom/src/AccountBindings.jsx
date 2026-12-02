@@ -1,7 +1,7 @@
 import { useMotionPresence } from './Motion.jsx';
 import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Check, EnvelopeSimple, Phone, LockKey, ArrowsClockwise } from '@phosphor-icons/react';
+import { X, Check, EnvelopeSimple, Phone, LockKey, ArrowsClockwise, SignIn } from '@phosphor-icons/react';
 import { tr, useLanguage } from './language.js';
 import { bindingError, maskPhone, normalizePhone, passwordError } from './account-bindings-service.js';
 import { phoneVerifier } from './firebase.js';
@@ -12,6 +12,7 @@ export function AccountBindings({ user, service, profileSaving, onBusyChange }) 
   useLanguage();
   const hasGoogle = user.providerData?.some(item => item.providerId === 'google.com');
   const hasPassword = user.providerData?.some(item => item.providerId === 'password');
+  const hasOtherProvider = user.providerData?.some(item => item.providerId && item.providerId !== 'password');
   const [resetUntil, setResetUntil] = useState(0);
   const [captchaAttempt, setCaptchaAttempt] = useState(0);
   const [captchaReady, setCaptchaReady] = useState(false);
@@ -68,11 +69,11 @@ export function AccountBindings({ user, service, profileSaving, onBusyChange }) 
     } catch (error) { setNotice({error:true,text:bindingError(error)}); }
     return () => { active = false; clearVerifier(); setCaptchaReady(false); };
   }, [needCaptcha, captchaAttempt]);
-  const run = async action => {
+  const run = async (action, usePasswordError = false) => {
     if (lock.current || profileSaving) return;
     lock.current = true; setBusy(true); onBusyChange(true); setNotice(null);
     try { await action(); }
-    catch (error) { if (alive.current) setNotice({ error: true, text: panel === 'password' ? passwordError(error) : bindingError(error), reauth: error.code === 'auth/requires-recent-login', retry: error.code === 'binding/refresh-failed' }); }
+    catch (error) { if (alive.current) setNotice({ error: true, text: panel === 'password' || usePasswordError ? passwordError(error) : bindingError(error), reauth: error.code === 'auth/requires-recent-login', retry: error.code === 'binding/refresh-failed' }); }
     finally { lock.current = false; if (alive.current) { setBusy(false); onBusyChange(false); } }
   };
   const open = next => {
@@ -118,8 +119,16 @@ export function AccountBindings({ user, service, profileSaving, onBusyChange }) 
   const resetWait = Math.max(0, Math.ceil((resetUntil - now) / 1000));
   const savePassword = draft => run(async () => {
     await service.savePassword(user.uid, draft);
-    setPanel(null); setNotice({text:'密码已保存，可使用绑定邮箱和密码登录。'});
-  });
+    setPanel(null); setNotice({text:'密码已保存，普通邮箱登录已开启，可使用绑定邮箱和密码登录。'});
+  }, true);
+  const toggleEmailLogin = () => {
+    if (!hasPassword) { open('password'); return; }
+    if (!hasOtherProvider) return;
+    void run(async () => {
+      await service.disableEmailLogin(user.uid);
+      setNotice({ text: '已关闭普通邮箱登录，你仍可使用其他已绑定的方式登录。' });
+    }, true);
+  };
   const resetPassword = () => run(async () => {
     if (resetWait) return;
     const url = new URL(window.location.href); url.searchParams.set('accountSettings', 'profile');
@@ -129,10 +138,11 @@ export function AccountBindings({ user, service, profileSaving, onBusyChange }) 
   });
   const maskedEmail = user.email ? user.email.replace(/^(.).*(@.*)$/, '$1••••••$2') : tr('未绑定');
   const disabled = busy || profileSaving;
-  const feedback = notice && <div className={`binding-notice${notice.error ? ' is-error' : ''}`} role={notice.error ? 'alert' : 'status'}>{tr(notice.text)}{notice.reauth && user.providerData?.some(item => item.providerId === 'google.com') && <button type="button" className="binding-link" disabled={disabled} onClick={() => run(async () => { await service.reauthenticate(user.uid); setNotice({text:'登录已重新验证，请再次发送验证邮件。'}); })}>{tr('重新验证 Google 登录')}</button>}{notice.retry && <button type="button" className="binding-link" disabled={disabled} onClick={refresh}>{tr('刷新绑定状态')}</button>}</div>;
+  const feedback = notice && <div className={`binding-notice${notice.error ? ' is-error' : ''}`} role={notice.error ? 'alert' : 'status'}>{tr(notice.text)}{notice.reauth && user.providerData?.some(item => item.providerId === 'google.com') && <button type="button" className="binding-link" disabled={disabled} onClick={() => run(async () => { await service.reauthenticate(user.uid); setNotice({text:'登录已重新验证，请重新提交操作。'}); })}>{tr('重新验证 Google 登录')}</button>}{notice.retry && <button type="button" className="binding-link" disabled={disabled} onClick={refresh}>{tr('刷新绑定状态')}</button>}</div>;
   return <div ref={rows} className="account-bindings" aria-busy={busy} onKeyDown={event => { if (event.key === 'Enter' && event.target.tagName === 'INPUT') event.preventDefault(); }}>
     <div className="binding-row"><Phone size={23} aria-hidden="true"/><div className="binding-row-main"><strong>{tr('手机号码')}</strong><span className={user.phoneNumber ? 'binding-verified' : 'binding-muted'}>{user.phoneNumber ? (phoneShown ? user.phoneNumber : maskPhone(user.phoneNumber)) : tr('未绑定')}</span><small>{tr(user.phoneNumber ? '已通过短信验证' : '验证手机号，关联到当前账号。')}</small></div>{user.phoneNumber ? <button type="button" className="binding-link" aria-pressed={phoneShown} onClick={() => setPhoneShown(!phoneShown)}>{tr(phoneShown ? '隐藏' : '显示')}</button> : <button type="button" className="binding-outline" disabled={disabled} aria-haspopup="dialog" aria-expanded={panel === 'phone'} onClick={() => open(panel === 'phone' ? null : 'phone')}>{tr('绑定手机')}</button>}</div>
     <div className="binding-row"><EnvelopeSimple size={23} aria-hidden="true"/><div className="binding-row-main"><strong>{tr('绑定邮箱')}</strong><span>{emailShown ? user.email || tr('未绑定') : maskedEmail}{user.emailVerified && <span className="binding-verified"><Check size={14}/>{tr('已验证')}</span>}</span><small>{tr('通过验证邮件确认邮箱归属，Google 登录保持不变。')}</small></div><div className="binding-row-actions">{user.email && <button type="button" className="binding-link" aria-pressed={emailShown} onClick={() => setEmailShown(!emailShown)}>{tr(emailShown ? '隐藏' : '显示')}</button>}<button type="button" className="binding-outline" disabled={disabled} aria-haspopup="dialog" aria-expanded={panel === 'email'} onClick={() => open(panel === 'email' ? null : 'email')}>{tr(user.emailVerified ? '更换邮箱' : '绑定邮箱')}</button></div></div>
+    <div className="binding-row"><SignIn size={23} aria-hidden="true"/><div className="binding-row-main"><strong>{tr('普通邮箱登录')}</strong><span className={hasPassword ? 'binding-verified' : 'binding-muted'}>{tr(hasPassword ? '已开启' : '未开启')}</span><small>{tr(hasPassword ? (hasOtherProvider ? '已开启，可使用绑定邮箱和密码登录；关闭后将仅使用其他已绑定方式登录。' : '当前账号仅使用邮箱和密码登录，无法关闭。') : '开启并设置密码后，可直接使用绑定邮箱和密码登录此账号。')}</small></div><input type="checkbox" role="switch" className="binding-switch" aria-label={tr('普通邮箱登录')} checked={hasPassword} disabled={disabled || (hasPassword && !hasOtherProvider)} onChange={toggleEmailLogin}/></div>
     <div className="binding-row"><LockKey size={23} aria-hidden="true"/><div className="binding-row-main"><strong>{tr('登录密码')}</strong><span className={hasPassword ? 'binding-verified' : 'binding-muted'}>{tr(hasPassword ? '已设置' : '未设置')}</span><small>{tr(hasGoogle ? hasPassword ? '使用绑定邮箱和密码登录，也可继续使用 Google。' : '设置后可用绑定邮箱和密码登录，也可继续使用 Google。' : '使用绑定邮箱和密码登录。')}</small></div><button type="button" className="binding-outline" disabled={disabled} aria-haspopup="dialog" aria-expanded={panel === 'password'} onClick={() => open('password')}>{tr(passwordTitle)}</button></div>
     {!panel && feedback}
     {presence.present && createPortal(<dialog data-motion="dialog" data-motion-state={presence.phase} inert={!panel} aria-hidden={!panel || undefined} ref={modal} className="binding-modal" aria-labelledby="binding-modal-title" aria-describedby="binding-modal-description" aria-busy={busy}
@@ -153,7 +163,7 @@ export function AccountBindings({ user, service, profileSaving, onBusyChange }) 
         const box = event.currentTarget.getBoundingClientRect();
         if (event.clientX < box.left || event.clientX > box.right || event.clientY < box.top || event.clientY > box.bottom) open(null);
       }}>
-      <header className="binding-modal-header"><div><h3 id="binding-modal-title">{tr(displayedPanel === 'phone' ? '绑定手机' : displayedPanel === 'password' ? passwordTitle : user.emailVerified ? '更换邮箱' : '绑定邮箱')}</h3><p id="binding-modal-description">{tr(displayedPanel === 'phone' ? '验证手机号，关联到当前账号。' : displayedPanel === 'password' ? hasPassword ? '验证当前密码后更新，仅影响本站登录密码。' : '设置后可使用已验证的绑定邮箱和密码登录。保存前需验证 Google 身份。' : '验证完成后才会更新绑定邮箱。请在邮件中点击验证链接。')}</p></div><button type="button" className="binding-modal-close" aria-label={tr('关闭绑定窗口')} disabled={disabled} onClick={() => open(null)}><X size={22}/></button></header>
+      <header className="binding-modal-header"><div><h3 id="binding-modal-title">{tr(displayedPanel === 'phone' ? '绑定手机' : displayedPanel === 'password' ? passwordTitle : user.emailVerified ? '更换邮箱' : '绑定邮箱')}</h3><p id="binding-modal-description">{tr(displayedPanel === 'phone' ? '验证手机号，关联到当前账号。' : displayedPanel === 'password' ? hasPassword ? '直接输入新密码即可更新，仅影响本站登录密码。' : '设置后将开启普通邮箱登录，可使用已验证的绑定邮箱和密码登录。' : '验证完成后才会更新绑定邮箱。请在邮件中点击验证链接。')}</p></div><button type="button" className="binding-modal-close" aria-label={tr('关闭绑定窗口')} disabled={disabled} onClick={() => open(null)}><X size={22}/></button></header>
     {displayedPanel === 'phone' && <fieldset className="binding-panel" disabled={disabled} aria-label={tr('绑定手机')}>
       <label htmlFor="binding-phone">{tr('手机号码（含国家或地区代码）')}</label>
       <div className="binding-input-action"><input ref={input} id="binding-phone" type="tel" autoComplete="tel" placeholder="+852 9123 4567" value={phone} disabled={!!phoneSent || disabled} onChange={event => setPhone(event.target.value)}/><button type="button" onClick={sendPhone} disabled={disabled || phoneWait > 0 || !captchaReady}>{busy ? tr('处理中…') : phoneWait ? `${phoneWait}s` : tr(phoneSent ? '重新发送' : '发送验证码')}</button></div>

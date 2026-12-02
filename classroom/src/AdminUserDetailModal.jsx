@@ -1,8 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  ArrowLeft,
-  ArrowRight,
   ArrowSquareOut,
   BookOpen,
   CheckCircle,
@@ -22,15 +20,15 @@ import {
   Prohibit,
   ShieldCheck,
   Sparkle,
-  TerminalWindow,
   Trash,
   UserCircle,
   Warning,
-  Waveform,
   X,
 } from '@phosphor-icons/react';
 import { lockPageScroll } from './overlay-lifecycle.js';
-import { deleteAdminJob, deleteAdminUser, fetchAdminJobDetail, updateAdminUser } from './admin-api.js';
+import { deleteAdminJob, deleteAdminUser, deleteAdminUserLogins, updateAdminUser } from './admin-api.js';
+import { AdminJobRuns } from './AdminJobRuns.jsx';
+import { AdminUserTags, UserTagBadges } from './AdminUserTags.jsx';
 import { cloudStoreFor } from './cloud-stores.js';
 import { cacheKey } from './account-data.js';
 import { loginHistory } from './login-history-store.js';
@@ -113,6 +111,7 @@ function formatShortDate(value) {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return String(value);
   return date.toLocaleString('zh-CN', {
+    year: 'numeric',
     month: '2-digit',
     day: '2-digit',
     hour: '2-digit',
@@ -159,6 +158,8 @@ function Thumb({ src, FallbackIcon = MusicNotes, className = 'aum-thumb' }) {
 export function AdminUserDetailModal({
   user,
   currentUid,
+  userTags = [],
+  onTagsChanged,
   catalogSongs = [],
   catalogVersions = [],
   allJobs = [],
@@ -185,22 +186,17 @@ export function AdminUserDetailModal({
   const [photoUrl, setPhotoUrl] = useState(user.photo_url || '');
   const [level, setLevel] = useState(String(user.level ?? 6));
   const [newPassword, setNewPassword] = useState('');
+  const passwordInputRef = useRef(null);
 
   // Inline confirmation states
   const [confirmDeletePassword, setConfirmDeletePassword] = useState(false);
   const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
-  const [confirmDeleteJobId, setConfirmDeleteJobId] = useState('');
-
-  // Job card detail inspector state
-  const [selectedJobGroupKey, setSelectedJobGroupKey] = useState('');
-  const [selectedRunId, setSelectedRunId] = useState('');
-  const [runDetail, setRunDetail] = useState(null);
-  const [runDetailLoading, setRunDetailLoading] = useState(false);
-  const [runDetailError, setRunDetailError] = useState('');
 
   const isCurrentUser = Boolean(currentUid && user.uid === currentUid);
   const isProtected = Boolean(user.built_in_admin || isCurrentUser);
+  const emailLoginEnabled = Boolean(user.email_login_enabled ?? user.password?.has_password);
+  const hasOtherProvider = (user.providers || []).some(p => p.provider_id && p.provider_id !== 'password');
 
   // Sync draft inputs whenever user updates
   useEffect(() => {
@@ -221,36 +217,7 @@ export function AdminUserDetailModal({
     setConfirmDeletePassword(false);
     setConfirmDeleteAccount(false);
     setDeleteConfirmText('');
-    setConfirmDeleteJobId('');
-    setSelectedJobGroupKey('');
-    setSelectedRunId('');
-    setRunDetail(null);
-    setRunDetailError('');
   }, [user.uid]);
-
-  useEffect(() => {
-    if (!selectedRunId) {
-      setRunDetail(null);
-      setRunDetailError('');
-      return undefined;
-    }
-    let cancelled = false;
-    setRunDetailLoading(true);
-    setRunDetailError('');
-    fetchAdminJobDetail(selectedRunId)
-      .then(res => {
-        if (!cancelled) setRunDetail(res);
-      })
-      .catch(err => {
-        if (!cancelled) setRunDetailError(err.message || '加载任务详情失败。');
-      })
-      .finally(() => {
-        if (!cancelled) setRunDetailLoading(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [selectedRunId]);
 
   useEffect(() => {
     const unlock = lockPageScroll();
@@ -303,7 +270,24 @@ export function AdminUserDetailModal({
       ? cloudStoreFor(uid, 'checkins', []).getSnapshot().value || []
       : readCloudCacheList(uid, 'checkins');
 
-    const logins = readJson(`puyadao.login-history.${uid}`, []);
+    const localLogins = readJson(`puyadao.login-history.${uid}`, []);
+    const serverLogins = Array.isArray(user.login_events) ? user.login_events : [];
+    const mergedLoginsMap = new Map();
+    for (const item of [...serverLogins, ...(Array.isArray(localLogins) ? localLogins : [])]) {
+      if (!item || !item.at || !item.provider) continue;
+      const key = `${item.at}:${item.provider}`;
+      const prev = mergedLoginsMap.get(key);
+      if (!prev || (!prev.ip && item.ip)) {
+        mergedLoginsMap.set(key, {
+          at: item.at,
+          provider: item.provider,
+          device: item.device || prev?.device || '',
+          ip: item.ip || prev?.ip || '',
+        });
+      }
+    }
+    const logins = [...mergedLoginsMap.values()].sort((a, b) => Number(b.at) - Number(a.at));
+    const latestLoginIp = user.last_login_ip || logins.find(item => item.ip)?.ip || '';
     const recent = readJson(`puyadao.score-history.${uid}.recent`, []);
     const practiced = readJson(`puyadao.score-history.${uid}.practiced`, []);
     const previewRaw = readJson(`puyadao.preview-time.${uid}`, []);
@@ -318,7 +302,8 @@ export function AdminUserDetailModal({
       scoreFavorites: Array.isArray(scoreFavorites) ? scoreFavorites : [],
       savedArrangements: Array.isArray(savedArrangements) ? savedArrangements : [],
       checkins: Array.isArray(checkins) ? checkins : [],
-      logins: Array.isArray(logins) ? logins : [],
+      logins,
+      latestLoginIp,
       recent: Array.isArray(recent) ? recent : [],
       practiced: Array.isArray(practiced) ? practiced : [],
       previewStats,
@@ -327,7 +312,7 @@ export function AdminUserDetailModal({
       workFavs: Array.isArray(workFavs) ? workFavs : [],
       playlists: Array.isArray(playlists) ? playlists : [],
     };
-  }, [user.uid, isCurrentUser, localRev]);
+  }, [user.uid, user.last_login_ip, user.login_events, isCurrentUser, localRev]);
 
   // Unified scores list: published catalog songs + workbench creations (published & unpublished) + saved arrangements + practiced
   const unifiedScores = useMemo(() => {
@@ -371,7 +356,7 @@ export function AdminUserDetailModal({
         bpm: job.bpm || null,
         cover: jobThumbnail(job, fullJob, pubSong),
         state: job.state,
-        meta: [job.transcriber, job.dettato_input, job.arranger].filter(Boolean).join(' · '),
+        meta: [job.transcriber, job.dettato_input, String(job.arranger || '').replace(/[（(][^）)]*中转站[^）)]*[）)]/g, '').trim()].filter(Boolean).join(' · '),
         time: job.created_at || '',
         navHash: `workbench?job=${encodeURIComponent(job.id)}`,
         navLabel: '打开工作台',
@@ -456,11 +441,6 @@ export function AdminUserDetailModal({
     });
   }, [unifiedScores.jobs, fullJobMap]);
 
-  const activeJobGroup = useMemo(
-    () => groupedJobCards.find(g => g.groupKey === selectedJobGroupKey) || null,
-    [groupedJobCards, selectedJobGroupKey],
-  );
-
   const totalFavoritesCount =
     userActivity.scoreFavorites.length +
     userActivity.videoFavs.length +
@@ -518,13 +498,31 @@ export function AdminUserDetailModal({
       showMessage('error', '新密码至少需要 6 位字符。');
       return;
     }
-    const ok = await runUpdate('password-set', { password: newPassword }, '已更新该用户的登录密码。');
+    const ok = await runUpdate(
+      'password-set',
+      { password: newPassword },
+      emailLoginEnabled ? '已更新该用户的登录密码。' : '已为该用户开启普通邮箱登录并设置密码。',
+    );
     if (ok) setNewPassword('');
   };
 
   const handleDeletePassword = async () => {
-    const ok = await runUpdate('password-del', { delete_password: true }, '已删除该用户的邮箱密码登录方式。');
+    const ok = await runUpdate('password-del', { delete_password: true }, '已关闭该用户的普通邮箱登录。');
     if (ok) setConfirmDeletePassword(false);
+  };
+
+  const handleToggleEmailLogin = () => {
+    if (emailLoginEnabled) {
+      if (!hasOtherProvider) return;
+      void handleDeletePassword();
+      return;
+    }
+    if (!user.email) {
+      showMessage('error', '该用户尚未绑定邮箱，请先在上方填写并保存邮箱后再开启普通邮箱登录。');
+      return;
+    }
+    setFeedback({ tone: 'ok', text: '请在下方输入 6 位以上登录密码并点击“开启并设置密码”，即可为该用户开启普通邮箱登录。' });
+    passwordInputRef.current?.focus();
   };
 
   const handleUnlinkProvider = async providerId => {
@@ -556,38 +554,44 @@ export function AdminUserDetailModal({
     setFeedback(null);
     try {
       await deleteAdminJob(jobId);
-      setConfirmDeleteJobId('');
-      if (selectedRunId === jobId) {
-        const remaining = activeJobGroup?.runs.filter(r => r.jobId !== jobId) || [];
-        if (remaining.length) setSelectedRunId(remaining[0].jobId);
-        else {
-          setSelectedJobGroupKey('');
-          setSelectedRunId('');
-        }
-      }
       await onRefresh(true);
       showMessage('ok', `已删除转换任务 ${jobId}。`);
+      return true;
     } catch (err) {
       showMessage('error', err.message || '删除任务失败。');
+      return false;
     } finally {
       setBusyAction('');
     }
   };
 
   // Local / cloud-cache deletion handlers
-  const handleDeleteLoginEntry = target => {
-    const next = userActivity.logins.filter(item => !(item.at === target.at && item.provider === target.provider));
+  const handleDeleteLoginEntry = async target => {
+    const localList = readJson(`puyadao.login-history.${user.uid}`, []);
+    const next = (Array.isArray(localList) ? localList : []).filter(item => !(item.at === target.at && item.provider === target.provider));
     writeJson(`puyadao.login-history.${user.uid}`, next);
     loginHistory.refresh(`puyadao.login-history.${user.uid}`);
     setLocalRev(v => v + 1);
+    try {
+      await deleteAdminUserLogins(user.uid, { at: target.at, provider: target.provider });
+      await onRefresh(true);
+    } catch {
+      /* Local deletion succeeded even if backend is older. */
+    }
     showMessage('ok', '已移除该条登录记录。');
   };
 
-  const handleClearLogins = () => {
+  const handleClearLogins = async () => {
     writeJson(`puyadao.login-history.${user.uid}`, []);
     loginHistory.refresh(`puyadao.login-history.${user.uid}`);
     setLocalRev(v => v + 1);
-    showMessage('ok', '已清空本浏览器的登录记录。');
+    try {
+      await deleteAdminUserLogins(user.uid);
+      await onRefresh(true);
+    } catch {
+      /* Local deletion succeeded even if backend is older. */
+    }
+    showMessage('ok', '已清空登录记录。');
   };
 
   const handleRemoveFavoriteScore = songId => {
@@ -690,6 +694,7 @@ export function AdminUserDetailModal({
                   {user.built_in_admin && <span className="admin-badge purple">主管理员</span>}
                   {user.is_anonymous && <span className="admin-badge sand">匿名</span>}
                   {user.disabled && <span className="admin-badge danger">已禁用</span>}
+                  <UserTagBadges tags={user.custom_tags} />
                 </div>
               </div>
             </div>
@@ -730,6 +735,10 @@ export function AdminUserDetailModal({
             <div>
               <span>最近登录</span>
               <strong>{formatShortDate(user.last_login_at)}</strong>
+            </div>
+            <div>
+              <span>登录 IP</span>
+              <strong className="admin-mono" title={userActivity.latestLoginIp || undefined}>{userActivity.latestLoginIp || '—'}</strong>
             </div>
             <div>
               <span>总预览时长</span>
@@ -845,15 +854,61 @@ export function AdminUserDetailModal({
                   </div>
                 </form>
 
+                <AdminUserTags key={user.uid} user={user} tags={userTags} onChanged={onTagsChanged || (() => onRefresh(false))} />
+
                 <div className="aum-card">
                   <div className="aum-card-head">
                     <h4>
                       <Key size={16} weight="duotone" />
                       密码与登录方式
                     </h4>
-                    <span className={`admin-badge ${user.password?.has_password ? 'sage' : 'sand'}`}>
-                      {user.password?.has_password ? '已设置密码' : '未设置密码'}
+                    <span className={`admin-badge ${emailLoginEnabled ? 'sage' : 'sand'}`}>
+                      {emailLoginEnabled ? '邮箱登录已开启' : '未开启邮箱登录'}
                     </span>
+                  </div>
+
+                  <div className="aum-email-login-row">
+                    <div>
+                      <div className="aum-email-login-title">
+                        <strong>普通邮箱登录</strong>
+                        <span className={`admin-badge ${emailLoginEnabled ? 'sage' : 'sand'}`}>
+                          {emailLoginEnabled ? '已开启' : '未开启'}
+                        </span>
+                      </div>
+                      <p>
+                        {user.is_anonymous
+                          ? '匿名访客无邮箱，无法开启普通邮箱登录。'
+                          : emailLoginEnabled
+                            ? hasOtherProvider
+                              ? '已开启，该用户可使用绑定邮箱和密码登录；关闭后将仅保留其他已绑定方式。'
+                              : '当前账号仅绑定了邮箱密码登录，无法关闭。'
+                            : user.email
+                              ? '未开启；开启并设置 6 位以上密码后，该用户可直接使用邮箱和密码登录。'
+                              : '该用户尚未绑定邮箱，请先在上方保存邮箱后再开启。'}
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      role="switch"
+                      className="aum-switch"
+                      aria-label="普通邮箱登录"
+                      checked={emailLoginEnabled}
+                      disabled={
+                        busyAction === 'password-del' ||
+                        busyAction === 'password-set' ||
+                        user.is_anonymous ||
+                        (!emailLoginEnabled && !user.email) ||
+                        (emailLoginEnabled && !hasOtherProvider)
+                      }
+                      title={
+                        emailLoginEnabled && !hasOtherProvider
+                          ? '该账号仅绑定了邮箱密码登录，无法关闭'
+                          : !emailLoginEnabled && !user.email
+                            ? '请先绑定邮箱'
+                            : undefined
+                      }
+                      onChange={handleToggleEmailLogin}
+                    />
                   </div>
 
                   <p className="aum-muted-note">
@@ -864,26 +919,27 @@ export function AdminUserDetailModal({
 
                   <form className="aum-password-row" onSubmit={handleSetPassword}>
                     <input
+                      ref={passwordInputRef}
                       type="password"
                       value={newPassword}
                       minLength={6}
                       maxLength={128}
                       autoComplete="new-password"
-                      placeholder="输入 6 位以上新密码，直接为用户设置或重置密码"
+                      placeholder={emailLoginEnabled ? '输入 6 位以上新密码，直接为用户重置密码' : '输入 6 位以上新密码，开启普通邮箱登录'}
                       onChange={e => setNewPassword(e.target.value)}
                     />
                     <button
                       type="submit"
                       className="admin-btn compact"
-                      disabled={!newPassword || newPassword.length < 6 || busyAction === 'password-set'}
+                      disabled={!newPassword || newPassword.length < 6 || busyAction === 'password-set' || (!emailLoginEnabled && !user.email)}
                     >
-                      {busyAction === 'password-set' ? '更新中…' : user.password?.has_password ? '重置密码' : '设置密码'}
+                      {busyAction === 'password-set' ? '更新中…' : emailLoginEnabled ? '重置密码' : '开启并设置密码'}
                     </button>
-                    {user.password?.has_password && (
+                    {emailLoginEnabled && hasOtherProvider && (
                       <button
                         type="button"
                         className="admin-btn compact danger"
-                        title="删除密码（按住 Shift 点击可直接删除）"
+                        title="关闭普通邮箱登录并删除密码（按住 Shift 点击可直接关闭）"
                         disabled={busyAction === 'password-del'}
                         onClick={event => {
                           if (event.shiftKey) {
@@ -894,14 +950,14 @@ export function AdminUserDetailModal({
                         }}
                       >
                         <Trash size={13} />
-                        删除密码
+                        关闭邮箱登录
                       </button>
                     )}
                   </form>
 
                   {confirmDeletePassword && (
                     <div className="aum-inline-confirm">
-                      <span>确认删除该用户的登录密码？删除后将无法再通过邮箱密码方式登录。</span>
+                      <span>确认关闭该用户的普通邮箱登录？关闭后将移除密码，仅保留其他已绑定方式登录。</span>
                       <div className="admin-chip-row">
                         <button type="button" className="admin-btn compact" onClick={() => setConfirmDeletePassword(false)}>
                           取消
@@ -912,7 +968,7 @@ export function AdminUserDetailModal({
                           disabled={busyAction === 'password-del'}
                           onClick={handleDeletePassword}
                         >
-                          {busyAction === 'password-del' ? '删除中…' : '确认删除密码'}
+                          {busyAction === 'password-del' ? '关闭中…' : '确认关闭'}
                         </button>
                       </div>
                     </div>
@@ -1050,29 +1106,6 @@ export function AdminUserDetailModal({
                 <div className="aum-card">
                   <div className="aum-card-head">
                     <h4>
-                      <Clock size={16} weight="duotone" />
-                      Firebase 认证会话概况
-                    </h4>
-                  </div>
-                  <div className="aum-kpi-strip">
-                    <div>
-                      <span>注册时间</span>
-                      <strong>{formatDateTime(user.created_at)}</strong>
-                    </div>
-                    <div>
-                      <span>最近登录</span>
-                      <strong>{formatDateTime(user.last_login_at)}</strong>
-                    </div>
-                    <div>
-                      <span>最近令牌刷新</span>
-                      <strong>{formatDateTime(user.last_refresh_at)}</strong>
-                    </div>
-                  </div>
-                </div>
-
-                <div className="aum-card">
-                  <div className="aum-card-head">
-                    <h4>
                       <ClockCounterClockwise size={16} weight="duotone" />
                       登录历史记录（{userActivity.logins.length}）
                     </h4>
@@ -1094,7 +1127,11 @@ export function AdminUserDetailModal({
                               {idx === 0 && <span className="admin-badge sage">最近一次</span>}
                               <strong>{formatDateTime(item.at)}</strong>
                             </div>
-                            <small>{item.device || '未知设备 / 浏览器'}</small>
+                            <small>
+                              {item.device || '未知设备 / 浏览器'}
+                              {' · '}
+                              <span className="admin-mono">IP {item.ip || '未记录'}</span>
+                            </small>
                           </div>
                           <button
                             type="button"
@@ -1309,340 +1346,22 @@ export function AdminUserDetailModal({
 
                 {(scoreFilter === 'all' || scoreFilter === 'jobs' || scoreFilter === 'drafts') && (
                   <div className="aum-card">
-                    {activeJobGroup ? (
-                      <div className="aum-job-detail">
-                        <div className="aum-detail-topbar">
-                          <button
-                            type="button"
-                            className="admin-btn compact"
-                            onClick={() => {
-                              setSelectedJobGroupKey('');
-                              setSelectedRunId('');
-                              setConfirmDeleteJobId('');
-                            }}
-                          >
-                            <ArrowLeft size={14} />
-                            返回制作列表
-                          </button>
-
-                          <div className="aum-detail-title">
-                            <strong>{activeJobGroup.primary.title}</strong>
-                            {activeJobGroup.primary.artist && <small>{activeJobGroup.primary.artist}</small>}
-                          </div>
-
-                          <div className="admin-chip-row">
-                            {activeJobGroup.runs.find(r => r.songHash)?.songHash && (
-                              <button
-                                type="button"
-                                className="admin-btn compact"
-                                onClick={() => navigateAndClose(activeJobGroup.runs.find(r => r.songHash).songHash)}
-                              >
-                                <ArrowSquareOut size={13} />
-                                歌曲页
-                              </button>
-                            )}
-                            <button
-                              type="button"
-                              className="admin-btn primary compact"
-                              onClick={() => navigateAndClose(`workbench?job=${encodeURIComponent(selectedRunId || activeJobGroup.primary.jobId)}`)}
-                            >
-                              打开工作台
-                              <ArrowRight size={13} />
-                            </button>
-                          </div>
-                        </div>
-
-                        <div className="aum-run-tabs" role="tablist" aria-label="选择任务与模型版本">
-                          {activeJobGroup.runs.map(run => {
-                            const active = run.jobId === selectedRunId;
-                            return (
-                              <button
-                                key={run.jobId}
-                                type="button"
-                                role="tab"
-                                aria-selected={active}
-                                className={`aum-run-tab ${active ? 'is-active' : ''}`}
-                                onClick={() => {
-                                  setSelectedRunId(run.jobId);
-                                  setConfirmDeleteJobId('');
-                                }}
-                              >
-                                <span className={`aum-run-dot state-${run.state}`} aria-hidden="true" />
-                                <span>{run.meta || run.jobId}</span>
-                                <StateBadge state={run.state} />
-                              </button>
-                            );
-                          })}
-                        </div>
-
-                        {(() => {
-                          const currentRun = activeJobGroup.runs.find(r => r.jobId === selectedRunId) || activeJobGroup.primary;
-                          const jobInfo = runDetail?.job;
-                          const embRuns = runDetail?.embellishments || [];
-                          return (
-                            <div className="aum-detail-body">
-                              <div className="aum-detail-actions-bar">
-                                <div className="admin-chip-row">
-                                  <span className="admin-mono">任务 ID: {currentRun.jobId}</span>
-                                  <span className={`admin-badge ${currentRun.published ? 'sage' : 'sand'}`}>
-                                    {currentRun.published ? '已发布到曲库' : '未发布'}
-                                  </span>
-                                  <StateBadge state={currentRun.state} />
-                                </div>
-                                <button
-                                  type="button"
-                                  className="admin-btn compact danger"
-                                  title="删除此任务（按住 Shift 点击可直接删除）"
-                                  disabled={['running', 'queued'].includes(currentRun.state) || busyAction === `del-job:${currentRun.jobId}`}
-                                  onClick={event => {
-                                    if (event.shiftKey) {
-                                      void handleDeleteJob(currentRun.jobId);
-                                      return;
-                                    }
-                                    setConfirmDeleteJobId(confirmDeleteJobId === currentRun.jobId ? '' : currentRun.jobId);
-                                  }}
-                                >
-                                  <Trash size={13} />
-                                  删除任务
-                                </button>
-                              </div>
-
-                              {confirmDeleteJobId === currentRun.jobId && (
-                                <div className="aum-inline-confirm">
-                                  <span>确认删除工作台任务「{currentRun.title}」（{currentRun.jobId}）及本地产物文件？</span>
-                                  <div className="admin-chip-row">
-                                    <button type="button" className="admin-btn compact" onClick={() => setConfirmDeleteJobId('')}>
-                                      取消
-                                    </button>
-                                    <button
-                                      type="button"
-                                      className="admin-btn compact danger"
-                                      disabled={busyAction === `del-job:${currentRun.jobId}`}
-                                      onClick={() => handleDeleteJob(currentRun.jobId)}
-                                    >
-                                      {busyAction === `del-job:${currentRun.jobId}` ? '删除中…' : '确认删除'}
-                                    </button>
-                                  </div>
-                                </div>
-                              )}
-
-                              {runDetailLoading && <p className="aum-muted-note">正在加载任务与加花模型详情…</p>}
-                              {runDetailError && (
-                                <div className="aum-feedback is-error" style={{ margin: 0 }}>
-                                  <Warning size={15} weight="fill" />
-                                  <span>{runDetailError}</span>
-                                </div>
-                              )}
-
-                              {jobInfo && (
-                                <>
-                                  <div className="aum-detail-facts">
-                                    <div>
-                                      <span>转录模型</span>
-                                      <strong>
-                                        {jobInfo.transcriber_label}
-                                        {jobInfo.dettato_input_label ? ` · ${jobInfo.dettato_input_label}` : ''}
-                                      </strong>
-                                    </div>
-                                    <div>
-                                      <span>加花模型</span>
-                                      <strong>{jobInfo.arranger_label || '—'}</strong>
-                                    </div>
-                                    <div>
-                                      <span>执行设备</span>
-                                      <strong>{jobInfo.remote_device || jobInfo.device_label || '—'}</strong>
-                                    </div>
-                                    <div>
-                                      <span>处理耗时</span>
-                                      <strong>{jobInfo.elapsed_seconds != null ? `${jobInfo.elapsed_seconds} 秒` : '—'}</strong>
-                                    </div>
-                                    <div>
-                                      <span>乐理信息</span>
-                                      <strong>
-                                        {[
-                                          jobInfo.analysis?.bpm ? `${Math.round(jobInfo.analysis.bpm)} BPM` : '',
-                                          jobInfo.analysis?.key,
-                                          jobInfo.check?.capo ? `Capo ${jobInfo.check.capo}` : '',
-                                        ]
-                                          .filter(Boolean)
-                                          .join(' · ') || '—'}
-                                      </strong>
-                                    </div>
-                                    <div>
-                                      <span>音符与谱面</span>
-                                      <strong>
-                                        音符 {jobInfo.analysis?.raw_notes ?? '—'} · 事件 {jobInfo.check?.events ?? '—'} · 告警{' '}
-                                        {jobInfo.check?.problems_count ?? 0}
-                                      </strong>
-                                    </div>
-                                  </div>
-
-                                  {jobInfo.error && (
-                                    <div className="aum-inline-confirm is-strong">
-                                      <strong>失败原因</strong>
-                                      <p>{jobInfo.error}</p>
-                                    </div>
-                                  )}
-
-                                  {jobInfo.steps?.length > 0 && (
-                                    <div className="aum-detail-section">
-                                      <h5>处理步骤</h5>
-                                      <div className="aum-steps-grid">
-                                        {jobInfo.steps.map(step => (
-                                          <div key={step.id} className="aum-step-item">
-                                            <span>{step.label}</span>
-                                            <StateBadge state={step.state} />
-                                          </div>
-                                        ))}
-                                      </div>
-                                    </div>
-                                  )}
-
-                                  <div className="aum-detail-section">
-                                    <h5>
-                                      <Sparkle size={14} weight="duotone" />
-                                      加花模型详情（{embRuns.length}）
-                                    </h5>
-                                    {embRuns.length ? (
-                                      <div className="aum-emb-list">
-                                        {embRuns.map(emb => (
-                                          <div key={emb.id} className="aum-emb-card">
-                                            <div className="aum-emb-head">
-                                              <div className="admin-chip-row">
-                                                <span className="admin-badge purple">{emb.model_label}</span>
-                                                <span className="admin-badge sand">版本：{emb.variant}</span>
-                                                <span className="admin-badge orange">
-                                                  保留 {emb.kept_count}/{emb.candidate_count ?? '—'}
-                                                  {emb.keep_ratio != null ? ` (${Math.round(emb.keep_ratio * 100)}%)` : ''}
-                                                </span>
-                                              </div>
-                                              {emb.usage?.total_tokens > 0 && (
-                                                <span className="admin-mono">
-                                                  {emb.usage.total_tokens.toLocaleString('zh-CN')} tokens（输入 {emb.usage.prompt_tokens} / 输出{' '}
-                                                  {emb.usage.completion_tokens}）
-                                                </span>
-                                              )}
-                                            </div>
-                                            {emb.summary && <p className="aum-emb-summary">{emb.summary}</p>}
-                                            {emb.error && <p className="aum-emb-err">错误：{emb.error}</p>}
-                                            {emb.sections?.length > 0 && (
-                                              <ul className="aum-emb-sections">
-                                                {emb.sections.map((sec, idx) => (
-                                                  <li key={idx}>
-                                                    <b>
-                                                      第 {sec.bars?.[0]}–{sec.bars?.[1]} 小节
-                                                    </b>
-                                                    <span>{sec.note}</span>
-                                                  </li>
-                                                ))}
-                                              </ul>
-                                            )}
-                                          </div>
-                                        ))}
-                                      </div>
-                                    ) : (
-                                      <p className="aum-muted-note">该任务暂无加花模型运行记录。</p>
-                                    )}
-                                  </div>
-
-                                  {runDetail?.log && (
-                                    <details className="aum-log-details">
-                                      <summary>
-                                        <TerminalWindow size={14} />
-                                        查看运行日志（最近 120 行）
-                                      </summary>
-                                      <pre className="aum-log-pre">{runDetail.log}</pre>
-                                    </details>
-                                  )}
-                                </>
-                              )}
-                            </div>
-                          );
-                        })()}
-                      </div>
-                    ) : (
-                      <>
-                        <div className="aum-card-head">
-                          <h4>
-                            <Waveform size={16} weight="duotone" />
-                            {scoreFilter === 'drafts'
-                              ? `未发布的工作台制作（${groupedJobCards.filter(g => !g.published).length} 首 · ${unifiedScores.drafts.length} 项任务）`
-                              : `工作台制作任务（${groupedJobCards.length} 首 · ${unifiedScores.jobs.length} 项任务）`}
-                          </h4>
-                        </div>
-                        {(() => {
-                          const visibleGroups =
-                            scoreFilter === 'drafts' ? groupedJobCards.filter(g => !g.published) : groupedJobCards;
-                          if (!visibleGroups.length) {
-                            return <p className="aum-muted-note">暂无符合条件的工作台制作记录。</p>;
-                          }
-                          return (
-                            <div className="aum-score-grid">
-                              {visibleGroups.map(group => {
-                                const { primary, runs, published, latestTime, groupKey } = group;
-                                return (
-                                  <article
-                                    key={groupKey}
-                                    className="aum-score-card"
-                                    role="button"
-                                    tabIndex={0}
-                                    aria-label={`查看《${primary.title}》任务与加花模型详情`}
-                                    onClick={() => {
-                                      setSelectedJobGroupKey(groupKey);
-                                      setSelectedRunId(primary.jobId);
-                                      setConfirmDeleteJobId('');
-                                    }}
-                                    onKeyDown={event => {
-                                      if (event.key === 'Enter' || event.key === ' ') {
-                                        event.preventDefault();
-                                        setSelectedJobGroupKey(groupKey);
-                                        setSelectedRunId(primary.jobId);
-                                        setConfirmDeleteJobId('');
-                                      }
-                                    }}
-                                  >
-                                    <div className="aum-score-cover">
-                                      <Thumb src={primary.cover} FallbackIcon={Waveform} className="aum-score-cover-img" />
-                                      <div className="aum-score-badges">
-                                        <span className={`aum-cover-pill ${published ? 'is-pub' : ''}`}>
-                                          {published ? '已发布' : '未发布'}
-                                        </span>
-                                        {runs.length > 1 ? (
-                                          <span className="aum-cover-pill is-count">{runs.length} 个任务</span>
-                                        ) : (
-                                          <StateBadge state={primary.state} />
-                                        )}
-                                      </div>
-                                    </div>
-                                    <div className="aum-score-body">
-                                      <strong title={primary.title}>{primary.title}</strong>
-                                      <small title={primary.artist || '未知歌手'}>{primary.artist || '未知歌手'}</small>
-                                    </div>
-                                    <div className="aum-score-foot">
-                                      <span className="aum-score-time">
-                                        <Clock size={12} />
-                                        {formatShortDate(latestTime)}
-                                      </span>
-                                      <button
-                                        type="button"
-                                        className="aum-score-action"
-                                        onClick={event => {
-                                          event.stopPropagation();
-                                          navigateAndClose(primary.navHash);
-                                        }}
-                                      >
-                                        打开工作台
-                                        <ArrowRight size={13} weight="bold" />
-                                      </button>
-                                    </div>
-                                  </article>
-                                );
-                              })}
-                            </div>
-                          );
-                        })()}
-                      </>
-                    )}
+                    <AdminJobRuns
+                      groups={scoreFilter === 'drafts' ? groupedJobCards.filter(g => !g.published) : groupedJobCards}
+                      title={
+                        scoreFilter === 'drafts'
+                          ? `未发布的工作台制作（${groupedJobCards.filter(g => !g.published).length} 首 · ${unifiedScores.drafts.length} 项任务）`
+                          : `工作台制作任务（${groupedJobCards.length} 首 · ${unifiedScores.jobs.length} 项任务）`
+                      }
+                      fullJobMap={fullJobMap}
+                      StateBadge={StateBadge}
+                      Thumb={Thumb}
+                      busyAction={busyAction}
+                      onCopy={onCopy}
+                      onNavigate={navigateAndClose}
+                      onDeleteJob={handleDeleteJob}
+                      onPublished={() => void onRefresh?.()}
+                    />
                   </div>
                 )}
 

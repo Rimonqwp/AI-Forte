@@ -5,11 +5,12 @@ import json
 import re
 import unicodedata
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 from sqlalchemy import func, select
@@ -18,6 +19,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from . import content_schema as s
 
+OFFICIAL_AI_TAG = '官方 AI 乐谱'
 CATEGORIES = {'乐谱选择', '练习方法', '学歌指导', '指法技巧', '演奏分享',
               '钢琴演奏', '吉他弹唱', '尤克里里', '翻唱', '合奏', '比赛作品', '学习交流'}
 
@@ -31,8 +33,11 @@ def now():
 
 
 def insert_once(db, table, values):
-    insert = pg_insert if db.dialect.name == 'postgresql' else sqlite_insert
-    db.execute(insert(table).values(**values).on_conflict_do_nothing())
+    db.execute(upsert(db, table).values(**values).on_conflict_do_nothing())
+
+
+def upsert(db, table):
+    return (pg_insert if db.dialect.name == 'postgresql' else sqlite_insert)(table)
 
 
 def seed_catalog(engine):
@@ -100,6 +105,14 @@ class Toggle(CleanBody):
     active: bool = Field(strict=True)
 
 
+class PracticeOpening(CleanBody):
+    event_id: str = Field(pattern=r'^[a-f0-9]{32}$')
+
+
+class RatingWrite(CleanBody):
+    value: int | None = Field(ge=1, le=5, strict=True)
+
+
 OPEN_STRINGS = {1: 64, 2: 59, 3: 55, 4: 50, 5: 45, 6: 40}
 HARMONICS = {12: 12, 7: 19, 5: 24}
 LANGUAGES = {'华语', '粤语', '英语', '日语', '韩语', '其他'}
@@ -161,7 +174,7 @@ class SourceMeta(CleanBody):
 
 
 class ArrangementMeta(CleanBody):
-    subtitle: str = Field(min_length=2, max_length=40)
+    subtitle: str = Field(min_length=2, max_length=60)
     description: str = Field(default='', max_length=120)
     level: int = Field(ge=1, le=5)
     key: str = Field(min_length=1, max_length=12)
@@ -171,13 +184,18 @@ class ScoreEvent(BaseModel):
     model_config = ConfigDict(extra='forbid')
     step: int = Field(ge=0, le=20000)
     string: int = Field(ge=1, le=6)
-    fret: int = Field(ge=0, le=15)
+    fret: int = Field(ge=0, le=24)
     pitch: int = Field(ge=28, le=100)
     role: Literal['melody', 'bass', 'fill', 'ornament']
     steps: int = Field(ge=1, le=512)
     source: str | None = Field(default=None, max_length=40)
     tech: Literal['hammer', 'pull', 'slide', 'harmonic'] | None = None
     vibrato: bool = False
+    # Chord strokes from the arranger and notes corrected by hand on the workbench.
+    strum: Literal['down', 'up'] | None = None
+    strum_order: int | None = Field(default=None, ge=0, le=5)
+    strum_steps: float | None = Field(default=None, gt=0, le=4)
+    manual: bool = False
 
 
 class ScoreBody(BaseModel):
@@ -206,6 +224,107 @@ class ScoreBody(BaseModel):
         return self
 
 
+class PianoNote(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    step: int = Field(ge=0, le=20000)
+    steps: int = Field(ge=1, le=512)
+    pitch: int = Field(ge=21, le=108)
+    hand: Literal['L', 'R']
+    role: Literal['melody', 'bass', 'inner', 'accompaniment']
+    velocity: int = Field(ge=1, le=127)
+    source: str | None = Field(default=None, max_length=40)
+
+
+class PianoPedal(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    step: int = Field(ge=0, le=20000)
+    steps: int = Field(ge=1, le=20000)
+
+
+class PianoSpot(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    step: int = Field(ge=0, le=20000)
+
+
+class PianoDynamic(PianoSpot):
+    mark: Literal['pp', 'p', 'mp', 'mf', 'f', 'ff']
+
+
+class PianoSpan(PianoSpot):
+    steps: int = Field(ge=1, le=20000)
+
+
+class PianoHairpin(PianoSpan):
+    kind: Literal['crescendo', 'diminuendo']
+
+
+class PianoHandSpot(PianoSpot):
+    hand: Literal['L', 'R']
+
+
+class PianoGrace(PianoHandSpot):
+    into: int = Field(ge=21, le=108)
+    pitches: list[Annotated[int, Field(ge=21, le=108)]] = Field(min_length=1, max_length=8)
+    kind: Literal['grace', 'slide']
+
+
+class PianoText(PianoSpot):
+    text: Literal['rit.', 'a tempo']
+
+
+class PianoStretch(PianoSpan):
+    seconds: float = Field(ge=0, le=10)
+
+
+class PianoExpression(BaseModel):
+    """How a level is played: loudness, small notes, stops and the time they take."""
+    model_config = ConfigDict(extra='forbid')
+    dynamics: list[PianoDynamic] = Field(default_factory=list, max_length=400)
+    hairpins: list[PianoHairpin] = Field(default_factory=list, max_length=200)
+    graces: list[PianoGrace] = Field(default_factory=list, max_length=400)
+    rolls: list[PianoHandSpot] = Field(default_factory=list, max_length=400)
+    fermatas: list[PianoHandSpot] = Field(default_factory=list, max_length=200)
+    stops: list[PianoSpan] = Field(default_factory=list, max_length=200)
+    texts: list[PianoText] = Field(default_factory=list, max_length=200)
+    stretches: list[PianoStretch] = Field(default_factory=list, max_length=800)
+
+
+class PianoScoreBody(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    format: Literal['piano-score-v1']
+    mode: Literal['solo', 'original']
+    bpm: float = Field(ge=40, le=240)
+    step_seconds: float = Field(gt=0, le=1)
+    t0: float = Field(ge=-30, le=30)
+    bars: int = Field(ge=1, le=400)
+    fifths: int = Field(ge=-7, le=7)
+    chords: list[str] = Field(max_length=800)
+    beats: list[float] = Field(default_factory=list, max_length=1601)
+    pedals: list[PianoPedal] = Field(default_factory=list, max_length=6000)
+    notes: list[PianoNote] = Field(min_length=1, max_length=9000)
+    level_id: Literal['easy', 'medium', 'hard'] | None = None
+    expression: PianoExpression | None = None
+
+    @model_validator(mode='after')
+    def consistent(self):
+        if abs(self.step_seconds-60/self.bpm/4) > 1e-6:
+            raise ValueError('速度与网格不一致')
+        if any(len(name) > 8 for name in self.chords):
+            raise ValueError('和弦名称无效')
+        if any(not a < b for a, b in zip(self.beats, self.beats[1:])):
+            raise ValueError('拍点顺序无效')
+        if any(x.step+x.steps > self.bars*16 for x in [*self.notes, *self.pedals]):
+            raise ValueError('音符超出小节范围')
+        return self
+
+
+# How a published score shows up in the catalogue: instrument, kind, sheet, search words and its usual description.
+KINDS = {
+    'guitar-tab-v1': ('吉他', '吉他谱', 'workbench-tab', '吉他谱 六线谱 指弹 乐谱', '由 MuScriptor 转录、经可弹性检查的指弹六线谱。'),
+    'piano-score-v1': ('钢琴', '钢琴谱', 'workbench-piano', '钢琴谱 五线谱 双手 乐谱', '由 MuScriptor 和 Transkun 转录、经可弹性检查的双手钢琴谱。'),
+}
+
+
 class ModelCredits(CleanBody):
     transcription: str = Field(min_length=1, max_length=60)
     arrangement: str = Field(min_length=1, max_length=60)
@@ -215,7 +334,7 @@ class WorkbenchPublish(CleanBody):
     song: SongMeta
     source: SourceMeta
     arrangement: ArrangementMeta
-    score: ScoreBody
+    score: ScoreBody | PianoScoreBody = Field(discriminator='format')
     models: ModelCredits
     cover: str | None = Field(default=None, max_length=COVER_BYTES*4//3+8)
     _cover_bytes: bytes = PrivateAttr(b'')
@@ -242,6 +361,92 @@ def cover_path(song_id):
 
 def public_source(row):
     return {key: value for key, value in dict(row).items() if key not in ('song_id', 'published_by')}
+
+
+def publisher_name(uid, name):
+    return name.strip()[:100] if name and name.strip() not in ('', '音乐同学') else '谱友 ' + sha256(uid.encode()).hexdigest()[:8]
+
+
+def public_versions(db, song_id=None, user=None):
+    query = select(s.arrangements, s.scores.c.uid.label('publisher_uid')).outerjoin(s.scores,
+        (s.scores.c.song_id == s.arrangements.c.song_id) & (s.scores.c.arrangement_id == s.arrangements.c.id))
+    if song_id is not None:
+        query = query.where(s.arrangements.c.song_id == song_id)
+    member_uid = user['uid'] if user and user.get('firebase', {}).get('sign_in_provider') != 'anonymous' else None
+    versions = []
+    for record in db.execute(query.order_by(s.arrangements.c.song_id, s.arrangements.c.id)).mappings():
+        version = dict(record)
+        uid = version.pop('publisher_uid')
+        version['owned'] = bool(uid and uid == member_uid)
+        if uid:
+            version['publisherName'] = publisher_name(uid, version['author'])
+        versions.append(version)
+    return versions
+
+
+def total_practice():
+    counts = s.practice_counts.c
+    return select(func.coalesce(func.sum(counts.count), 0)).where(counts.song_id == s.songs.c.id).scalar_subquery()
+
+
+def rating_query(table):
+    return select(func.avg(table.c.value).label('rating'), func.count().label('n'))
+
+
+def rating_fields(rating, count):
+    return {'rating': round(float(rating), 2) if count else None, 'ratingCount': count}
+
+
+def attach_metrics(db, songs, versions=None):
+    if not songs:
+        return
+    ids = [song['id'] for song in songs]
+    counts = s.practice_counts.c
+    totals, by_version = {}, {}
+    for song_id, version_id, count in db.execute(select(counts.song_id, counts.arrangement_id, counts.count).where(counts.song_id.in_(ids))):
+        totals[song_id] = totals.get(song_id, 0) + count
+        by_version[song_id, version_id] = count
+    song_ratings = s.song_ratings
+    averages = {song_id: (rating, count) for rating, count, song_id in db.execute(
+        rating_query(song_ratings).add_columns(song_ratings.c.song_id).where(song_ratings.c.song_id.in_(ids)).group_by(song_ratings.c.song_id))}
+    for song in songs:
+        song['totalPracticeCount'] = totals.get(song['id'], 0)
+        song.update(rating_fields(*averages.get(song['id'], (None, 0))))
+    if versions is None:
+        return
+    ratings = s.arrangement_ratings
+    averages = {(song_id, version_id): (rating, count) for rating, count, song_id, version_id in db.execute(
+        rating_query(ratings).add_columns(ratings.c.song_id, ratings.c.arrangement_id)
+        .where(ratings.c.song_id.in_(ids)).group_by(ratings.c.song_id, ratings.c.arrangement_id))}
+    for version in versions:
+        key = (version['song_id'], version['id'])
+        version['practiceCount'] = by_version.get(key, 0)
+        version.update(rating_fields(*averages.get(key, (None, 0))))
+
+
+def require_arrangement(db, song_id, version_id):
+    row = db.scalar(select(s.arrangements.c.id).where(s.arrangements.c.song_id == song_id, s.arrangements.c.id == version_id))
+    if row is None:
+        raise HTTPException(404, '乐谱版本不存在或已删除。')
+
+
+def rating_target(db, song_id, version_id):
+    if version_id is None:
+        require_row(db, s.songs, song_id)
+        return s.song_ratings, {'song_id': song_id}
+    require_arrangement(db, song_id, version_id)
+    return s.arrangement_ratings, {'song_id': song_id, 'arrangement_id': version_id}
+
+
+def target_filters(table, fields):
+    return [table.c[key] == value for key, value in fields.items()]
+
+
+def rating_result(db, table, target, uid=None):
+    filters = target_filters(table, target)
+    own_rating = func.max(table.c.value).filter(table.c.uid == uid).label('my_rating')
+    rating, count, mine = db.execute(rating_query(table).add_columns(own_rating).where(*filters)).one()
+    return dict(rating_fields(rating, count), myRating=mine)
 
 
 def create_router(identity):
@@ -277,17 +482,13 @@ def create_router(identity):
     def catalog(request: Request, user=Depends(optional_identity)):
         with request.app.state.engine.connect() as db:
             songs = [dict(row) for row in db.execute(select(s.songs).order_by(s.songs.c.position, s.songs.c.id)).mappings()]
-            versions = [dict(row) for row in db.execute(select(s.arrangements).order_by(s.arrangements.c.song_id, s.arrangements.c.id)).mappings()]
+            versions = public_versions(db, user=user)
             sources = {row['song_id']: public_source(row) for row in db.execute(select(s.song_sources)).mappings()}
-            owned_scores = set()
-            if user and user.get('firebase', {}).get('sign_in_provider') != 'anonymous':
-                owned_scores = set(db.execute(select(s.scores.c.song_id, s.scores.c.arrangement_id).where(s.scores.c.uid == user['uid'])).all())
+            attach_metrics(db, songs, versions)
         for song in songs:
             song.pop('search_text', None)
             if song['id'] in sources:
                 song['source'] = sources[song['id']]
-        for version in versions:
-            version['owned'] = (version['song_id'], version['id']) in owned_scores
         return {'songs': songs, 'versions': versions}
 
     @router.get('/songs')
@@ -300,30 +501,66 @@ def create_router(identity):
         if type != '全部':
             query = query.where(select(s.arrangements.c.id).where(s.arrangements.c.song_id == s.songs.c.id,
                 (s.arrangements.c.type == type) | (s.arrangements.c.instrument + '谱' == type)).exists())
-        popularity = select(func.count()).select_from(s.posts).where(s.posts.c.song_id == s.songs.c.id).scalar_subquery()
         order = {'难度从低到高': s.songs.c.level.asc(), '难度从高到低': s.songs.c.level.desc(),
                  '最新上传': s.songs.c.position.desc(), '综合推荐': s.songs.c.position.asc(),
-                 '最热门': popularity.desc()}
+                 '最热门': total_practice().desc()}
         if sort not in order:
             raise HTTPException(422, '排序方式无效。')
         with request.app.state.engine.connect() as db:
             total = db.scalar(select(func.count()).select_from(query.subquery()))
             items = [dict(row) for row in db.execute(query.order_by(order[sort], s.songs.c.id).limit(limit).offset(offset)).mappings()]
+            attach_metrics(db, items)
         for item in items:
             item.pop('search_text', None)
         return {'items': items, 'total': total, 'offset': offset, 'limit': limit}
 
     @router.get('/songs/{song_id}')
-    def song_detail(song_id: str, request: Request):
+    def song_detail(song_id: str, request: Request, user=Depends(optional_identity)):
         with request.app.state.engine.connect() as db:
             song = require_row(db, s.songs, song_id)
             song.pop('search_text', None)
-            versions = [dict(row) for row in db.execute(select(s.arrangements).where(s.arrangements.c.song_id == song_id)).mappings()]
+            versions = public_versions(db, song_id, user)
+            attach_metrics(db, [song], versions)
             count = db.scalar(select(func.count()).select_from(s.posts).where(s.posts.c.song_id == song_id))
             source = db.execute(select(s.song_sources).where(s.song_sources.c.song_id == song_id)).mappings().first()
         if source:
             song['source'] = public_source(source)
         return {'song': song, 'versions': versions, 'discussionCount': count}
+
+    @router.post('/songs/{song_id}/versions/{version_id}/practice')
+    def record_practice(song_id: str, version_id: str, body: PracticeOpening, request: Request):
+        target = {'song_id': song_id, 'arrangement_id': version_id}
+        events, counts = s.practice_events, s.practice_counts
+        with request.app.state.engine.begin() as db:
+            require_arrangement(db, song_id, version_id)
+            recorded = db.scalar(upsert(db, events).values(**target, event_id=body.event_id)
+                .on_conflict_do_nothing().returning(events.c.event_id))
+            if recorded:
+                db.execute(upsert(db, counts).values(**target, count=1).on_conflict_do_update(
+                    index_elements=[counts.c.song_id, counts.c.arrangement_id], set_={'count': counts.c.count + 1}))
+            version_count = func.max(counts.c.count).filter(counts.c.arrangement_id == version_id)
+            song_count, practice_count = db.execute(select(func.sum(counts.c.count), version_count)
+                .where(counts.c.song_id == song_id)).one()
+        return {'practiceCount': practice_count, 'totalPracticeCount': song_count}
+
+    @router.get('/songs/{song_id}/rating')
+    def read_rating(song_id: str, request: Request, version_id: str | None = None, user=Depends(optional_identity)):
+        uid = user['uid'] if user and user.get('firebase', {}).get('sign_in_provider') != 'anonymous' else None
+        with request.app.state.engine.connect() as db:
+            table, target = rating_target(db, song_id, version_id)
+            return rating_result(db, table, target, uid)
+
+    @router.put('/songs/{song_id}/rating')
+    def write_rating(song_id: str, body: RatingWrite, request: Request, version_id: str | None = None, user=Depends(member)):
+        with request.app.state.engine.begin() as db:
+            table, target = rating_target(db, song_id, version_id)
+            voter = dict(target, uid=user['uid'])
+            if body.value is None:
+                db.execute(table.delete().where(*target_filters(table, voter)))
+            else:
+                db.execute(upsert(db, table).values(**voter, value=body.value).on_conflict_do_update(
+                    index_elements=list(table.primary_key.columns), set_={'value': body.value}))
+            return rating_result(db, table, target, user['uid'])
 
     @router.post('/workbench/publish', status_code=201)
     def publish_workbench(body: WorkbenchPublish, request: Request, user=Depends(member)):
@@ -333,23 +570,25 @@ def create_router(identity):
         song_id = ('up-' if upload else 'yt-')+body.source.video_id
         arrangement_id = 'ws-'+uuid4().hex[:12]
         created = now()
-        name = author(user)
+        name = publisher_name(user['uid'], user.get('name'))
         meta, source = body.song, body.source
+        instrument, kind, sheet, words, usual = KINDS[body.score.format]
+        song_tags = [OFFICIAL_AI_TAG, *[tag for tag in meta.tags if tag != OFFICIAL_AI_TAG]][:8]
         with request.app.state.engine.begin() as db:
             if upload and db.scalar(select(s.songs.c.id).where(s.songs.c.id == song_id)) is None:
                 wanted = (normalize(meta.title), normalize(meta.artist))
                 song_id = next((row.id for row in db.execute(select(s.songs.c.id, s.songs.c.title, s.songs.c.artist))
                                 if (normalize(row.title), normalize(row.artist)) == wanted), song_id)
-            existing = db.execute(select(s.songs.c.id, s.songs.c.search_text).where(s.songs.c.id == song_id).with_for_update()).first()
+            existing = db.execute(select(s.songs.c.id, s.songs.c.search_text, s.songs.c.tags, s.songs.c.types).where(s.songs.c.id == song_id).with_for_update()).first()
             if existing is None:
                 position = (db.scalar(select(func.max(s.songs.c.position))) or 0)+1
                 db.execute(s.songs.insert().values(
-                    id=song_id, title=meta.title, artist=meta.artist, instrument='吉他', level=body.arrangement.level,
-                    key=body.arrangement.key, bpm=round(body.score.bpm), cover=cover_path(song_id) if upload else source.thumbnail, date=None, badge='新上架',
-                    color='purple', style=meta.style, language=meta.language, tags=meta.tags, types=['吉他谱'],
+                    id=song_id, title=meta.title, artist=meta.artist, instrument=instrument, level=body.arrangement.level,
+                    key=body.arrangement.key, bpm=round(body.score.bpm), cover=cover_path(song_id) if upload else source.thumbnail, date=None, badge=OFFICIAL_AI_TAG,
+                    color='purple', style=meta.style, language=meta.language, tags=song_tags, types=[kind],
                     home=False, demo=False, position=position,
-                    search_text=normalize(' '.join([meta.title, meta.artist, '吉他', meta.lyricist, meta.composer, source.channel,
-                                                    name, *meta.tags, '吉他谱 六线谱 指弹 乐谱']))))
+                    search_text=normalize(' '.join([meta.title, meta.artist, instrument, meta.lyricist, meta.composer, source.channel,
+                                                    name, *song_tags, words]))))
                 if upload:
                     db.execute(s.song_covers.insert().values(song_id=song_id, content_type='image/jpeg', body=body._cover_bytes, created_at=created))
                 db.execute(s.song_sources.insert().values(
@@ -358,16 +597,26 @@ def create_router(identity):
                     channel=source.channel, channel_url=source.channel_url, duration_seconds=source.duration,
                     upload_date=source.upload_date, thumbnail=source.thumbnail, lyricist=meta.lyricist,
                     composer=meta.composer, published_by=user['uid'], published_by_name=name, created_at=created))
-            elif normalize(name) not in existing.search_text:
-                # Arrangers can add versions; the song entry itself keeps its first publisher's details,
-                # but the new arranger's name still becomes searchable.
-                db.execute(s.songs.update().where(s.songs.c.id == song_id).values(
-                    search_text=s.songs.c.search_text+normalize(' '+name)))
+            else:
+                updates = {}
+                existing_tags = list(existing.tags or [])
+                if OFFICIAL_AI_TAG not in existing_tags:
+                    updates['tags'] = [OFFICIAL_AI_TAG, *existing_tags][:8]
+                if kind not in (existing.types or []):
+                    updates['types'] = [*(existing.types or []), kind]
+                next_search = existing.search_text or ''
+                for extra in (name, OFFICIAL_AI_TAG, *((instrument, *words.split()) if 'types' in updates else ())):
+                    if normalize(extra) not in next_search:
+                        next_search += normalize(' ' + extra)
+                if next_search != (existing.search_text or ''):
+                    updates['search_text'] = next_search
+                if updates:
+                    db.execute(s.songs.update().where(s.songs.c.id == song_id).values(**updates))
             db.execute(s.arrangements.insert().values(
                 song_id=song_id, id=arrangement_id, performanceId='original', author=name, avatar='acous',
-                instrument='吉他', type='吉他谱', key=body.arrangement.key, subtitle=body.arrangement.subtitle,
-                badge='新上架', description=body.arrangement.description or '由 MuScriptor 转录、经可弹性检查的指弹六线谱。',
-                sheet='workbench-tab', level=body.arrangement.level, certified=False, authorLevel=None, demo=False,
+                instrument=instrument, type=kind, key=body.arrangement.key, subtitle=body.arrangement.subtitle,
+                badge=OFFICIAL_AI_TAG, description=body.arrangement.description or usual,
+                sheet=sheet, level=body.arrangement.level, certified=False, authorLevel=None, demo=False,
                 created_at=created))
             db.execute(s.scores.insert().values(
                 song_id=song_id, arrangement_id=arrangement_id, format=body.score.format,

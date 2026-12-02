@@ -1,0 +1,34 @@
+/* Grand-staff piano scores: notation drawn by abcjs, bars and the playhead laid over it. */
+.piano-sheet { --piano-ink: #35231c; }
+.piano-row.tab-row { position: relative; display: block; padding: 18px 0; }
+.piano-notation { position: relative !important; color: var(--piano-ink); pointer-events: none; z-index: 1; }
+.piano-notation svg { display: block; overflow: visible; }
+.piano-rows { gap: 4px; }
+.piano-sheet .piano-bar.tab-bar { position: absolute; top: 0; bottom: 0; height: auto; border: 0; border-radius: 8px; z-index: 0; }
+.piano-chord { position: absolute; top: 2px; z-index: 1; color: #a2536a; font-size: 12px; font-weight: 700; line-height: 18px; white-space: nowrap; pointer-events: none; }
+.piano-bar .tab-bar-number { top: auto; bottom: 2px; }
+.piano-cursor.tab-cursor { top: 18px; bottom: 18px; z-index: 2; pointer-events: none; }
+.piano-credit { margin: 8px 2px 0; color: var(--muted); font-size: 11px; }
+.piano-credit a { color: inherit; text-decoration: underline; }
+.piano-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
+.piano-modes button { display: inline-flex; align-items: center; gap: 6px; }
+.piano-modes .wb-note { margin: 0; }
+.piano-level { min-width: 118px; }
+.piano-levels-note { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin: -2px 0 14px; }
+.piano-levels-note .wb-note { margin: 0; }
+.piano-levels-note b { margin-right: 8px; }
+.piano-levels-note button { display: inline-flex; align-items: center; flex-shrink: 0; gap: 5px; padding: 5px 12px; font-size: 12px; }
+@media (max-width: 640px) { .piano-levels-note { flex-direction: column; gap: 8px; } }
+.tab-practice .piano-credit { flex-shrink: 0; }
+[data-theme=dark] .piano-sheet { --piano-ink: #f3e3d3; }
+[data-theme=dark] .piano-rows { color-scheme: dark; scrollbar-color: #6b5548 transparent; }
+[data-theme=dark] .piano-chord { color: #e3a1bb; }
+
+/* Preview on the song page: the first bars. */
+.detail-piano-preview { display: block; width: 100%; padding: 0 6px; pointer-events: none; color: #35231c; }
+.detail-piano-preview svg { display: block; width: 100%; height: auto; }
+[data-theme=dark] .detail-piano-preview { color: #f3e3d3; }
+
+@media print {
+  .tab-practice .piano-rows { overflow: visible; border: 0; padding: 0; }
+}

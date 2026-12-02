@@ -20,11 +20,21 @@ from pathlib import Path
 
 import requests
 
+from . import settings
+
 ROOT = Path(__file__).resolve().parents[1]
 ANNOUNCE = Path(os.environ.get('WORKBENCH_GPU_FILE', ROOT/'.runtime'/'gpu-worker.json'))
 LABEL = 'RTX 4060 Ti'
-LABELS = {'gpu': LABEL, 'cloud': '云 GPU', 'gcp': 'Google Cloud GPU'}  # gcp: workbench/cloud_run.py
-TARGETS = tuple(LABELS)
+BUILTIN_LABELS = {'gpu': LABEL, 'cloud': '云 GPU', 'gcp': 'Google Cloud GPU'}  # gcp: workbench/cloud_run.py
+
+
+def _labels():
+    """Built-in remote targets plus the GPUs an administrator added in the console (settings.py)."""
+    return {**BUILTIN_LABELS, **{d['id']: d.get('label') or d['id'] for d in settings.custom_devices()}}
+
+
+LABELS = settings.Live(_labels)
+TARGETS = LABELS  # `target in TARGETS` and iteration both follow the current settings.
 
 
 class RemoteError(RuntimeError):
@@ -36,6 +46,13 @@ def config(target='gpu'):
     if target == 'gcp':
         from . import cloud_run
         return cloud_run.config()
+    custom = settings.device(target) if target not in BUILTIN_LABELS else None
+    if custom and custom.get('kind') == 'worker':
+        secret = settings.env_value(custom.get('token_env') or '')
+        return {'urls': [custom['url'].rstrip('/')], 'token': secret} if custom.get('url') and secret else None
+    if custom and custom.get('kind') == 'ssh':
+        index = 40+[d['id'] for d in settings.custom_devices()].index(target)
+        return {'tunnels': [tunnel_for(custom['ssh'], index, custom.get('ssh_key') or None, custom.get('home') or None)]}
     if target == 'cloud':
         specs = [s.strip() for s in os.environ.get('WORKBENCH_CLOUD_SSH', '').split(',') if s.strip()]
         return {'tunnels': [tunnel_for(spec, i) for i, spec in enumerate(specs)]} if specs else None
@@ -123,12 +140,13 @@ class Tunnel:
 _tunnels = {}
 
 
-def tunnel_for(spec, index=0):
+def tunnel_for(spec, index=0, key=None, home=None):
     """One tunnel per server, each on its own local port, so a job's saved url names its server."""
     port = int(os.environ.get('WORKBENCH_CLOUD_PORT', 18011))+index
-    if (spec, port) not in _tunnels:
-        _tunnels[spec, port] = Tunnel(spec, os.environ.get('WORKBENCH_CLOUD_KEY'), port, home=os.environ.get('WORKBENCH_CLOUD_HOME'))
-    return _tunnels[spec, port]
+    key, home = key or os.environ.get('WORKBENCH_CLOUD_KEY'), home or os.environ.get('WORKBENCH_CLOUD_HOME')
+    if (spec, port, key, home) not in _tunnels:
+        _tunnels[spec, port, key, home] = Tunnel(spec, key, port, home=home)
+    return _tunnels[spec, port, key, home]
 
 
 atexit.register(lambda: [t.close() for t in _tunnels.values()])
@@ -208,12 +226,14 @@ def probe(target):
         from . import cloud_run
         return cloud_run.probe()
     cfg = config(target)
-    label = LABELS[target]
+    label = LABELS.get(target, target)
     if not cfg and target == 'cloud':
         return {'available': False, 'configured': False, 'detail': '未设置：在 .env 写 WORKBENCH_CLOUD_SSH=用户@主机:端口'}
+    if not cfg and target not in BUILTIN_LABELS:
+        return {'available': False, 'configured': False, 'detail': '未设置令牌：请在管理员控制台填写这台显卡的转录服务令牌'}
     if not cfg:
         return {'available': False, 'configured': False, 'detail': '未设置：在那台电脑上运行 scripts/start_gpu_worker.bat'}
-    if target == 'cloud':
+    if 'tunnels' in cfg:
         failures = []
         for tunnel in cfg['tunnels']:
             found = probe_tunnel(tunnel, label)
@@ -250,19 +270,28 @@ def probe_tunnel(tunnel, label):
         return {'available': False, 'configured': True, 'detail': detail}
 
 
-_cache = {t: {'at': 0., 'value': None, 'checking': False} for t in TARGETS}
+_cache = {}
 _lock = threading.Lock()
-_probing = {t: threading.Lock() for t in TARGETS}
+_probing = {}
+
+
+def _entry(target):
+    """Call with _lock held. Targets come and go with the console settings, so entries are made on first use."""
+    _probing.setdefault(target, threading.Lock())
+    return _cache.setdefault(target, {'at': 0., 'value': None, 'checking': False})
 
 
 def refresh(target):
-    with _probing[target]:
+    with _lock:
+        _entry(target)
+        probing = _probing[target]
+    with probing:
         try:
             value = probe(target)
         except Exception as exc:  # e.g. no ssh binary; never leave the check hanging.
             value = {'available': False, 'configured': True, 'detail': f'检测失败：{type(exc).__name__}'}
         with _lock:
-            _cache[target].update(at=time.time(), value=value, checking=False)
+            _entry(target).update(at=time.time(), value=value, checking=False)
         return value
 
 
@@ -270,7 +299,7 @@ def find(target='gpu', max_age=5., wait=True):
     """{'available', 'client', 'device', 'detail'}, cached briefly. wait=False never blocks: it returns the
     last answer and checks again in the background (the SSH connection can take seconds)."""
     with _lock:
-        entry = _cache[target]
+        entry = _entry(target)
         if entry['value'] is not None and time.time()-entry['at'] < max_age:
             return entry['value']
         if not wait:

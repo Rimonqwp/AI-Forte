@@ -122,3 +122,75 @@ def test_post_reply_quote_reactions_ownership_and_cascades(client, content_datab
     with content_database.connect() as db:
         for table in (s.comments, s.post_likes, s.comment_likes, s.bookmarks):
             assert db.scalar(select(func.count()).select_from(table)) == 0
+
+
+def test_workbench_publish_accepts_workbench_scores(client):
+    """Strummed chords, hand-corrected high frets and the generated version subtitle all pass validation."""
+    from sql_service.content import WorkbenchPublish
+    note = {'step': 0, 'string': 1, 'fret': 0, 'pitch': 66, 'role': 'melody', 'steps': 4, 'source': None, 'tech': None, 'vibrato': False}
+    body = {
+        'song': {'title': '至少還有你', 'artist': '林憶蓮', 'lyricist': '林夕', 'composer': 'Davy Chan', 'language': '华语', 'style': '流行', 'tags': ['指弹']},
+        'source': {'video_id': 'pQlAWZLOpgo', 'video_title': '至少還有你', 'channel': 'Timeless Music', 'channel_url': '',
+                   'duration': 279, 'upload_date': '2015-11-17', 'thumbnail': 'https://i.ytimg.com/vi/pQlAWZLOpgo/hqdefault.jpg'},
+        'arrangement': {'subtitle': 'Dettato · 分离精修（高精度） 指弹版（Gemini 4 Carbon加花）', 'description': '', 'level': 4, 'key': 'E'},
+        'score': {'format': 'guitar-tab-v1', 'capo': 2, 'bpm': 60, 'step_seconds': 0.25, 't0': 0, 'bars': 2, 'chords': ['E', 'A'],
+                  'beats': [0, 1], 'lyrics': [], 'events': [
+                      note,
+                      dict(note, step=16, string=2, fret=0, pitch=61, strum='down', strum_order=1, strum_steps=0.12),
+                      dict(note, step=20, fret=17, pitch=83, manual=True)]},
+        'models': {'transcription': 'dettato', 'arrangement': 'gemini'},
+    }
+    parsed = WorkbenchPublish.model_validate(body)
+    assert parsed.score.events[1].strum == 'down' and parsed.score.events[2].manual
+    response = client.post(BASE + '/workbench/publish', headers=ALICE, json=body)
+    assert response.status_code == 201, response.text
+    song_id = response.json()['song_id']
+    version = client.get(BASE + f'/songs/{song_id}', headers=BOB).json()['versions'][0]
+    assert version['publisherName'] == '小雨' and not version['owned']
+    assert not ({'uid', 'publisher_uid'} & version.keys())
+
+
+def test_practice_openings_share_real_totals_and_deduplicate_retries(client, content_database):
+    from concurrent.futures import ThreadPoolExecutor
+
+    first = BASE + '/songs/sunny/versions/piano-easy/practice'
+    second = BASE + '/songs/sunny/versions/guitar-sing/practice'
+    event_id = 'a' * 32
+    assert client.get(BASE + '/songs/sunny').json()['song']['totalPracticeCount'] == 0
+    assert client.post(first, json={'event_id': event_id}).json() == {'practiceCount': 1, 'totalPracticeCount': 1}
+    assert client.post(first, headers=GUEST, json={'event_id': event_id}).json()['practiceCount'] == 1
+    assert client.post(first, headers=ALICE, json={'event_id': 'b' * 32}).json()['practiceCount'] == 2
+    assert client.post(second, json={'event_id': 'c' * 32}).json() == {'practiceCount': 1, 'totalPracticeCount': 3}
+    assert client.post(second.replace('guitar-sing', 'missing'), json={'event_id': event_id}).status_code == 404
+    assert client.post(first, json={'event_id': 'bad'}).status_code == 422
+
+    count = 3
+    if content_database.dialect.name == 'postgresql':
+        ids = ['d' * 32, 'd' * 32, 'e' * 32, 'f' * 32]
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            responses = list(pool.map(lambda id: client.post(first, json={'event_id': id}), ids))
+        assert all(response.status_code == 200 for response in responses)
+        count += 3
+    catalog = client.get(BASE + '/catalog').json()
+    assert next(song for song in catalog['songs'] if song['id'] == 'sunny')['totalPracticeCount'] == count
+    assert next(version for version in catalog['versions'] if version['song_id'] == 'sunny' and version['id'] == 'piano-easy')['practiceCount'] == count - 1
+    assert client.get(BASE + '/songs', params={'sort': '最热门'}).json()['items'][0]['totalPracticeCount'] == count
+
+
+def test_song_and_version_ratings_use_separate_targets_and_one_vote_per_account(client):
+    song = BASE + '/songs/sunny/rating'
+    version = song + '?version_id=piano-easy'
+    assert client.get(song).json() == {'rating': None, 'ratingCount': 0, 'myRating': None}
+    assert client.put(song, json={'value': 4}).status_code == 401
+    assert client.put(song, headers=GUEST, json={'value': 4}).status_code == 403
+    assert client.put(song, headers=ALICE, json={'value': '5'}).status_code == 422
+    assert client.put(song, headers=ALICE, json={'value': 5}).json()['myRating'] == 5
+    assert client.put(song, headers=ALICE, json={'value': 4}).json()['ratingCount'] == 1
+    assert client.put(song, headers=BOB, json={'value': 3}).json() == {'rating': 3.5, 'ratingCount': 2, 'myRating': 3}
+    assert client.put(version, headers=ALICE, json={'value': 5}).json()['rating'] == 5
+    assert client.get(version, headers=BOB).json()['myRating'] is None
+    assert client.get(song + '?version_id=missing').status_code == 404
+    summary = client.get(BASE + '/songs/sunny').json()
+    assert summary['song']['rating'] == 3.5
+    assert next(item for item in summary['versions'] if item['id'] == 'piano-easy')['ratingCount'] == 1
+    assert client.put(version, headers=ALICE, json={'value': None}).json() == {'rating': None, 'ratingCount': 0, 'myRating': None}

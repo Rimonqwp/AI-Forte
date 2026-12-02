@@ -158,8 +158,9 @@ def _calibrate(grid, score_period, times, flux, tracking):
                            'changed_beats': int(np.sum(supported & (shift > .055)))}}
 
 
-def calibrate_grid(audio_path, analysis):
-    """Return score grid updates for strongly supported stable sections, else an empty dict."""
+def calibrate_grid(audio_path, analysis, *, allow_model=True):
+    """Return score grid updates for strongly supported stable sections, else an empty dict.
+    allow_model=False works from onset strength alone, without loading the beat model on this computer."""
     import soundfile as sf
 
     grid = np.asarray(analysis.get('beats', ()), dtype=float)
@@ -170,4 +171,4 @@ def calibrate_grid(audio_path, analysis):
     if len(wave) < 10*rate:
         return {}
     times, flux = _onsets(wave, rate)
-    return _calibrate(grid, 60/bpm, times, flux, _recording_beats(wave, rate))
+    return _calibrate(grid, 60/bpm, times, flux, _recording_beats(wave, rate) if allow_model else None)

@@ -102,7 +102,7 @@ In the practice version dialog, place Return to Search Results at the top left o
 
 Give the practice dialog exit controls a dedicated 52px toolbar in normal layout, with 12px of equal top and bottom padding around the 28px buttons. Vertically center both controls within it. The scrolling content begins immediately below the toolbar, with no additional top padding or gap.
 
-Song details use one continuous scroll: song information, arrangement versions, related discussions and similar songs all stay rendered in that order. Sidebar actions scroll to their sections without replacing content or changing the search URL. Use transparent active navigation with a thin outline and right-align all counts. Increase vertical breathing room around arrangement statistics; omit the separate View Score action and open the score preview from the card or its accessible title control instead.
+Song details use one continuous scroll: song information, arrangement versions, related discussions and similar songs all stay rendered in that order. Sidebar actions scroll to their sections without replacing content or changing the search URL. Use transparent active navigation with a thin outline and right-align all counts. Vertically align the practice count, rating and collection date using the same text size and line height. Increase vertical breathing room around arrangement statistics; omit the separate View Score action and open the score preview from the card or its accessible title control instead.
 
 Each arrangement card shows exactly two rows of the existing demonstration notation. Keep its description a concise single-line sentence with ellipsis on narrow cards, without the old multi-line minimum height.
 
@@ -310,6 +310,14 @@ Switching login and registration must slide only the email form horizontally: fo
 
 Use the existing CC0 Meta Nylon Guitar recordings for six-string tablature preview, including comparison playback. The user wants a real acoustic guitar sound. Preserve string-specific samples, calibrated pitch, capo, timing, strums and articulations; do not silently fall back to the old electronic oscillator tone. Loading must be cancellable and failures retryable.
 
+## Workbench connection errors
+
+If the workbench service is unreachable at the start of a new transcription, show a single site toast and return to AI transcription with the entered YouTube link prefilled. Keep errors about individual songs beside the source controls so users can correct them in place.
+
+## Workbench conversion instructions
+
+In the conversion summary, replace the Google Cloud billing and model data notices with short usage instructions for tracking conversion progress, comparing versions, listening by bar, and reviewing the score before publishing. Mention version comparison when both transcription models are selected. Omit the device description below the transcription device selector.
+
 ## Workbench sing-along accompaniment
 
 Keep 弹唱伴奏 in the tablature listening controls. Preserve the instrumental lead through the actual vocal entrance, including a mid-bar pickup. Use the song's harmony for strumming or fingerpicked chords during sung passages, and bring back the melody for instrumental breaks. Playback and the displayed frets must follow the same arrangement, capo and tracked beats.
@@ -325,3 +333,29 @@ The user explicitly removed all user-facing "示例", "演示", "示意", "原�
 ## Search results vertical placement
 
 Align the score search results panel vertically with the AI 识谱 and Workbench pages: keep `.library-home-hero` at `calc(var(--hero-intro-height) + 12px)` while `.hero-art-frame` continues painting the full `--classroom-art-height` artwork behind the upper edge of the results panel, and layer `.database-search` above the artwork (`position: relative; z-index: 1`) while keeping open search suggestions above it. This supersedes the earlier instruction to push search results below the full 480px hero artwork height.
+
+## Administrator route access
+
+Unauthenticated visitors and signed-in users without administrator permission must be redirected from `#admin` (including query variants) directly to the homepage. Do not show a login invitation or access-denied page on this route. Wait for signed-in users to finish server permission verification before allowing the console, and replace the denied history entry so Back does not reopen it.
+
+## Administrator module headings
+
+Keep administrator module headers concise: omit the descriptive subtitle below the module title across all console sections, including Overview. Retain the title, live metadata and action buttons.
+
+Keep the administrator topbar compact: use reduced vertical padding, a smaller module heading and tightly spaced metadata, vertically center desktop actions, and prevent sparse page content from stretching the topbar. Preserve wrapped mobile controls with comfortable button hit areas.
+
+## Administrator scrolling layout
+
+Keep the shared site header and administrator navigation stationary within the viewport. Only the right-hand administrator content region scrolls; on narrow screens keep the horizontal module navigation above that region. Size the layout from the actual header and dynamic viewport height, support native wheel, touch and keyboard scrolling, reset content scroll when switching modules, and restore normal document scrolling after leaving the administrator route.
+
+The administrator site-header background must reach the viewport right edge. Disable the document scrollbar gutter while the administrator layout is active, because its content scrolls internally; preserve the normal document gutter on other routes.
+
+## Custom administrator user tags
+
+Administrators can create shared named/color tags, rename or delete them, and assign or remove multiple tags in user account details. Persist the catalog and per-user assignments on the backend, show assigned tags in the user list and identity panel, and include tag names in user search. Tags are descriptive metadata: keep them separate from protected administrator roles and Firebase authentication claims.
+
+## Published AI score details
+
+Use the same catalog song title in search results, search suggestions, and song details. Show published AI versions as song title followed by AI 转译, with the verified publishing account and a label that credits the user for reviewing and publishing the transcription. Preview the first two bars of the actual tab on one row and scale the notation to the card width. Show the loaded notation on its own in a labeled button that opens the full score. In compact rows show the available transposition count. On cards show only the score key followed by an ellipsis when transposition is available. Keep the full list available when expanded. Put the source link on a themed button and keep the AI badge out of the song metadata tags.
+
+For practice counts, ratings, and favourites, follow `docs/classroom/score-statistics.md` from the repository root. Count each opening of a specific version once for both guests and signed-in users.

@@ -106,6 +106,8 @@
 .song-detail-mode .detail-side-nav>button.active{background:transparent;border-color:#ed9179}
 .song-detail-mode .detail-side-nav small{margin-left:0;justify-self:end;text-align:right;white-space:nowrap}
 .song-detail-mode .detail-version-stats{margin-top:8px;padding:6px 0}
+.song-detail-mode .detail-version-stats>.detail-score-rating{display:flex;line-height:inherit}
+.song-detail-mode .detail-version-stats>small{font-size:inherit}
 .song-detail-mode .detail-version-card{cursor:pointer}
 .detail-version-open{text-align:inherit;font:inherit;color:inherit;width:100%}
 .detail-version-open:focus-visible{outline:2px solid #ed9179;outline-offset:3px;border-radius:3px}

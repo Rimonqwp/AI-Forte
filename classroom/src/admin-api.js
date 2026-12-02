@@ -80,6 +80,22 @@ export async function deleteAdminUser(uid) {
   });
 }
 
+export const createAdminTag = body => adminRequest('/tags', { method: 'POST', body: JSON.stringify(body) });
+export const updateAdminTag = (id, body) => adminRequest(`/tags/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(body) });
+export const deleteAdminTag = id => adminRequest(`/tags/${encodeURIComponent(id)}`, { method: 'DELETE' });
+export const batchUpdateAdminUsers = body => adminRequest('/users/batch', { method: 'POST', body: JSON.stringify(body) });
+export const assignAdminUserTags = (uid, tagIds) => adminRequest(`/users/${encodeURIComponent(uid)}/tags`, { method: 'PUT', body: JSON.stringify({ tag_ids: tagIds }) });
+
+export async function deleteAdminUserLogins(uid, { at, provider } = {}) {
+  const params = new URLSearchParams();
+  if (at !== undefined && at !== null) params.set('at', String(at));
+  if (provider) params.set('provider', String(provider));
+  const qs = params.toString() ? `?${params.toString()}` : '';
+  return adminRequest(`/users/${encodeURIComponent(uid)}/logins${qs}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function deleteAdminJob(jobId) {
   return adminRequest(`/jobs/${encodeURIComponent(jobId)}`, {
     method: 'DELETE',
@@ -96,4 +112,25 @@ export async function cancelWorkbenchJob(jobId) {
     throw new Error(data?.detail || '取消任务失败。');
   }
   return data;
+}
+
+// Embellishment models and transcription devices offered on the AI transcription workbench.
+export async function fetchAdminSettings() {
+  return adminRequest('/settings');
+}
+
+export async function saveAdminModels(body) {
+  return adminRequest('/settings/models', { method: 'PUT', body: JSON.stringify(body) });
+}
+
+export async function saveAdminDevices(body) {
+  return adminRequest('/settings/devices', { method: 'PUT', body: JSON.stringify(body) });
+}
+
+export async function testAdminModel(modelId) {
+  return adminRequest(`/settings/models/${encodeURIComponent(modelId)}/test`, { method: 'POST' });
+}
+
+export async function testAdminDevice(deviceId) {
+  return adminRequest(`/settings/devices/${encodeURIComponent(deviceId)}/test`, { method: 'POST' });
 }

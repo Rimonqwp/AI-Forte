@@ -47,7 +47,6 @@
 .wb-setup .custom-select { width: 100%; }
 .wb-setup .custom-select-trigger { min-height: 40px; border-color: #ecd4c4; border-radius: 12px; background: #fffefb; }
 .wb-setup .custom-select-trigger:hover { border-color: #e2b8a1; }
-.wb-setup .wb-device-detail { margin-top: 6px; }
 .wb-setup .wb-label { font-size: 12px; color: #7d4636; }
 .wb-setup .wb-opt-sub { margin-top: 12px; }
 .wb-setup .wb-opt-sub > small, .wb-setup .wb-key small { font-size: 12px; line-height: 1.6; color: var(--muted); }
@@ -171,6 +170,14 @@
 .wb-pub-author .wb-author-avatar { width: 18px; height: 18px; }
 .wb-pub-submit { flex-shrink: 0; height: 36px; padding: 0 18px; font-size: 14px; }
 .wb-pub-submit:disabled { opacity: .55; cursor: not-allowed; }
+.wb-pub-submit.is-waiting { opacity: .72; }
+.wb-result.is-switching, .wb-main.is-switching { opacity: .55; pointer-events: none; transition: opacity .2s; }
+.wb-pub-check.is-required { color: #c4553f; font-weight: 700; }
+.wb-pub-check.is-required input { border-color: #ef7c67; box-shadow: 0 0 0 3px rgba(239, 124, 103, .18); }
+.wb-save-status { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 11.5px; color: #9a7464; white-space: nowrap; }
+.wb-save-status.is-saved { color: #6f9a4a; }
+.wb-save-status.is-error { color: #c4553f; }
+.wb-save-status button { height: auto; padding: 0 2px; border: 0; background: none; font: inherit; font-weight: 700; color: #c4553f; text-decoration: underline; cursor: pointer; }
 
 .wb-song-published { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-top: 4px; padding: 12px 12px 12px 14px; border: 1px solid #d5e5c4; border-radius: 16px; background: #eef6e6; }
 .wb-song-published > svg { flex-shrink: 0; color: #6f9a4a; }
@@ -209,6 +216,9 @@
 .wb-edit-author { display: flex; align-items: center; min-height: 40px; padding: 4px 12px; border: 1px dashed #e8c7b3; border-radius: 12px; background: #fdf3ea; font-size: 13px; color: #9a7464; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wb-edit-foot { position: sticky; bottom: 0; display: flex; justify-content: flex-end; gap: 10px; padding: 14px 22px 18px; background: linear-gradient(transparent, #fffcf7 30%); }
 .wb-edit-foot button { height: 38px; padding: 0 20px; }
+.wb-edit-foot { align-items: center; }
+.wb-edit-foot .wb-save-status { margin-right: auto; font-size: 12.5px; }
+.wb-edit-foot .wb-save-status button { height: auto; padding: 0 2px; }
 
 /* ---- 转换结果, compact: one stat strip, one row of processing tags, a slim 加花 strip and the bars to practise first ---- */
 .wb-visually-hidden { position: absolute !important; width: 1px !important; height: 1px !important; overflow: hidden !important; clip-path: inset(50%) !important; white-space: nowrap !important; }
@@ -354,6 +364,9 @@
 :root[data-theme=dark] .wb-edit-badge { background: linear-gradient(150deg, #4c2f27, #5d3528); color: #f3a493; }
 :root[data-theme=dark] .wb-edit-field > span { color: #f0d2bd; }
 :root[data-theme=dark] .wb-edit-field input, :root[data-theme=dark] .wb-edit-field textarea, :root[data-theme=dark] .wb-edit-field .custom-select-trigger, :root[data-theme=dark] .wb-edit-level { background: #2b2629; border-color: #5a4840; color: #ecd6c4; }
+:root[data-theme=dark] .wb-save-status { color: #c9a996; }
+:root[data-theme=dark] .wb-save-status.is-saved { color: #a7d484; }
+:root[data-theme=dark] .wb-pub-check.is-required { color: #f3a493; }
 :root[data-theme=dark] .wb-edit-author { background: #2b2629; border-color: #5a4840; color: #d4b8a6; }
 
 /* ---- Floating top song island when the source video card scrolls out of view ---- */
