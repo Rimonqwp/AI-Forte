@@ -8,18 +8,20 @@ Job folder, beside what every job has (jobs.py):
   transcription/piano/beats.json             the beats and bars it follows through free time (piano_beats.py)
   arrangement/piano/<solo|original>/         tab.json (piano-score-v1), check.json, MIDI files, MusicXML
     <easy|medium|hard>/                      the same files of each level, with its expression (piano_levels.py)
+    flow.json, flow_request.json             what did not flow in the score, what was mended, and who chose it
     levels.json, levels_request.json         who planned the levels and how; what was sent to the arranging model
 """
 import concurrent.futures
 import threading
 import time
 
-from . import jobs, lyrics, media, piano_arrange, piano_beats, piano_cloud, piano_export, piano_lead, piano_levels, piano_polish, piano_ring, piano_tune, piano_voice, remote
+from . import jobs, lyrics, media, piano_arrange, piano_beats, piano_cloud, piano_export, piano_flow, piano_lead, piano_levels, piano_polish, piano_ring, piano_smooth, piano_tune, piano_voice, remote
 from .analysis import analyse
 from .audio_grid import calibrate_grid
 
 STEPS = [('download', '获取视频音频'), ('model', '连接 Google Cloud'), ('transcribe', '云端转录与主唱分离'),
-         ('analyse', '估计节拍与调性'), ('arrange', '编配左右手'), ('check', '可弹性检查与导出'), ('levels', '难易度与听感优化')]
+         ('analyse', '估计节拍与调性'), ('arrange', '编配左右手'), ('flow', '流畅度检查'),
+         ('check', '可弹性检查与导出'), ('levels', '难易度与听感优化')]
 MODES = piano_arrange.MODES
 NAMES = {'muscriptor': 'MuScriptor', 'piano': 'Transkun', 'lead': '主唱分离', 'tune': 'SheetSage2', 'beats': 'SheetSage2 拍点'}
 PIANO = 'transcription/piano/piano.json'
@@ -273,6 +275,30 @@ class PianoPipeline(jobs.Pipeline):
             self.log('没有取得同步歌词：'+str(exc))
             return []
 
+    def do_flow(self, job):
+        """The scores are mended where they do not flow, before anything is made of them."""
+        model, key = job['options'].get('arranger') or 'rules', None
+        if model != 'rules':
+            key = self.runner.keys.get(self.id) or self.runner.relay_keys().get(model)
+        self.step('flow', 'running', .2, '对照录音检查' if model == 'rules' else f'对照录音检查，请 {model} 修补不流畅的地方')
+        with concurrent.futures.ThreadPoolExecutor(len(MODES)) as pool:
+            found = dict(zip(self.scores, pool.map(lambda mode: self.flow_of(mode, model, key), self.scores)))
+        key = None
+        error = next((about['error'] for about in found.values() if about and about['error']), None)
+        about = found[self.shown]
+        self.step('flow', 'warning' if error or not about else 'done', 1, error or (mended(about)+(f'，由 {model} 检查' if about['status'] == 'model' else '') if about else '没有做完，谱子保持原样'))
+
+    def flow_of(self, mode, model, key):
+        score, report = self.scores[mode]
+        try:
+            score, about = smooth(self.folder, mode, score, model, key)
+        except Exception as exc:
+            self.log(f'{MODES[mode]}：流畅度检查没有做完：{exc}')
+            return None
+        self.scores[mode] = score, dict(report, **piano_arrange.report_for(score, piano_arrange.check(score)))
+        self.log(f"{MODES[mode]}：{about['error'] or mended(about)}"+(f"（{about['summary']}）" if about['summary'] else ''))
+        return about
+
     def do_check(self, job):
         self.step('check', 'running', .2, '检查两只手并导出')
         composer = (job['video'].get('suggestion') or {}).get('composer') or ''
@@ -315,11 +341,40 @@ class PianoPipeline(jobs.Pipeline):
 
 
 LEVELS = {'none': '无', **piano_levels.LEVELS}
+MENDED = {'gap': '接上 {} 处断音', 'pedal': '补了 {} 个半小节的踏板', 'scatter': '合并 {} 个拆散的和弦', 'faint': '提亮 {} 个过轻的旋律音',
+          'balance': '调整 {} 段力度'}
 _making = threading.Lock()
 
 
+def mended(about):
+    """What the check of the flow did, in words."""
+    return '、'.join(MENDED[kind].format(count) for kind, count in about['done'].items()) or '没有需要修的地方'
+
+
+def recording_of(folder, score):
+    """(the recording's loudness, per bar as well), as far as it can be read."""
+    path = folder/'source'/'song.wav'
+    try:
+        return piano_flow.Recording(path, (jobs.read_json(folder/'transcription'/'notes.json') or {}).get('notes', ())), piano_levels.loudness(path, score)
+    except Exception:
+        return None, []  # The notes alone are judged then.
+
+
+def smooth(folder, mode, score, model, key):
+    """(the score, what was mended in it); what was asked and answered is kept beside the score."""
+    recording, loud = recording_of(folder, score)
+    score, about, request = piano_smooth.make(score, score.get('title') or '', model, key, recording, loud)
+    out = score_folder(folder, mode)
+    out.mkdir(parents=True, exist_ok=True)
+    if request:
+        jobs.write_json(out/'flow_request.json', request)
+    jobs.write_json(out/'flow.json', about)
+    return score, about
+
+
 def make_levels(folder, mode, model, key):
-    """Plan, build and save the levels of a finished score; also for jobs from before there were any."""
+    """Plan, build and save the levels of a finished score; also for jobs from before there were any. Such a score is
+    made to flow first."""
     out = score_folder(folder, mode)
     score = jobs.read_json(out/'tab.json')
     if not score:
@@ -327,11 +382,14 @@ def make_levels(folder, mode, model, key):
     info = jobs.read_json(folder/'source'/'info.json') or {}
     video = (jobs.read_json(folder/'job.json') or {}).get('video') or {}
     composer = ((video.get('suggestion') or info.get('suggestion') or {}).get('composer')) or ''
-    try:
-        loud = piano_levels.loudness(folder/'source'/'song.wav', score)
-    except Exception:
-        loud = []  # The plan then follows the notes alone.
-    about, made, request = piano_polish.make(score, score.get('title') or '', model, key, loud)
+    if jobs.read_json(out/'flow.json', {}).get('status') not in ('model', model):
+        score, _ = smooth(folder, mode, score, model, key)
+        with _making:
+            piano_export.export(out, score, composer)
+            jobs.write_json(out/'tab.json', score)
+            jobs.write_json(out/'check.json', dict(jobs.read_json(out/'check.json', {}), **piano_arrange.report_for(score, piano_arrange.check(score))))
+    recording, loud = recording_of(folder, score)
+    about, made, request = piano_polish.make(score, score.get('title') or '', model, key, loud, recording)
     with _making:
         piano_polish.save(out, made, composer)
         if request:
@@ -343,8 +401,10 @@ def make_levels(folder, mode, model, key):
 def levels_info(folder, mode):
     """What the difficulty selector needs: which levels are ready and who made them."""
     out = score_folder(folder, mode)
-    about = jobs.read_json(out/'levels.json', {})
-    return {'items': [{'id': level, 'label': label, 'ready': level == 'none' or (out/level/'tab.json').is_file()} for level, label in LEVELS.items()],
+    about, flow = jobs.read_json(out/'levels.json', {}), jobs.read_json(out/'flow.json')
+    return {'flow': {'text': (flow['error'] or '').rstrip('。') or mended(flow), 'summary': flow['summary'],
+                     'model': flow['model'] if flow['status'] == 'model' else None} if flow else None,
+            'items': [{'id': level, 'label': label, 'ready': level == 'none' or (out/level/'tab.json').is_file()} for level, label in LEVELS.items()],
             'status': about.get('status'), 'model': about.get('model'), 'error': about.get('error'), 'summary': (about.get('plan') or {}).get('summary', '')}
 
 

@@ -122,8 +122,10 @@ def between(low, high, scale):
     return [p for p in range(low+1, high) if p % 12 in scale]
 
 
-def candidates(score):
-    """Where the score could be played with more expression: [{id, kind, step, levels, ...}] in the order of the song."""
+def candidates(score, stops=None):
+    """Where the score could be played with more expression: [{id, kind, step, levels, ...}] in the order of the song.
+
+    stops: whether the recording falls silent between two times; without it every rest may become a stop."""
     g, scale, line, total = grid_of(score), scale_of(score), line_of(score), score['bars']*BAR
     found = collections.defaultdict(list)
     def seconds(a, b):
@@ -173,6 +175,8 @@ def candidates(score):
     kept = recorded_bars(score) if score['mode'] != 'original' else set()
 
     def holds(kind, c):
+        if kind == 'stop' and stops and not stops(g.time_of(c['step']), g.time_of(c['step']+c['steps'])):
+            return False
         if kind == 'stop' and score['mode'] == 'original':
             return not any(p['step'] < c['step']+c['steps'] and p['step']+p['steps'] > c['step'] for p in score['pedals'])
         return kind not in ('stop', 'fermata', 'ritardando') or c['weight'] >= 100 or c['step']//BAR not in kept

@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 
-from . import embellish, piano_arrange, piano_export, piano_levels
+from . import embellish, piano_arrange, piano_export, piano_flow, piano_levels
 
 SYSTEM = (Path(__file__).parent/'prompts'/'piano_polish.txt').read_text(encoding='utf-8').strip()
 BAR = piano_levels.BAR
@@ -121,9 +121,9 @@ def request_plan(key, title, score, found, loud, model):
     return plan, payload, {k: usage[k] for k in ('prompt_tokens', 'completion_tokens', 'total_tokens') if isinstance(usage.get(k), int)}
 
 
-def make(score, title, model, key, loud=()):
+def make(score, title, model, key, loud=(), recording=None):
     """(what was decided and by whom, {level: (score, report)}, the request or None). A failing model falls back to rules."""
-    found = piano_levels.candidates(score)
+    found = piano_levels.candidates(score, recording.stops if recording else None)
     about = {'model': model, 'status': 'rules', 'error': None, 'usage': {}}
     plan = request = None
     if model != 'rules':
@@ -138,8 +138,10 @@ def make(score, title, model, key, loud=()):
             except PolishError as exc:
                 about.update(status='failed', error=str(exc), answer=getattr(exc, 'answer', '')[:8000])
     plan = plan or piano_levels.rule_plan(score, found, loud)
-    made = {level: piano_levels.make_level(score, level, plan, found) for level in piano_levels.LEVELS}
-    about.update(plan=plan, candidates=found)
+    made, mended = {}, {}
+    for level in piano_levels.LEVELS:
+        made[level], mended[level] = piano_flow.settled(*piano_levels.make_level(score, level, plan, found), recording)
+    about.update(plan=plan, candidates=found, mended=mended)
     return about, made, request
 
 
