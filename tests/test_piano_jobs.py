@@ -217,6 +217,20 @@ def test_the_api_makes_piano_scores_on_google_cloud_only(api, cloud):
         assert getattr(client, method)(f'/api/workbench/jobs/{job_id}/{path}').status_code == 409, path
 
 
+def test_both_scores_of_one_song_are_remembered_as_published(api, cloud):
+    client, store = api
+    job_id = client.post('/api/workbench/jobs', json={'url': VIDEO['url'], 'instrument': 'piano'}).json()['id']
+    finish(store, job_id)
+    for mode in ('solo', 'original'):
+        sent = client.post(f'/api/workbench/jobs/{job_id}/published',
+                           json={'song_id': 's', 'arrangement_id': f'a-{mode}', 'piano_mode': mode})
+        assert sent.status_code == 200, sent.text
+    job = store.get(job_id)
+    assert job['published'] == {'song_id': 's', 'arrangement_id': 'a-original'}
+    assert {mode: entry['arrangement_id'] for mode, entry in job['piano_published'].items()} == {
+        'solo': 'a-solo', 'original': 'a-original'}
+
+
 def test_the_api_reports_google_cloud_being_unavailable(api, monkeypatch):
     client, _ = api
     def gone(max_age=0):

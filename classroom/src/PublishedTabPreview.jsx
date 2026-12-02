@@ -1,6 +1,7 @@
 import React from 'react';
 import { CaretDown } from '@phosphor-icons/react';
 import { tabKeys, usePublishedTab } from './published-tab.js';
+import { PianoPreview } from './PianoPreview.jsx';
 
 const strings = ['e', 'B', 'G', 'D', 'A', 'E'];
 const stepsPerBar = 16;
@@ -22,17 +23,18 @@ export function VersionKeys({songId, version}) {
   </details>;
 }
 
-export function PublishedTabPreview({songId, versionId, onOpen}) {
+export function PublishedTabPreview({songId, versionId, piano = false, onOpen}) {
   const {score, error} = usePublishedTab(songId, versionId);
   const tab = score?.body;
   const bars = Array.from({length: Math.min(tab?.bars || 0, previewBarLimit)}, () => []);
   for (const event of tab?.events || []) {
     bars[Math.floor(event.step / stepsPerBar)]?.push(event);
   }
-  const action = '打开完整六线谱';
+  const kind = piano ? '钢琴谱' : '六线谱';
+  const action = `打开完整${kind}`;
   const loading = !tab && !error;
-  return <button type="button" className="detail-tab-preview" onClick={onOpen} aria-label={loading ? `正在加载六线谱，${action}` : action}>
-    {bars.length ? <span className="detail-tab-preview-body" aria-hidden="true">
+  return <button type="button" className="detail-tab-preview" onClick={onOpen} aria-label={loading ? `正在加载${kind}，${action}` : action}>
+    {piano && tab ? <PianoPreview score={tab} bars={previewBarLimit}/> : bars.length ? <span className="detail-tab-preview-body" aria-hidden="true">
       <span className="detail-tab-strings">{strings.map((name, index) => <span key={index}>{name}</span>)}</span>
       <span className="detail-tab-bars">
         {bars.map((events, bar) => <span className="detail-tab-bar" key={bar}>
@@ -44,6 +46,6 @@ export function PublishedTabPreview({songId, versionId, onOpen}) {
           </span>)}
         </span>)}
       </span>
-    </span> : <span className="detail-tab-status">{loading ? '正在加载六线谱' : action}</span>}
+    </span> : <span className="detail-tab-status">{loading ? `正在加载${kind}` : action}</span>}
   </button>;
 }

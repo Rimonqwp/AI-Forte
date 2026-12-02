@@ -1,23 +1,28 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowsOut, Clock, FloppyDisk, GameController, Guitar, Heart, Microphone, Minus, Moon, MusicNote, MusicNotes, Pause, Play, Plus, Printer, ShareNetwork, Stop, Sun, Warning } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowsOut, Clock, FloppyDisk, GameController, Guitar, Heart, Microphone, Minus, Moon, MusicNote, MusicNotes, Pause, PianoKeys, Play, Plus, Printer, ShareNetwork, Stop, Sun, Warning } from '@phosphor-icons/react';
 import { useMotionSurface } from './Motion.jsx';
 import { useCloudState } from './useCloudState.js';
 import { TabSheet } from './TabSheet.jsx';
+import { PianoSheet, printPiano } from './PianoSheet.jsx';
+import { MODE_LABEL } from './piano-abc.js';
 import { PracticeMetronome, PracticeSelect } from './PracticeControls.jsx';
-import { archiveVersionTitle, tabKeys, transposePublishedTab, usePublishedTab } from './published-tab.js';
+import { archiveVersionTitle, isPublishedPiano, tabKeys, transposePublishedTab, usePublishedTab } from './published-tab.js';
 import { useAccount } from './account-context.js';
 import { useTrackPracticeTime } from './favorites-store.js';
 import './score-practice.css';
 import './tab-practice.css';
 
+const HANDS = {RL: '双手', R: '右手', L: '左手'};
 const seconds = value => `${String(Math.floor((value || 0) / 60)).padStart(2, '0')}:${String(Math.floor((value || 0) % 60)).padStart(2, '0')}`;
 
-// Practice view for a workbench arrangement: real six-string tab inside the unified practice workspace.
+// Practice view for a workbench arrangement: real six-string tab or a two-hand piano score inside the unified practice workspace.
 export default function TabPractice({song, version, onClose, dialogRef}) {
   const motion = useMotionSurface('practice');
   const { user } = useAccount();
   useTrackPracticeTime(user?.uid, song.id);
   const {score, error} = usePublishedTab(song.id, version.id);
+  const piano = isPublishedPiano(version);
+  const notation = piano ? '双手五线谱' : '六线谱';
   const [offset, setOffset] = useState(0);
   const keys = useMemo(() => tabKeys(version.key, score?.body), [version.key, score]);
   const selectedKey = keys.find(option => option.offset === offset) || keys[0];
@@ -83,7 +88,7 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
 
   useEffect(() => () => { clearTimeout(noticeTimer.current); metroContext.current?.close(); }, []);
   useEffect(() => { dialogRef.current?.focus({preventScroll: true}); }, [dialogRef]);
-  useEffect(() => { const previous = document.title; document.title = `${song.title} · 六线谱练习`; return () => { document.title = previous; }; }, [song.title]);
+  useEffect(() => { const previous = document.title; document.title = `${song.title} · ${notation}练习`; return () => { document.title = previous; }; }, [song.title, notation]);
 
   const toggleMetronome = async () => {
     try {
@@ -101,13 +106,13 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
   const handlePlaybackState = useCallback(state => setPlayback(state), []);
   const speedLabel = `${playback.rate.toFixed(playback.rate % 1 ? 2 : 1)}x`;
 
-  return <section {...motion} className={`score-practice practice-embedded tab-practice ${dark ? 'practice-dark' : ''}`} data-theme={dark ? 'dark' : undefined} role="region" aria-label={`${song.title}六线谱练习`} tabIndex={-1} ref={dialogRef}>
+  return <section {...motion} className={`score-practice practice-embedded tab-practice ${dark ? 'practice-dark' : ''}`} data-theme={dark ? 'dark' : undefined} role="region" aria-label={`${song.title}${notation}练习`} tabIndex={-1} ref={dialogRef}>
     <header className="practice-heading">
       <button className="practice-return" onClick={onClose}><ArrowLeft size={15}/>返回乐谱列表</button>
       <div className="practice-song-heading">
         <MusicNotes size={29} weight="duotone"/>
         <h1>《{song.title}》</h1>
-        <span className="practice-version-facts">吉他谱 · {selectedKey.key} 调</span>
+        <span className="practice-version-facts">{piano ? '钢琴谱' : '吉他谱'} · {selectedKey.key} 调</span>
         <span className="practice-arranger" title={`歌手：${song.artist} · 转译发布：${publisher}`}>
           <span className="practice-performer-credit">歌手：<strong>{song.artist}</strong></span>
           <span>转译发布：<strong>{publisher}</strong></span>
@@ -119,8 +124,10 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
       </div>
     </header>
     <div className="practice-toolbar">
-      <PracticeSelect id="notation" label="谱式" value="六线谱" icon={Guitar} dark={dark} openControl={openControl} setOpenControl={setOpenControl}
-        options={[{value: '六线谱', description: '吉他六线指法与和弦，支持真实吉他音色试听', onSelect: () => {}}]}/>
+      <PracticeSelect id="notation" label="谱式" value={notation} icon={piano ? PianoKeys : Guitar} dark={dark} openControl={openControl} setOpenControl={setOpenControl}
+        options={[{value: notation, description: piano ? '左右手大谱表，支持真实钢琴音色试听' : '吉他六线指法与和弦，支持真实吉他音色试听', onSelect: () => {}}]}/>
+      {piano && <PracticeSelect id="hands" label="试听" value={HANDS[playback.hands || 'RL']} icon={PianoKeys} dark={dark} openControl={openControl} setOpenControl={setOpenControl}
+        options={Object.entries(HANDS).map(([hands, value]) => ({value, description: hands === 'RL' ? '左右手一起播放' : '只播放这只手，另一只手自己弹', onSelect: () => tabControl.current?.setHands(hands)}))}/>}
       {keys.length > 1 && <PracticeSelect id="key" label="转调" value={`${selectedKey.key} 调`} icon={MusicNote} dark={dark} openControl={openControl} setOpenControl={setOpenControl}
         options={keys.map(option => ({
           value: `${option.key} 调`,
@@ -146,7 +153,7 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
       <button className="practice-theme" aria-pressed={dark} onClick={() => setDark(!dark)}>
         {dark ? <Sun size={16}/> : <Moon size={16} weight="fill"/>}{dark ? '日间模式' : '夜间模式'}
       </button>
-      <button onClick={() => window.print()}><Printer size={18}/>打印</button>
+      <button onClick={() => { if (!piano) window.print(); else if (tab && !printPiano(tab, song.title, song.artist)) tell('浏览器拦截了打印窗口，请允许弹出窗口后重试。'); }}><Printer size={18}/>打印</button>
     </div>
     <main className="practice-paper tab-practice-paper">
       <div className="practice-paper-tools">
@@ -166,7 +173,7 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
       <div className="practice-sheet-meta">
         <span>
           <MusicNote size={14} weight="fill"/> = {Math.round(score?.body?.bpm || bpm)}
-          {tab && <> · 变调夹 {tab.capo} 品 · {tab.bars} 小节</>}
+          {tab && <> · {piano ? MODE_LABEL[tab.mode] : `变调夹 ${tab.capo} 品`} · {tab.bars} 小节</>}
         </span>
         <span>
           转译发布：{publisher}
@@ -175,8 +182,9 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
         </span>
       </div>
       {error && <p className="tab-practice-error" role="alert"><Warning size={18}/>{error}</p>}
-      {!score && !error && <p role="status" className="tab-practice-loading">正在加载六线谱…</p>}
-      {tab && <TabSheet tab={tab} title={song.title} hideToolbar autoScroll={auto} followHighlight={mode === '跟弹练习'} zoom={zoom} controlRef={tabControl} onPlaybackState={handlePlaybackState}/>}
+      {!score && !error && <p role="status" className="tab-practice-loading">正在加载{notation}…</p>}
+      {tab && piano && <PianoSheet score={tab} title={song.title} artist={song.artist} hideToolbar autoScroll={auto} followHighlight={mode === '跟弹练习'} zoom={zoom} controlRef={tabControl} onPlaybackState={handlePlaybackState}/>}
+      {tab && !piano && <TabSheet tab={tab} title={song.title} hideToolbar autoScroll={auto} followHighlight={mode === '跟弹练习'} zoom={zoom} controlRef={tabControl} onPlaybackState={handlePlaybackState}/>}
     </main>
     <footer className="practice-player">
       <button className="practice-play" aria-label={playback.playing ? '暂停播放' : '开始播放'} disabled={!score || playback.pending} onClick={() => tabControl.current?.togglePlayback()}>
@@ -194,7 +202,7 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
       <PracticeSelect id="speed" label="播放速度" value={speedLabel} dark={dark} openControl={openControl} setOpenControl={setOpenControl} side="top"
         options={[.5, .75, 1, 1.25].map(value => ({value: `${value.toFixed(value % 1 ? 2 : 1)}x`, onSelect: () => tabControl.current?.setRate(value)}))}/>
       <PracticeMetronome bpm={bpm} onChange={setBpm} enabled={metro} onToggle={toggleMetronome} dark={dark} openControl={openControl} setOpenControl={setOpenControl}/>
-      <button className="practice-record" onClick={() => tell('录音评分尚未接入，当前可使用谱面和尼龙弦吉他音色试听。')}>
+      <button className="practice-record" onClick={() => tell('录音评分尚未接入，当前可使用谱面和' + (piano ? '钢琴' : '尼龙弦吉他') + '音色试听。')}>
         <Microphone size={24}/><span>录音评分</span><small>NEW</small>
       </button>
       <button className="practice-favorite" aria-pressed={saved} onClick={favorite}>

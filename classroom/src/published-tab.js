@@ -41,7 +41,8 @@ function shiftRoot(label, offset) {
 
 export function tabKeys(key, tab) {
   const original = {key, offset: 0, capo: tab?.capo};
-  if (!tab || !rootPattern.test(key)) return [original];
+  // A capo moves a guitar tab to other keys; a piano score stays in its own.
+  if (!tab?.events || !rootPattern.test(key)) return [original];
   // Keep the published fingerings and the highest note within the guitar's fretboard.
   const highestFret = tab.events.reduce((max, event) => Math.max(max, event.fret), 0);
   const highestCapo = Math.min(7, 24 - highestFret);
@@ -64,5 +65,7 @@ export function transposePublishedTab(tab, option) {
   };
 }
 
-export const isPublishedAiTab = version => version.sheet === 'workbench-tab';
-export const archiveVersionTitle = (song, version) => isPublishedAiTab(version) ? `${song.title} · AI 转译` : `《${song.title}》${version.subtitle}`;
+export const isPublishedPiano = version => version.sheet === 'workbench-piano';
+export const isPublishedAiTab = version => version.sheet === 'workbench-tab' || isPublishedPiano(version);
+export const archiveVersionTitle = (song, version) => isPublishedPiano(version) ? `${song.title} · ${version.subtitle}`
+  : isPublishedAiTab(version) ? `${song.title} · AI 转译` : `《${song.title}》${version.subtitle}`;

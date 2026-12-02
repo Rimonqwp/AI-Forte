@@ -410,12 +410,19 @@ class Published(BaseModel):
     model_config = ConfigDict(extra='forbid')
     song_id: str = Field(max_length=100)
     arrangement_id: str = Field(max_length=100)
+    piano_mode: Literal['solo', 'original'] | None = None
 
 
 @app.post('/api/workbench/jobs/{job_id}/published')
 def mark_published(job_id: str, body: Published):
     get_job(job_id)
-    return app.state.store.update(job_id, lambda j: j.update(published=body.model_dump()))
+    entry = body.model_dump(exclude={'piano_mode'})
+
+    def change(job):
+        job['published'] = entry
+        if body.piano_mode and jobs.is_piano(job):  # Both kinds of score of one song can be published.
+            job['piano_published'] = {**(job.get('piano_published') or {}), body.piano_mode: entry}
+    return app.state.store.update(job_id, change)
 
 
 class SongDraft(BaseModel):

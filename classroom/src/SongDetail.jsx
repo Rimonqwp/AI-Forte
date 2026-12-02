@@ -18,7 +18,7 @@ import './singer-versions.css';
 import SongDiscussions from './SongDiscussions.jsx';
 import { isRemoteCover, remoteCoverFallback } from './song-cover.js';
 import { PublishedTabPreview, VersionKeys } from './PublishedTabPreview.jsx';
-import { archiveVersionTitle, isPublishedAiTab } from './published-tab.js';
+import { archiveVersionTitle, isPublishedAiTab, isPublishedPiano } from './published-tab.js';
 import { ScoreRatingControl } from './ScoreRatingControl.jsx';
 import { recordPracticeOpening, refreshScoreMetrics, useScoreMetrics, withScoreMetrics } from './score-metrics.js';
 import './tab-practice.css';
@@ -332,7 +332,7 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
               return <div className="detail-list-row" role="row" key={version.id} onClick={event=>{if(!event.target.closest('button, details'))open();}}>
                 <div className="detail-list-version" role="cell">
                   <span className="detail-list-thumb" aria-hidden="true">
-                    {version.sheet==='workbench-tab'?<MusicNotes size={20}/>:<img src={detailAssets+`sheet-${version.sheet}.png`} alt="" loading="lazy"/>}
+                    {ai?<MusicNotes size={20}/>:<img src={detailAssets+`sheet-${version.sheet}.png`} alt="" loading="lazy"/>}
                   </span>
                   <div className="detail-list-copy">
                     <div className="detail-list-title">
@@ -386,7 +386,7 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
                 <span>难度：<Rating level={version.level}/></span>
                 {ai ? <VersionKeys songId={song.id} version={version}/> : <span>调性：{version.key} 调</span>}
               </div>
-              {ai ? <PublishedTabPreview songId={song.id} versionId={version.id} onOpen={open}/>
+              {ai ? <PublishedTabPreview songId={song.id} versionId={version.id} piano={isPublishedPiano(version)} onOpen={open}/>
                 : <div className="detail-sheet-strip" role="img" aria-label={`${version.instrument}编配谱面预览`}>{[0,1].map(row => <img key={row} className="detail-sheet-row" src={detailAssets + `sheet-${version.sheet}.png`} alt=""/>)}</div>}
               <p className="detail-version-description">{version.description}</p>
               <div className="detail-version-stats"><span><SpeakerHigh size={16}/>{formatPracticeTotal(version.practiceCount)}次练习</span><ScoreRatingControl songId={song.id} versionId={version.id} rating={version.rating} ratingCount={version.ratingCount}/><small>收录：{new Date(version.created_at).toLocaleDateString()}</small></div>
@@ -398,7 +398,7 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
       <SongDiscussions song={song} onCountChange={setDiscussionCount}/>
       </div>
     </main>
-    <MotionPresence show={!!selected} preset="page">{selected&&<Suspense fallback={<div role="status" className="practice-loading">正在加载乐谱…</div>}>{selected.sheet==='workbench-tab'?<TabPractice song={song} version={selected} onClose={close} dialogRef={dialog}/>:<ScorePractice song={song} version={selected} onClose={close} dialogRef={dialog}/>}</Suspense>}</MotionPresence>
+    <MotionPresence show={!!selected} preset="page">{selected&&<Suspense fallback={<div role="status" className="practice-loading">正在加载乐谱…</div>}>{isPublishedAiTab(selected)?<TabPractice song={song} version={selected} onClose={close} dialogRef={dialog}/>:<ScorePractice song={song} version={selected} onClose={close} dialogRef={dialog}/>}</Suspense>}</MotionPresence>
     </div>
     {toast&&createPortal(<div className="toast" role="status">{toast}</div>, document.body)}
   </div>;

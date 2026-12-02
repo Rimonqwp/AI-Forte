@@ -245,7 +245,7 @@ export default function TranscribePage({initialLink = ''}) {
             {index < STEPS.length - 1 && <ArrowRight className="tp-step-arrow" size={16} aria-hidden="true"/>}
           </li>)}</ol>
           <div className="tp-notes">
-            <p><Guitar size={18} weight="duotone"/>目前支持吉他指弹六线谱：保留原曲旋律，加入低音、分解和弦与击勾滑等技巧，钢琴和尤克里里即将上线。</p>
+            <p><Guitar size={18} weight="duotone"/>支持吉他指弹六线谱和双手钢琴谱：吉他谱保留原曲旋律，加入低音、分解和弦与击勾滑等技巧；钢琴谱可选独奏改编或还原原曲钢琴。尤克里里即将上线。</p>
             <p><Headphones size={18} weight="duotone"/>转好的谱子会保存在转谱工作台，可以试听、对照原曲、修改错音，检查后发布到曲库。</p>
             <p><LockKey size={18} weight="duotone"/><span>酷狗 <code>.kgm / .kgma / .vpr</code> 支持 v2 / v3 离线转换，<code>.kge</code> 支持 v3。新版 <code>.kgg</code> 和 KGM v5 需要原下载设备的歌曲密钥，可先用 KGG Decryptor 转为 MP3 / FLAC。网易云 NCM、QQ 音乐 QMC 仍需先转换。</span></p>
           </div>
