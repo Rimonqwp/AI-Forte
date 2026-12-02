@@ -12,6 +12,7 @@ demucs==4.1.0
 yt-dlp==2026.10.26
 yt-dlp-ejs==0.8.0
 requests==2.34.2
+google-auth==2.63.1
 mido==1.3.3
 PyGuitarPro==0.11
 imageio-ffmpeg==0.8.1

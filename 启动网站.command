@@ -49,7 +49,14 @@ cleanup() {
   echo "已停止所有由本窗口启动的服务。"
 }
 
-trap cleanup EXIT INT TERM HUP
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
+workbench_ready() {
+  curl -fsS --connect-timeout 1 --max-time 2 "http://127.0.0.1:${WORKBENCH_PORT}/api/workbench/health" >/dev/null 2>&1
+}
 
 echo "=========================================="
 echo "  谱芽岛网站 · 一键启动脚本"
@@ -64,12 +71,28 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 
 # 1. 启动本地转谱工作台后端 (127.0.0.1:8010)
-if curl -fsS "http://127.0.0.1:${WORKBENCH_PORT}/api/workbench/health" >/dev/null 2>&1; then
+if workbench_ready; then
   echo "[1/2] 转谱工作台后端已在 http://127.0.0.1:${WORKBENCH_PORT} 运行，直接复用。"
 else
   echo "[1/2] 正在启动转谱工作台后端 (http://127.0.0.1:${WORKBENCH_PORT})..."
   /bin/sh "$ROOT_DIR/scripts/start_workbench.sh" &
   WORKBENCH_PID=$!
+  echo "      正在等待后端就绪，首次安装依赖可能需要几分钟。"
+  until workbench_ready; do
+    if ! kill -0 "$WORKBENCH_PID" 2>/dev/null; then
+      if wait "$WORKBENCH_PID"; then
+        STATUS=1
+      else
+        STATUS=$?
+      fi
+      WORKBENCH_PID=""
+      echo "错误：转谱工作台后端未通过启动检查（退出码 $STATUS）。请查看上方的后端日志。" >&2
+      pause_on_error
+      exit "$STATUS"
+    fi
+    sleep 0.5
+  done
+  echo "      转谱工作台后端已就绪。"
 fi
 
 # 2. 检查前端依赖并启动 Vite 前端 (http://localhost:5173)
