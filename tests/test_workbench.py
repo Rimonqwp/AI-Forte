@@ -1,10 +1,12 @@
 """Workbench pipeline pieces that run without the model, the network or the relay."""
+import json
+
 import pytest
 
 pytest.importorskip('guitarpro')
 pytest.importorskip('mido')
 
-from workbench import arrange, embellish, media  # noqa: E402
+from workbench import arrange, embellish, media, song_titles  # noqa: E402
 from workbench.analysis import analyse  # noqa: E402
 from workbench.playability import check  # noqa: E402
 
@@ -83,6 +85,71 @@ def test_song_suggestion_and_credits_come_from_the_uploader():
                                         'lyricist': '小明', 'composer': '小華'}
     assert media.credits_from('词曲：同一个人') == {'lyricist': '同一个人', 'composer': '同一个人'}
     assert media.suggest_song({'title': 'Artist Name - Song (Official Music Video)', 'channel': 'X'})['title'] == 'Song'
+
+
+@pytest.mark.parametrize(('tracks', 'title'), [
+    ([('至少還有你', '林憶蓮')], '至少還有你'),
+    ([('至少還有你 (Live)', '林憶蓮'), ('至少還有你', '周柏豪')], "至少還有你 At Least I've Got You"),
+    ([('至少還有你', '林憶蓮'), ("至少還有你 At Least I've Got You", '林憶蓮')], "至少還有你 At Least I've Got You"),
+])
+def test_video_song_title_checks_the_exact_track_and_artist(monkeypatch, tracks, title):
+    def search(url, *, params, timeout):
+        assert url == 'https://itunes.apple.com/search'
+        assert params['term'] == '至少還有你 林憶蓮' and params['entity'] == 'song'
+        result = song_titles.requests.Response()
+        result.status_code = 200
+        result._content = json.dumps({'results': [
+            {'kind': 'song', 'trackName': track, 'artistName': artist} for track, artist in tracks
+        ]}).encode()
+        return result
+
+    song_titles._store_tracks.cache_clear()
+    monkeypatch.setattr(song_titles.requests, 'get', search)
+    try:
+        assert song_titles.confirm_title("至少還有你 At Least I've Got You", '林憶蓮 Sandy Lam') == title
+    finally:
+        song_titles._store_tracks.cache_clear()
+
+
+def test_video_title_lookup_falls_back_on_service_error(monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise song_titles.requests.Timeout()
+
+    monkeypatch.setattr(song_titles.requests, 'get', unavailable)
+    title = "至少還有你 At Least I've Got You"
+    assert song_titles.confirm_title(title, '林憶蓮') == title
+
+
+@pytest.mark.parametrize(('track', 'title'), [(None, '至少還有你'), ('正確的歌名 Love', '正確的歌名 Love')])
+def test_video_info_keeps_the_source_title_and_prefers_a_structured_track(monkeypatch, track, title):
+    video_title = "林憶蓮 Sandy Lam - 至少還有你 At Least I've Got You (官方完整版MV)"
+    info = {'title': video_title, 'channel': 'Timeless Music', 'duration': 279, 'track': track}
+
+    class Youtube:
+        def __init__(self, options):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *error):
+            pass
+
+        def extract_info(self, url, download=False):
+            return info
+
+    def confirm(guess, artist):
+        assert track is None
+        assert guess == "至少還有你 At Least I've Got You"
+        assert artist == '林憶蓮 Sandy Lam'
+        return '至少還有你'
+
+    monkeypatch.setattr(media.yt_dlp, 'YoutubeDL', Youtube)
+    monkeypatch.setattr(media, 'cover_url', lambda _: '')
+    monkeypatch.setattr(song_titles, 'confirm_title', confirm)
+    result = media.fetch_info('https://www.youtube.com/watch?v=pQlAWZLOpgo')
+    assert result['title'] == video_title
+    assert result['suggestion']['title'] == title
 
 
 def relay_state():

@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from sql_service import content_schema as schema  # noqa: E402
 from sql_service.content import attach_metrics, create_router, insert_once, normalize  # noqa: E402
+from workbench.song_titles import confirm_title  # noqa: E402
 
 PREFIX = '/api/account/content'
 SONGS = PREFIX + '/songs'
@@ -104,6 +105,11 @@ def make_app(database=DATABASE):
         path = f'{SONGS}/{quote(song_id, safe="")}' if song_id else request.url.path
         data = read_upstream(request, path, request.query_params.multi_items())
         songs = [data['song']] if song_id else data.get('songs', data.get('items', []))
+        for song in songs:
+            source = song.get('source') or {}
+            title = song['title']
+            if source.get('platform') == 'youtube' and title in source.get('video_title', ''):
+                song['title'] = confirm_title(title, song['artist'])
         with engine.connect() as db:
             attach_metrics(db, songs, data.get('versions'))
         return JSONResponse(data, headers={'Cache-Control': 'private, no-store'})

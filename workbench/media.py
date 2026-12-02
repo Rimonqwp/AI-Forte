@@ -12,7 +12,7 @@ import imageio_ffmpeg
 import requests
 import yt_dlp
 
-from . import kugou
+from . import kugou, song_titles
 
 HOSTS = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com', 'youtu.be', 'www.youtu.be'}
 VIDEO_ID = re.compile(r'^[A-Za-z0-9_-]{11}$')
@@ -456,15 +456,19 @@ def fetch_info(url):
     live = bool(info.get('is_live') or info.get('live_status') in ('is_live', 'is_upcoming'))
     duration = info.get('duration') or 0
     upload = info.get('upload_date') or ''
+    allowed = bool(duration and duration <= MAX_SECONDS and not live)
+    suggestion = suggest_song(info)
+    if allowed and not info.get('track'):
+        suggestion['title'] = song_titles.confirm_title(suggestion['title'], suggestion['artist'])
     return {
         'video_id': vid, 'url': canonical_url(vid), 'title': info.get('title') or '', 'channel': info.get('channel') or info.get('uploader') or '',
         'channel_url': info.get('channel_url') or info.get('uploader_url') or '', 'duration': duration,
         'upload_date': f'{upload[:4]}-{upload[4:6]}-{upload[6:]}' if len(upload) == 8 else None,
         'view_count': info.get('view_count'), 'thumbnail': cover_url(vid), 'is_live': live,
         'description': (info.get('description') or '')[:2000],
-        'allowed': bool(duration and duration <= MAX_SECONDS and not live),
+        'allowed': allowed,
         'reason': '直播或预告视频不能转换。' if live else f'视频超过 {MAX_SECONDS//60} 分钟，暂不支持。' if duration > MAX_SECONDS else '' if duration else '无法确定视频时长。',
-        'suggestion': suggest_song(info),
+        'suggestion': suggestion,
     }
 
 
