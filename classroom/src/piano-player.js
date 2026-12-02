@@ -1,4 +1,6 @@
 // Plays a piano score with recorded grand piano samples (Salamander, CC BY 3.0; see public/assets/piano/LICENSE).
+import { ornaments } from './piano-expression.js';
+
 const base = import.meta.env.BASE_URL + 'assets/piano/';
 const NAMES = ['C', 'Ds', 'Fs', 'A'];
 export const SAMPLE_PITCHES = Array.from({length: 30}, (_, i) => 21 + i * 3);
@@ -45,45 +47,54 @@ export function soundingEnds(score) {
 }
 
 export function createPianoPlayer(ctx, output, bank, score, timing, hands = 'RL') {
-  const active = new Set(), ends = soundingEnds(score);
+  const active = new Set(), ends = soundingEnds(score), {small, delays} = ornaments(score);
+  const sound = (note, at, elapsed, length) => {
+    const time = Math.max(ctx.currentTime, at);
+    const sampled = nearestSample(note.pitch), buffer = bank.get(sampled);
+    const speed = 2 ** ((note.pitch - sampled) / 12);
+    if (!buffer || elapsed * speed >= buffer.duration) return;
+    const source = ctx.createBufferSource(), gain = ctx.createGain(), tone = ctx.createBiquadFilter();
+    source.buffer = buffer;
+    source.playbackRate.value = speed;
+    const force = Math.max(1, Math.min(127, note.velocity || 64)) / 127;
+    // One recorded layer: soft notes are quieter and darker, as on the instrument.
+    tone.type = 'lowpass';
+    tone.frequency.value = 900 + 13000 * force ** 1.5;
+    const level = .08 + .75 * force ** 1.7;
+    gain.gain.setValueAtTime(elapsed ? 0 : level, time);
+    if (elapsed) gain.gain.linearRampToValueAtTime(level, time + .01);
+    gain.gain.setValueAtTime(level, time + length);
+    gain.gain.setTargetAtTime(0, time + length, note.pitch < 48 ? .12 : .07);
+    source.connect(tone); tone.connect(gain); gain.connect(output);
+    const cleanup = () => {
+      if (!active.delete(voice)) return;
+      source.disconnect(); tone.disconnect(); gain.disconnect();
+    };
+    const voice = {stop() { try { source.stop(); } catch { /* already ended */ } cleanup(); }};
+    active.add(voice);
+    source.onended = cleanup;
+    source.start(time, elapsed * speed);
+    source.stop(time + length + .6);
+  };
   return {
     // Starts every note from fromStep up to toStep; originStep sounds at startAt. Notes already ringing at the
     // origin are joined part-way through their decay.
     schedule(fromStep, toStep, startAt, originStep, rate) {
       const origin = timing.time(originStep);
+      for (const note of small) {
+        // A small note leads into its note, so it is left out where playing starts on that note.
+        const start = timing.time(note.step) - note.before;
+        if (!hands.includes(note.hand) || note.step < fromStep || note.step >= toStep || start < origin) continue;
+        sound(note, startAt + (start - origin) / rate, 0, note.seconds / rate);
+      }
       for (const note of score.notes) {
         if (!hands.includes(note.hand) || note.step >= toStep) continue;
         const end = ends.get(note);
         if (note.step < fromStep && (fromStep !== originStep || end <= originStep)) continue;
-        const start = timing.time(note.step);
+        const start = timing.time(note.step) + (delays.get(note) || 0);
         const elapsed = Math.max(0, origin - start) / rate;
-        const time = Math.max(ctx.currentTime, startAt + Math.max(0, start - origin) / rate);
         const length = Math.max(.05, (timing.time(end) - Math.max(start, origin)) / rate);
-        const sampled = nearestSample(note.pitch), buffer = bank.get(sampled);
-        const speed = 2 ** ((note.pitch - sampled) / 12);
-        if (!buffer || elapsed * speed >= buffer.duration) continue;
-        const source = ctx.createBufferSource(), gain = ctx.createGain(), tone = ctx.createBiquadFilter();
-        source.buffer = buffer;
-        source.playbackRate.value = speed;
-        const force = Math.max(1, Math.min(127, note.velocity || 64)) / 127;
-        // One recorded layer: soft notes are quieter and darker, as on the instrument.
-        tone.type = 'lowpass';
-        tone.frequency.value = 900 + 13000 * force ** 1.5;
-        const level = .08 + .75 * force ** 1.7;
-        gain.gain.setValueAtTime(elapsed ? 0 : level, time);
-        if (elapsed) gain.gain.linearRampToValueAtTime(level, time + .01);
-        gain.gain.setValueAtTime(level, time + length);
-        gain.gain.setTargetAtTime(0, time + length, note.pitch < 48 ? .12 : .07);
-        source.connect(tone); tone.connect(gain); gain.connect(output);
-        const cleanup = () => {
-          if (!active.delete(voice)) return;
-          source.disconnect(); tone.disconnect(); gain.disconnect();
-        };
-        const voice = {stop() { try { source.stop(); } catch { /* already ended */ } cleanup(); }};
-        active.add(voice);
-        source.onended = cleanup;
-        source.start(time, elapsed * speed);
-        source.stop(time + length + .6);
+        sound(note, startAt + Math.max(0, start - origin) / rate, elapsed, length);
       }
     },
     stop() { for (const voice of active) voice.stop(); },

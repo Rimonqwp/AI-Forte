@@ -5,6 +5,7 @@ import { CustomSelect } from './CustomSelect.jsx';
 import { tabClock } from './TabSheet.jsx';
 import { useTabRangeGesture } from './useTabRangeGesture.js';
 import { HAND_LABEL, MODE_LABEL, chordMarks, measures, rowAbc } from './piano-abc.js';
+import { LEVEL_LABEL, performanceClock, soundingPitches } from './piano-expression.js';
 import { createPianoPlayer, loadPianoBank } from './piano-player.js';
 import './tab-sheet.css';
 import './piano-score.css';
@@ -125,7 +126,7 @@ export function printPiano(score, title, artist) {
   style.textContent = '@page{margin:14mm}body{margin:0;color:#000;font-family:"Songti SC","Noto Serif SC",serif}h1{margin:0;text-align:center;font-size:24px}p{margin:4px 0 14px;text-align:center;font-size:13px}div{break-inside:avoid;margin-bottom:6px}svg{display:block;width:100%;height:auto}';
   const heading = doc.createElement('h1'), facts = doc.createElement('p');
   heading.textContent = title || '';
-  facts.textContent = [artist, MODE_LABEL[score.mode], `♩ = ${Math.round(score.bpm)}`].filter(Boolean).join(' · ');
+  facts.textContent = [artist, MODE_LABEL[score.mode], score.level_id && LEVEL_LABEL[score.level_id], `♩ = ${Math.round(score.bpm)}`].filter(Boolean).join(' · ');
   doc.head.append(style);
   doc.body.append(heading, facts);
   for (let first = 0; first < score.bars; first += 3) {
@@ -142,7 +143,7 @@ export function printPiano(score, title, artist) {
   return true;
 }
 
-export function PianoSheet({score, audioUrl, title, artist, initialListening = {}, onListeningChange, visibleRows, hideToolbar = false, autoScroll = true, followHighlight = true, zoom = 100, controlRef, onPlaybackState}) {
+export function PianoSheet({score, audioUrl, title, artist, initialListening = {}, onListeningChange, visibleRows, levels, onLevelChange, hideToolbar = false, autoScroll = true, followHighlight = true, zoom = 100, controlRef, onPlaybackState}) {
   const host = useRef(null);
   const perRow = useBarsPerRow(host);
   const [playing, setPlaying] = useState(false);
@@ -163,7 +164,8 @@ export function PianoSheet({score, audioUrl, title, artist, initialListening = {
     onListeningChange?.({bar: startBar, rangeStart, endBar, rate, source, hands});
   }, [startBar, rangeStart, endBar, rate, source, hands, onListeningChange]);
   const context = useRef(null), audio = useRef(null), master = useRef(null), playback = useRef(null);
-  const timing = useMemo(() => tabClock(score), [score]);
+  // Beside the recording the score keeps the recording's time; alone it takes its own pauses.
+  const timing = useMemo(() => source === 'tab' ? performanceClock(score, tabClock(score)) : tabClock(score), [score, source]);
   const written = useMemo(() => ({R: measures(score, 'R'), L: measures(score, 'L')}), [score]);
   const chords = useMemo(() => chordMarks(score), [score]);
   const rows = useMemo(() => Array.from({length: Math.ceil(score.bars / perRow)}, (_, i) =>
@@ -202,7 +204,7 @@ export function PianoSheet({score, audioUrl, title, artist, initialListening = {
       context.current ||= new (window.AudioContext || window.webkitAudioContext)();
       const ctx = context.current;
       // Resume in the click gesture; the clock starts only after the samples are ready.
-      const [, bank] = await Promise.all([ctx.resume(), source === 'original' ? null : loadPianoBank(ctx, score.notes.map(note => note.pitch))]);
+      const [, bank] = await Promise.all([ctx.resume(), source === 'original' ? null : loadPianoBank(ctx, soundingPitches(score))]);
       if (playback.current !== run) return;
       master.current ||= (() => {
         const node = ctx.createGain(), limiter = ctx.createDynamicsCompressor();
@@ -454,6 +456,8 @@ export function PianoSheet({score, audioUrl, title, artist, initialListening = {
       <button type="button" className="tab-tool" onClick={stopAndReset} aria-label="停止并回到开头"><Stop size={15} weight="fill"/></button>
       <CustomSelect label="试听速度" className="tab-rate" value={String(rate)} onChange={value => setRate(Number(value))}
         options={[.5, .75, 1].map(value => ({value: String(value), label: `速度 ${Math.round(value * 100)}%`}))}/>
+      {levels && <CustomSelect label="难易度" className="piano-level" value={levels.value} onChange={onLevelChange} disabled={!!levels.busy}
+        options={levels.items.map(({id, label, ready}) => ({value: id, label: levels.busy === id ? (ready ? '正在打开…' : '正在生成…') : `难易度 ${label}`}))}/>}
       {audioUrl && <div className="tab-source" role="radiogroup" aria-label="试听内容">
         {[['tab', '谱面', PianoKeys], ['original', '原曲', Waveform], ['both', '对照', SpeakerHigh]].map(([value, label, Icon]) =>
           <button type="button" key={value} role="radio" aria-checked={source === value} className={source === value ? 'active' : ''} onClick={() => setSource(value)}><Icon size={14}/>{label}</button>)}

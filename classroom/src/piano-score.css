@@ -13,6 +13,12 @@
 .piano-modes { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 14px; }
 .piano-modes button { display: inline-flex; align-items: center; gap: 6px; }
 .piano-modes .wb-note { margin: 0; }
+.piano-level { min-width: 118px; }
+.piano-levels-note { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; margin: -2px 0 14px; }
+.piano-levels-note .wb-note { margin: 0; }
+.piano-levels-note b { margin-right: 8px; }
+.piano-levels-note button { display: inline-flex; align-items: center; flex-shrink: 0; gap: 5px; padding: 5px 12px; font-size: 12px; }
+@media (max-width: 640px) { .piano-levels-note { flex-direction: column; gap: 8px; } }
 .tab-practice .piano-credit { flex-shrink: 0; }
 [data-theme=dark] .piano-sheet { --piano-ink: #f3e3d3; }
 [data-theme=dark] .piano-rows { color-scheme: dark; scrollbar-color: #6b5548 transparent; }

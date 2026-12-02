@@ -85,7 +85,8 @@ assert.deepEqual(splitLength(0, 14), [12, 2]);
 assert.deepEqual(chordMarks({bars: 2, chords: ['C', 'C', 'G', 'Am']}), [[{offset: 0, name: 'C'}], [{offset: 0, name: 'G'}, {offset: 8, name: 'Am'}]]);
 
 // The player file needs Vite's import.meta.env, so its pure parts are read with that replaced.
-const source = (await readFile(new URL('../classroom/src/piano-player.js', import.meta.url), 'utf8')).replace('import.meta.env.BASE_URL', "'/'");
+const source = (await readFile(new URL('../classroom/src/piano-player.js', import.meta.url), 'utf8')).replace('import.meta.env.BASE_URL', "'/'")
+  .replace('./piano-expression.js', new URL('../classroom/src/piano-expression.js', import.meta.url).href);
 const player = await import('data:text/javascript,' + encodeURIComponent(source));
 assert.deepEqual([21, 22, 23, 60, 108].map(player.nearestSample), [21, 21, 24, 60, 108]);
 assert.deepEqual([21, 60, 63, 66, 108].map(player.sampleName), ['A0.mp3', 'C4.mp3', 'Ds4.mp3', 'Fs4.mp3', 'C8.mp3']);
@@ -96,3 +97,26 @@ const held = {step: 0, steps: 2, pitch: 60}, short = {step: 8, steps: 2, pitch: 
 const ends = player.soundingEnds({notes: [held, short, dry], pedals: [{step: 0, steps: 16}]});
 assert.deepEqual([held, short, dry].map(note => ends.get(note)), [8, 16, 22]);
 console.log('piano notation: ok');
+
+// Expression: marks stand on the right items, small notes lead in, and the clock can be read both ways.
+const {performanceClock, ornaments, soundingPitches} = await import('../classroom/src/piano-expression.js');
+const level = {fifths: 0, bars: 2, chords: [], notes: [
+  {step: 0, steps: 4, pitch: 60, hand: 'R', role: 'melody', velocity: 80}, {step: 4, steps: 8, pitch: 72, hand: 'R', role: 'melody', velocity: 90},
+  {step: 16, steps: 16, pitch: 64, hand: 'R', role: 'melody', velocity: 80}, ...[36, 43, 48].map(pitch => ({step: 0, steps: 16, pitch, hand: 'L', role: 'bass', velocity: 60}))],
+expression: {dynamics: [{step: 0, mark: 'mp'}], hairpins: [{step: 0, steps: 16, kind: 'crescendo'}], graces: [{step: 4, hand: 'R', into: 72, pitches: [69, 71], kind: 'slide'}],
+  rolls: [{step: 0, hand: 'L'}], fermatas: [{step: 16, hand: 'R'}], stops: [{step: 12, steps: 4}], texts: [{step: 16, text: 'rit.'}],
+  stretches: [{step: 12, steps: 4, seconds: .3}, {step: 16, steps: 4, seconds: .1}]}};
+const abc = rowAbc(level, {R: measures(level, 'R'), L: measures(level, 'L')}, 0, 2);
+const upper = abc.split('\n').find(text => text.startsWith('[V:R]')), lower = abc.split('\n').find(text => text.startsWith('[V:L]'));
+for (const part of ['!mp!', '!<(!', '!<)!', '{AB}c8', '"^//"', '"^rit."', '!fermata!E16']) assert.ok(upper.includes(part), `${part} in ${upper}`);
+assert.ok(lower.includes('!arpeggio![') && !lower.includes('!mp!'));
+assert.ok(!rowAbc({...level, expression: undefined}, {R: measures(level, 'R'), L: measures(level, 'L')}, 0, 2).includes('!'));
+const plain = {time: step => step * .2, step: time => time / .2}, clock = performanceClock(level, plain);
+assert.equal(performanceClock({notes: []}, plain), plain);
+assert.ok(Math.abs(clock.time(12) - 2.4) < 1e-9 && Math.abs(clock.time(32) - 6.8) < 1e-9);
+for (const step of [-2, 0, 5.5, 13, 16, 18.25, 31, 40]) assert.ok(Math.abs(clock.step(clock.time(step)) - step) < 1e-6);
+const {small, delays} = ornaments(level);
+assert.deepEqual(small.map(n => n.pitch), [69, 71]);
+assert.ok(small[0].before > small[1].before && small.every(n => n.velocity < 90));
+assert.deepEqual([...delays.values()], [0, .035, .07]);
+assert.ok(soundingPitches(level).includes(71));

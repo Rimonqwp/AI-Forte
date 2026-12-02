@@ -86,13 +86,17 @@ export function rowAbc(score, hands, first, count, {meter = first === 0} = {}) {
   const spell = speller(score.fifths), altered = keyAlterations(score.fifths);
   const voice = hand => {
     let tied = first > 0 ? tiedInto(hands[hand][first - 1]) : [];
-    const bars = [];
+    const bars = [], marks = expressionMarks(score, hands, hand, first, count);
     for (let bar = first; bar < Math.min(first + count, score.bars); bar++) {
       const state = new Map();
       let text = '';
       for (const {start, steps, pitches, onward} of hands[hand][bar]) {
         if (start && start % 4 === 0) text += ' ';
         const length = steps === 1 ? '' : String(steps);
+        const {before = '', grace} = marks.get(bar * 16 + start) || {};
+        text += before;
+        // A chord tied over from the bar before is not struck again.
+        if (grace && !(start === 0 && tied.length)) text += `{${grace.map(pitch => abcPitch(spell(pitch), state, altered)).join('')}}`;
         if (!pitches.length) text += ' z' + length + ' ';
         else {
           const names = pitches.map(pitch => abcPitch(spell(pitch), state, altered, start === 0 && tied.includes(pitch))
@@ -105,8 +109,36 @@ export function rowAbc(score, hands, first, count, {meter = first === 0} = {}) {
     }
     return bars.join(' | ') + (first + count >= score.bars ? ' |]' : ' |');
   };
-  return ['X:1', `M:${meter ? '4/4' : 'none'}`, 'L:1/16', '%%score {R L}', `K:${abcKey(score.fifths)}`,
+  return ['X:1', '%%dynamic below', '%%volume below', `M:${meter ? '4/4' : 'none'}`, 'L:1/16', '%%score {R L}', `K:${abcKey(score.fifths)}`,
     'V:R clef=treble', 'V:L clef=bass', `[V:R] ${voice('R')}`, `[V:L] ${voice('L')}`].join('\n');
+}
+
+// What is written over or before an item: {item's step: {before, grace}}. The dynamics stand between the staves.
+function expressionMarks(score, hands, hand, first, count) {
+  const marks = new Map(), expression = score.expression;
+  if (!expression) return marks;
+  const from = first * 16, to = Math.min(first + count, score.bars) * 16;
+  const items = hands[hand].slice(first, first + count).flatMap((bar, i) => bar.map(item => ({...item, at: (first + i) * 16 + item.start})));
+  const add = (at, text) => marks.set(at, {...marks.get(at), before: (marks.get(at)?.before || '') + text});
+  const onOrAfter = step => items.find(item => item.at >= step)?.at, sounding = step => items.findLast(item => item.at <= step)?.at;
+  if (hand === 'R') {
+    for (const {step, text} of expression.texts || []) if (step >= from && step < to) add(onOrAfter(step) ?? sounding(step), `"^${text}"`);
+    for (const {step} of expression.stops || []) if (step >= from && step < to) add(onOrAfter(step) ?? sounding(step), '"^//"');
+    for (const {step, mark} of expression.dynamics || []) if (step >= from && step < to) add(onOrAfter(step) ?? sounding(step), `!${mark}!`);
+    for (const {step, steps, kind} of expression.hairpins || []) {
+      const start = Math.max(step, from), end = Math.min(step + steps, to);
+      const a = onOrAfter(start), b = sounding(end - 1);
+      if (end <= start || a === undefined || b <= a) continue;
+      const sign = kind === 'crescendo' ? '<' : '>';
+      add(a, `!${sign}(!`);
+      add(b, `!${sign})!`);
+    }
+  }
+  const struck = at => items.some(item => item.at === at && item.pitches.length);
+  for (const spot of expression.fermatas || []) if (spot.hand === hand && struck(spot.step)) add(spot.step, '!fermata!');
+  for (const spot of expression.rolls || []) if (spot.hand === hand && struck(spot.step)) add(spot.step, '!arpeggio!');
+  for (const {step, hand: own, pitches} of expression.graces || []) if (own === hand && struck(step)) marks.set(step, {...marks.get(step), grace: pitches});
+  return marks;
 }
 
 function tiedInto(bar) {

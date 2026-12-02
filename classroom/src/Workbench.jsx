@@ -8,6 +8,7 @@ import { CustomSelect } from './CustomSelect.jsx';
 import { TabSheet, TECH_LABEL } from './TabSheet.jsx';
 import { PianoSheet } from './PianoSheet.jsx';
 import { MODE_LABEL } from './piano-abc.js';
+import { LEVEL_LABEL } from './piano-expression.js';
 import { applyEdits, useTabEdits } from './tab-edits.js';
 import { useAccount } from './account-context.js';
 import { UserAvatar } from './UserAvatar.jsx';
@@ -38,6 +39,9 @@ const PIANO_HINT = {
   original: '只取录音里钢琴弹的音，分成左右手。钢琴很少的歌会改用独奏改编。',
 };
 const PIANO_MODELS = 'MuScriptor + Transkun';
+const levelOf = tab => tab?.level_id || 'none';
+// One score of a piano job: its kind and its difficulty.
+const pianoName = tab => levelOf(tab) === 'none' ? tab.mode : `${tab.mode}-${tab.level_id}`;
 const isPiano = job => job?.options?.instrument === 'piano';
 const LANGUAGES = ['华语', '粤语', '英语', '日语', '韩语', '其他'];
 const DOWNLOADS = [
@@ -48,6 +52,8 @@ const DOWNLOADS = [
   ['dettato-vocal-refined-midi', '分离精修 MIDI'],
   ['piano-solo-xml', '独奏改编 MusicXML'], ['piano-solo-midi', '独奏改编 MIDI'], ['piano-solo-right', '独奏改编 右手 MIDI'], ['piano-solo-left', '独奏改编 左手 MIDI'],
   ['piano-original-xml', '原曲钢琴 MusicXML'], ['piano-original-midi', '原曲钢琴 MIDI'], ['piano-original-right', '原曲钢琴 右手 MIDI'], ['piano-original-left', '原曲钢琴 左手 MIDI'],
+  ...['solo', 'original'].flatMap(mode => ['easy', 'medium', 'hard'].flatMap(level => [['xml', 'MusicXML'], ['midi', 'MIDI'], ['right', '右手 MIDI'], ['left', '左手 MIDI']]
+    .map(([name, label]) => [`piano-${mode}-${level}-${name}`, `${MODE_LABEL[mode]}（${LEVEL_LABEL[level]}）${label}`]))),
   ['transkun-stem-midi', 'Transkun 钢琴声部 MIDI'], ['transkun-mix-midi', 'Transkun 整曲 MIDI'],
   ['timing-midi', '节奏校正 MIDI'], ['model-midi', '模型复核 MIDI'],
 ];
@@ -164,7 +170,7 @@ const TRANSCRIPTION_CHOICES = [
 function OptionsCard({health, instrument, setInstrument, pianoMode, setPianoMode, device, setDevice, transcriber, setTranscriber, dettatoInput, setDettatoInput, arranger, setArranger, relayKey, setRelayKey, onStart, starting, disabled}) {
   const model = health?.arrangers?.find(item => item.id === arranger);
   const piano = instrument === 'piano';
-  const needsKey = !piano && arranger !== 'rules' && !(model ? model.key : health?.relay_key);
+  const needsKey = arranger !== 'rules' && !(model ? model.key : health?.relay_key);
   const devices = health?.devices || [{id: 'mac', label: '本机 Mac（Apple 芯片）', available: true}];
   const gcp = devices.find(item => item.id === 'gcp') || {id: 'gcp', label: 'Google Cloud', available: false};
   const chosen = piano ? gcp : devices.find(item => item.id === device) || devices[0];
@@ -183,7 +189,7 @@ function OptionsCard({health, instrument, setInstrument, pianoMode, setPianoMode
       : [['转录模型', TRANSCRIPTION_CHOICES.find(item => item.value === transcriber)?.label]]),
     ...(!piano && transcriber !== 'muscriptor-large' ? [['主旋律来源', DETTATO_INPUTS[dettatoInput]]] : []),
     ['转录设备', chosen.label.replace(/（.*$/, '')],
-    ...(piano ? [] : [['加花模型', arrangerLabel.replace(/（.*$/, '')]]),
+    [piano ? '难易度与听感' : '加花模型', arrangerLabel.replace(/（.*$/, '')],
   ];
   return <section className="wb-options wb-setup glass-panel wb-stage-enter" aria-labelledby="wb-options-heading">
     <div className="section-heading wb-setup-heading">
@@ -241,17 +247,17 @@ function OptionsCard({health, instrument, setInstrument, pianoMode, setPianoMode
           </div>
         </div>
 
-        {!piano && <div className="wb-setup-row">
-          <div className="wb-setup-label"><b>4</b><span><strong id="wb-arranger-label">加花模型</strong><small>挑选击勾滑等技巧</small></span></div>
+        <div className="wb-setup-row">
+          <div className="wb-setup-label"><b>4</b><span><strong id="wb-arranger-label">{piano ? '听感模型' : '加花模型'}</strong><small>{piano ? '设计三档难易度的表情' : '挑选击勾滑等技巧'}</small></span></div>
           <div className="wb-setup-body">
-            <CustomSelect label="加花模型" value={arranger} onChange={setArranger} options={arrangers.map(item => ({value: item.id, label: item.label}))}/>
+            <CustomSelect label={piano ? '听感模型' : '加花模型'} value={arranger} onChange={setArranger} options={arrangers.map(item => ({value: item.id, label: item.label}))}/>
             {needsKey && <label className="wb-field wb-key">
               <span className="wb-label">中转站密钥</span>
               <input type="password" autoComplete="off" value={relayKey} onChange={event => setRelayKey(event.target.value)} placeholder="只用于这一次任务，不会保存"/>
-              <small>本机 .env 里没有 {model?.key_env || 'WORKBENCH_RELAY_KEY'}。留空也可以开始，加花会改用规则结果并在结果里注明。</small>
+              <small>本机 .env 里没有 {model?.key_env || 'WORKBENCH_RELAY_KEY'}。留空也可以开始，{piano ? '难易度' : '加花'}会改用规则结果并在结果里注明。</small>
             </label>}
           </div>
-        </div>}
+        </div>
       </div>
 
       <aside className="wb-ticket" aria-label="本次转谱">
@@ -261,7 +267,7 @@ function OptionsCard({health, instrument, setInstrument, pianoMode, setPianoMode
           {chosen.id === 'gpu' && chosen.available && <p><CloudArrowUp size={15}/>音频会经局域网传到那台电脑转录，转好的音符和 MIDI 自动传回本机的任务文件夹。</p>}
           {chosen.id === 'cloud' && chosen.available && <p><CloudArrowUp size={15}/>音频会经加密的 SSH 隧道上传到云服务器转录，转好的音符和 MIDI 自动传回本机的任务文件夹；云服务器按开机时间计费，用完记得关机。</p>}
           <p><ListChecks size={15} aria-hidden="true"/>点击「开始转换」，在「处理进度」查看当前步骤。</p>
-          <p><Headphones size={15} aria-hidden="true"/>{piano ? '完成后可在独奏改编和原曲钢琴之间切换，点击小节对照原曲试听，检查后再发布。' : transcriber === 'both'
+          <p><Headphones size={15} aria-hidden="true"/>{piano ? '完成后可切换独奏改编、原曲钢琴和难易度，点击小节对照原曲试听，检查后再发布。' : transcriber === 'both'
             ? '完成后可切换版本比较，点击小节对照原曲试听。检查乐谱，按需修改后再发布。'
             : '完成后可点击小节对照原曲试听。检查乐谱，按需修改后再发布。'}</p>
         </div>
@@ -426,12 +432,21 @@ function PianoModes({modes, value, busy, error, onChange}) {
   </div>;
 }
 
-function Downloads({job, files}) {
+// Who planned the levels, beside the way to have them planned again.
+function PianoLevels({levels, value, busy, onRemake}) {
+  if (!levels?.status) return null;
+  const by = levels.status === 'model' ? `三档难易度的力度、织体和表情由 ${MODEL_NAMES[levels.model] || levels.model} 设计。`
+    : levels.error || '三档难易度的力度、织体和表情按规则编排。';
+  return <div className="piano-levels-note"><p className="wb-note"><b>{value === 'none' ? '难易度' : `难易度 ${LEVEL_LABEL[value]}`}</b>{by}{levels.status === 'model' && levels.summary}</p>
+    <button type="button" className="outline-button" disabled={busy} onClick={onRemake}>{busy ? <CircleNotch size={14} className="wb-spin"/> : <Sparkle size={14}/>}重新设计</button></div>;
+}
+
+function Downloads({job, files, level = 'none'}) {
   const jobId = job.id;
   return <section className="wb-downloads glass-panel" aria-labelledby="wb-downloads-heading">
     <h2 id="wb-downloads-heading"><FolderOpen size={22}/>{transcriberName(job)} 乐谱下载</h2>
-    <p className="wb-note">全部文件都保留在项目的 <code>.runtime/workbench/{jobId}/</code>：{isPiano(job) ? '原始音频、转录结果和两种钢琴谱。要 PDF 可用谱面上的打印按钮存为 PDF。' : '原始音频、转录结果、规则全加花版、不加花版和最终版。'}</p>
-    <div className="wb-download-list">{DOWNLOADS.filter(([name]) => files[name]).map(([name, label]) =>
+    <p className="wb-note">全部文件都保留在项目的 <code>.runtime/workbench/{jobId}/</code>：{isPiano(job) ? '原始音频、转录结果、两种钢琴谱和各档难易度。要 PDF 可用谱面上的打印按钮存为 PDF。' : '原始音频、转录结果、规则全加花版、不加花版和最终版。'}</p>
+    <div className="wb-download-list">{DOWNLOADS.filter(([name]) => files[name] && (!/^piano-\w+-(easy|medium|hard)-/.test(name) || name.includes(`-${level}-`))).map(([name, label]) =>
       <a key={name} className="outline-button" href={workbenchFile(jobId, name)} download><DownloadSimple size={15}/>{label}</a>)}</div>
   </section>;
 }
@@ -449,8 +464,9 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
   const signedIn = !!account.user && !account.user.isAnonymous;
   const songRoot = job.comparison_parent || job.id;
   const pianoMode = isPiano(job) ? tab.mode : null;
-  const draftKey = 'job:' + job.id + (pianoMode ? ':' + pianoMode : '');
-  const pianoTitle = pianoMode && `钢琴谱（${MODE_LABEL[pianoMode]}）`;
+  const pianoLevel = pianoMode && levelOf(tab);
+  const draftKey = 'job:' + job.id + (pianoMode ? ':' + pianoName(tab) : '');
+  const pianoTitle = pianoMode && `钢琴谱（${MODE_LABEL[pianoMode]}${pianoLevel === 'none' ? '' : ' · ' + LEVEL_LABEL[pianoLevel]}）`;
   // Each kind of piano score has its own description and difficulty; the saved draft may belong to the other one.
   const savedArrangement = !pianoMode || job.arrangement_draft?.subtitle === pianoTitle ? job.arrangement_draft : null;
   // Saved edits win over the recognition: the server copy first, then anything typed in this visit that is still on its way.
@@ -520,11 +536,11 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
             duration: Math.round(video.duration), upload_date: video.upload_date, thumbnail: video.thumbnail},
         arrangement: {subtitle: form.subtitle.trim().slice(0, 60), description: form.description, level: Number(form.level), key: analysis.key.name},
         score: tab,
-        models: {transcription: pianoMode ? 'muscriptor-large + transkun-2.0.1' : job.options?.transcriber || 'muscriptor-large', arrangement: pianoMode ? 'rules' : embellish.status === 'model' ? embellish.model : 'rules'},
+        models: {transcription: pianoMode ? 'muscriptor-large + transkun-2.0.1' : job.options?.transcriber || 'muscriptor-large', arrangement: pianoMode ? (pianoLevel !== 'none' && result.levels?.status === 'model' ? result.levels.model : 'rules') : embellish.status === 'model' ? embellish.model : 'rules'},
         ...(isUpload(video) && {cover: await uploadCover(video, form.title, form.artist)}),
       };
       const published = await writeContent('/workbench/publish', 'POST', body);
-      await workbenchRequest(`/jobs/${job.id}/published`, {method: 'POST', body: JSON.stringify({song_id: published.song_id, arrangement_id: published.arrangement_id, ...(pianoMode && {piano_mode: pianoMode})})}).catch(() => {});
+      await workbenchRequest(`/jobs/${job.id}/published`, {method: 'POST', body: JSON.stringify({song_id: published.song_id, arrangement_id: published.arrangement_id, ...(pianoMode && {piano_mode: pianoMode, piano_level: pianoLevel})})}).catch(() => {});
       await loadCatalog();
       onPublished(published);
     } catch (error) {
@@ -1009,8 +1025,8 @@ export default function Workbench({hash, onUnavailable}) {
         : '';
       const created = await workbenchRequest('/jobs', {method: 'POST', body: JSON.stringify({
         ...(isUpload(video) ? {upload_id: video.upload_id} : {url: video.url}), instrument,
-        ...(instrument === 'piano' ? {piano_mode: pianoMode, device: 'gcp'} : {transcriber, dettato_input: dettatoInput, arranger, device}),
-        relay_key: instrument === 'piano' ? null : relayKey || null,
+        ...(instrument === 'piano' ? {piano_mode: pianoMode, arranger, device: 'gcp'} : {transcriber, dettato_input: dettatoInput, arranger, device}),
+        relay_key: relayKey || null,
         owner_uid: signedIn ? account.user.uid : null,
         owner_name: ownerName || null,
       })});
@@ -1108,17 +1124,27 @@ export default function Workbench({hash, onUnavailable}) {
   const piano = isPiano(result?.job);
   const tabEdits = useTabEdits(piano ? null : result?.job.id, picked?.data ? picked.id : 'final');
   const editedTab = useMemo(() => shown && (piano ? shown.tab : applyEdits(shown.tab, tabEdits.edits)), [shown, piano, tabEdits.edits]);
-  const choosePiano = async mode => {
+  // Another kind of score or another difficulty. A difficulty that is not there yet is made once on the server.
+  const choosePiano = async (mode, level = 'none', make = false, remake = false) => {
     const jobAt = result.job.id;
-    if (mode === result.piano_mode) { setVariant({job: jobAt, id: mode, data: null, busy: null, error: ''}); return; }
-    setVariant(current => ({...(current.job === jobAt ? current : {data: null}), job: jobAt, busy: mode, error: ''}));
+    const ready = result.piano_modes.find(item => item.id === mode)?.levels?.items.find(item => item.id === level)?.ready;
+    const wanted = ready || make ? level : 'none';
+    if (mode === result.piano_mode && wanted === 'none' && !remake) { setVariant({job: jobAt, id: mode, data: null, busy: null, error: ''}); return; }
+    setVariant(current => ({...(current.job === jobAt ? current : {data: null}), job: jobAt, busy: mode, level: wanted, error: ''}));
     try {
-      const data = await workbenchRequest(`/jobs/${jobAt}/piano/${mode}`);
+      if (remake || (wanted !== 'none' && !ready)) {
+        const levels = await workbenchRequest(`/jobs/${jobAt}/piano/${mode}/levels`, {method: 'POST', body: '{}'});
+        if (resultJob.current !== jobAt) return;
+        setResult(current => current?.job.id !== jobAt ? current
+          : {...current, piano_modes: current.piano_modes.map(item => item.id === mode ? {...item, levels} : item)});
+      }
+      const data = wanted === 'none' && mode === result.piano_mode ? null : await workbenchRequest(`/jobs/${jobAt}/piano/${mode}?level=${wanted}`);
       if (resultJob.current === jobAt) setVariant({job: jobAt, id: mode, data, busy: null, error: ''});
     } catch (error) {
-      if (resultJob.current === jobAt) setVariant(current => ({...current, busy: null, error: error.message}));
+      if (resultJob.current === jobAt) setVariant(current => ({...current, busy: null, level: null, error: error.message}));
     }
   };
+  const makeLevels = (mode, level) => choosePiano(mode, level, true, true);
   const chooseEmbellishment = async id => {
     const jobAt = result.job.id;
     const option = result.embellishments?.find(item => item.id === id);
@@ -1139,7 +1165,8 @@ export default function Workbench({hash, onUnavailable}) {
   };
 
   const [pianoPublished, setPianoPublished] = useState({});
-  const shownPublished = piano ? pianoPublished[`${result.job.id}/${shown.tab.mode}`] || result.job.piano_published?.[shown.tab.mode] : published;
+  const shownPublished = piano ? pianoPublished[`${result.job.id}/${pianoName(shown.tab)}`] || result.job.piano_published?.[pianoName(shown.tab)] : published;
+  const pianoLevels = piano ? result.piano_modes.find(mode => mode.id === shown.tab.mode)?.levels : null;
 
   // The previous song or version stays on screen while the one just opened loads.
   const switching = !!result && result.job.id !== jobId;
@@ -1288,10 +1315,10 @@ export default function Workbench({hash, onUnavailable}) {
         <div className={`wb-columns${hasSide ? '' : ' is-centered'}`}>
           <div className={`wb-main${switching ? ' is-switching' : ''}`} aria-busy={switching || undefined}>
             {video && <VideoCard video={video} cardRef={videoCardRef}>{result ? (shownPublished
-              ? <div key={`published-${result.job.id}-${piano ? shown.tab.mode : ''}`} className="wb-song-published wb-stage-enter" role="status"><CheckCircle size={26} weight="fill"/>
+              ? <div key={`published-${result.job.id}-${piano ? pianoName(shown.tab) : ''}`} className="wb-song-published wb-stage-enter" role="status"><CheckCircle size={26} weight="fill"/>
                 <div><strong>已发布到曲库</strong><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份{piano ? '钢琴谱' : '六线谱'}。</p></div>
                 <button type="button" className="coral-button" onClick={() => window.dispatchEvent(new CustomEvent('classroom:open-song', { detail: { id: shownPublished.song_id } }))}>查看曲谱</button></div>
-              : <PublishForm key={`${result.job.id}-${piano ? shown.tab.mode : ''}`} result={{...result, tab: editedTab}} drafts={publishDrafts} onPublished={value => { setPublished(value); if (piano) setPianoPublished(current => ({...current, [`${result.job.id}/${shown.tab.mode}`]: value})); refreshRecent(); }} onSongMetaChange={setSongMeta}/>) : null}</VideoCard>}
+              : <PublishForm key={`${result.job.id}-${piano ? pianoName(shown.tab) : ''}`} result={{...result, tab: editedTab, levels: pianoLevels}} drafts={publishDrafts} onPublished={value => { setPublished(value); if (piano) setPianoPublished(current => ({...current, [`${result.job.id}/${pianoName(shown.tab)}`]: value})); refreshRecent(); }} onSongMetaChange={setSongMeta}/>) : null}</VideoCard>}
             {video && !jobId && <OptionsCard health={health} instrument={instrument} setInstrument={setInstrument} pianoMode={pianoMode} setPianoMode={setPianoMode} device={device} setDevice={pickDevice} transcriber={transcriber} setTranscriber={setTranscriber} dettatoInput={dettatoInput} setDettatoInput={setDettatoInput} arranger={arranger} setArranger={pickArranger}
               relayKey={relayKey} setRelayKey={setRelayKey} onStart={start} starting={starting} disabled={!video.allowed || !!offline}/>}
             {!result && job && <Progress job={job} onCancel={cancel}/>}
@@ -1318,7 +1345,8 @@ export default function Workbench({hash, onUnavailable}) {
         {result && <div className={`wb-result${switching ? ' is-switching' : ''}`} aria-busy={switching || undefined}>
           <section ref={scoreRef} className="wb-tab glass-panel" aria-labelledby="wb-tab-heading">
             <h2 id="wb-tab-heading">{piano ? <PianoKeys size={24}/> : <Guitar size={24}/>}{piano ? '双手钢琴谱' : '吉他谱对比'} <small>点击小节跳播，按住拖动可选段试听</small></h2>
-            {piano ? <PianoModes modes={result.piano_modes} value={shown.tab.mode} busy={picked?.busy} error={picked?.error} onChange={choosePiano}/> : comparison}
+            {piano ? <><PianoModes modes={result.piano_modes} value={shown.tab.mode} busy={picked?.busy} error={picked?.error} onChange={mode => choosePiano(mode, levelOf(shown.tab))}/>
+              <PianoLevels levels={pianoLevels} value={levelOf(shown.tab)} busy={!!picked?.busy} onRemake={() => makeLevels(shown.tab.mode, levelOf(shown.tab))}/></> : comparison}
             {result.analysis.dettato_vocal_pass && <p className="wb-comparison-note">
               {result.analysis.dettato_vocal_pass.lead_notes ? `人声主旋律 ${result.analysis.dettato_vocal_pass.lead_notes} 个音，含原曲混音核实补回的 ${result.analysis.dettato_vocal_pass.added_from_mix} 个音。` : '这段录音没有检测到可靠的主唱音符，谱面沿用原曲的器乐旋律。'}
             </p>}
@@ -1327,14 +1355,15 @@ export default function Workbench({hash, onUnavailable}) {
               {result.analysis.harmony_refined?.used_audio_chroma ? `；伴奏音频融合和弦${result.analysis.harmony_refined.non_diatonic_chords?.length ? `（含借用/转调：${result.analysis.harmony_refined.non_diatonic_chords.slice(0, 6).join(' / ')}）` : ''}` : ''}。
             </p>}
             {result.analysis.model_review?.reference_edit_count > 0 && <p className="wb-comparison-note">{transcriberName(result.job)} {versionInfo(result.job)?.name} 包含 {result.analysis.model_review.reference_edit_count} 处人工参考修正。</p>}
-            {piano ? <PianoSheet key={`${result.job.id}-${shown.tab.mode}`} score={shown.tab} visibleRows={3} title={result.video.suggestion?.title} artist={result.video.suggestion?.artist}
+            {piano ? <PianoSheet key={`${result.job.id}-${shown.tab.mode}`} score={shown.tab} levels={pianoLevels && {items: pianoLevels.items, value: levelOf(shown.tab), busy: picked?.level}}
+              onLevelChange={level => { if (level !== levelOf(shown.tab)) choosePiano(shown.tab.mode, level, true); }} visibleRows={3} title={result.video.suggestion?.title} artist={result.video.suggestion?.artist}
               audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} initialListening={listening.current} onListeningChange={rememberListening}/>
             : <TabSheet key={result.job.id} jobId={result.job.id} tab={editedTab} marks={marks} editor={tabEdits} visibleRows={4}
               audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} title={result.video.suggestion?.title}
               initialListening={listening.current} onListeningChange={rememberListening}/>}
           </section>
           <VersionSwitcher job={job} jobs={result.versions || recent} onOpen={id => openJob(id, false, true)}/>
-          <Downloads job={result.job} files={result.files}/>
+          <Downloads job={result.job} level={piano ? levelOf(shown.tab) : 'none'} files={piano ? {...result.files, ...picked?.data?.files} : result.files}/>
         </div>}
       </div>
     </main>
