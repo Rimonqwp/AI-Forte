@@ -149,7 +149,7 @@ const TRANSCRIPTION_CHOICES = [
 function OptionsCard({health, instrument, setInstrument, device, setDevice, transcriber, setTranscriber, dettatoInput, setDettatoInput, arranger, setArranger, relayKey, setRelayKey, onStart, starting, disabled}) {
   const model = health?.arrangers?.find(item => item.id === arranger);
   const needsKey = arranger !== 'rules' && !(model ? model.key : health?.relay_key);
-  const devices = health?.devices || [{id: 'mac', label: '本机 Mac（Apple 芯片）', available: true, detail: ''}];
+  const devices = health?.devices || [{id: 'mac', label: '本机 Mac（Apple 芯片）', available: true}];
   const chosen = devices.find(item => item.id === device) || devices[0];
   const supports = item => {
     const models = item.transcribers || ['muscriptor-large'];
@@ -208,7 +208,6 @@ function OptionsCard({health, instrument, setInstrument, device, setDevice, tran
           <div className="wb-field">
             <CustomSelect label="转录设备" value={chosen.id} onChange={setDevice}
               options={devices.map(item => ({value: item.id, label: !item.available ? `${item.label} · 未连接` : supports(item) ? item.label : `${item.label} · 缺少所选模型`, disabled: !item.available || !supports(item)}))}/>
-            {chosen.detail && <small className={`wb-device-detail${chosen.available ? '' : ' is-off'}`}>{chosen.detail}</small>}
           </div>
         </div>
 

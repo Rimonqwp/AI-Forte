@@ -316,7 +316,7 @@ If the workbench service is unreachable at the start of a new transcription, sho
 
 ## Workbench conversion instructions
 
-In the conversion summary, replace the Google Cloud billing and model data notices with short usage instructions for tracking conversion progress, comparing versions, listening by bar, and reviewing the score before publishing. Mention version comparison when both transcription models are selected.
+In the conversion summary, replace the Google Cloud billing and model data notices with short usage instructions for tracking conversion progress, comparing versions, listening by bar, and reviewing the score before publishing. Mention version comparison when both transcription models are selected. Omit the device description below the transcription device selector.
 
 ## Workbench sing-along accompaniment
 

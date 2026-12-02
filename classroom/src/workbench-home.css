@@ -47,7 +47,6 @@
 .wb-setup .custom-select { width: 100%; }
 .wb-setup .custom-select-trigger { min-height: 40px; border-color: #ecd4c4; border-radius: 12px; background: #fffefb; }
 .wb-setup .custom-select-trigger:hover { border-color: #e2b8a1; }
-.wb-setup .wb-device-detail { margin-top: 6px; }
 .wb-setup .wb-label { font-size: 12px; color: #7d4636; }
 .wb-setup .wb-opt-sub { margin-top: 12px; }
 .wb-setup .wb-opt-sub > small, .wb-setup .wb-key small { font-size: 12px; line-height: 1.6; color: var(--muted); }
