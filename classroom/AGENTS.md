@@ -345,3 +345,9 @@ The administrator site-header background must reach the viewport right edge. Dis
 ## Custom administrator user tags
 
 Administrators can create shared named/color tags, rename or delete them, and assign or remove multiple tags in user account details. Persist the catalog and per-user assignments on the backend, show assigned tags in the user list and identity panel, and include tag names in user search. Tags are descriptive metadata: keep them separate from protected administrator roles and Firebase authentication claims.
+
+## Published AI score details
+
+Show published AI versions as song title followed by AI 转译, with the verified publishing account and a label that credits the user for reviewing and publishing the transcription. Use the first four bars of the actual tab for the preview. In compact rows show the available transposition count, up to three keys when space allows, and a plus count for the rest. Put the source link on a themed button and keep the AI badge out of the song metadata tags.
+
+For practice counts, ratings, and favourites, follow `docs/classroom/score-statistics.md` from the repository root. Count each opening of a specific version once for both guests and signed-in users.
