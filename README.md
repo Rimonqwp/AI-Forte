@@ -38,6 +38,8 @@ cd classroom && npm run dev            # Vite 把 /api/workbench 转到 127.0.0.
 
 《至少還有你》实测（4 分 39 秒，只补跑 Transkun）：GPU 运行 50 秒，连排队和传输 1.1 分钟；独奏改编 1,117 个音，原曲钢琴 781 个音，可弹性检查都是 0 处问题。
 
+MuScriptor 常把主唱和和声一起标成人声，也会有差半音的音。`piano_voice.py` 用原录音的谐波强度（左右声道共有的部分，纯计算、不跑模型）判断同时唱的几个音里哪个是主唱，并纠正明显偏了半音的调内音。四首歌中有多个候选的 378 处，与 Dettato + RMVPE 的两份结果对照（这两份也不是人工标注），一致的从 186 处升到约 345 处。人声停顿处补回钢琴或独奏乐器的旋律，间奏优先保留独奏乐器。云端完全没识别到的音补不回来。
+
 - 代码：`piano_cloud.py`（云端客户端）、`piano_arrange.py`（编配和检查）、`piano_export.py`（MIDI、MusicXML）、`piano_jobs.py`（任务流程），都在 `workbench/`；前端是 `classroom/src/` 里的 `PianoSheet.jsx`、`piano-abc.js`、`piano-player.js`。
 - 下载：双手 MIDI、左右手 MIDI、MusicXML；PDF 用谱面上的打印按钮存。
 - 试听用 Salamander Grand Piano 采样（Alexander Holm，CC BY 3.0，文件和许可在 `classroom/public/assets/piano/`）。

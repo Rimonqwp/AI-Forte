@@ -7,7 +7,7 @@ Job folder, beside what every job has (jobs.py):
 """
 import time
 
-from . import jobs, piano_arrange, piano_cloud, piano_export, remote
+from . import jobs, piano_arrange, piano_cloud, piano_export, piano_voice, remote
 from .analysis import analyse
 from .audio_grid import calibrate_grid
 
@@ -147,9 +147,14 @@ class PianoPipeline(jobs.Pipeline):
         self.step('arrange', 'running', .1, '分配左右手')
         title = job['video']['suggestion']['title'] or job['video']['title']
         self.scores, self.unavailable = {}, {}
+        try:
+            notes = piano_voice.measure(self.folder/'source'/'song.wav', self.notes)
+        except Exception as exc:
+            notes = self.notes
+            self.log('主唱与和声的录音核对未完成，按音高连贯性挑选主旋律：'+str(exc))
         for mode, label in MODES.items():
             try:
-                self.scores[mode] = piano_arrange.make(mode, self.notes, self.piano, self.analysis, title)
+                self.scores[mode] = piano_arrange.make(mode, notes, self.piano, self.analysis, title)
             except piano_arrange.PianoError as exc:
                 self.unavailable[mode] = str(exc)
                 self.log(f'{label}：{exc}')

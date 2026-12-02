@@ -10,6 +10,7 @@ and the report says how much.
 """
 import bisect
 import collections
+import math
 
 from . import arrange
 
@@ -194,7 +195,45 @@ def sung_zones(voice):
     return zones
 
 
-def sung_melody(voice, g):
+HEARD, LEAP, HEIGHT = 12., .2, .1  # Weights: how strongly a note sounds, how far the line moves, how far it lies under others.
+
+
+def sung_lead(groups):
+    """{step: the lead's note} where singers overlap: what sounds strongest, as a line without needless leaps.
+
+    Chosen over all notes at once, so one doubtful note cannot pull the rest of a chorus into a harmony part. At
+    nearly equal evidence the upper part is the tune.
+    """
+    best, last = {None: (0., ())}, None
+    for step in sorted(groups):
+        options = {}
+        for n in sorted(groups[step], key=lambda n: n['end']-n['start']):
+            options[n['pitch']] = n
+        loudest = max(n.get('strength') or 0. for n in options.values())
+        start = min(n['start'] for n in options.values())
+        near = math.exp(last-start) if last is not None else 0.
+        following = {}
+        for pitch, n in options.items():
+            weaker = 1-n['strength']/loudest if loudest and n.get('strength') is not None else 0.
+            own = HEARD*weaker+HEIGHT*(max(options)-pitch)
+            came = min(best, key=lambda q: best[q][0]+(LEAP*near*min(12, abs(pitch-q)) if q is not None else 0.))
+            cost = best[came][0]+(LEAP*near*min(12, abs(pitch-came)) if came is not None else 0.)
+            following[pitch] = cost+own, (best[came][1], step, n)
+        best, last = following, start
+    path, lead = min(best.values(), key=lambda b: b[0])[1], {}
+    while path:
+        path, step, n = path
+        lead[step] = n
+    return lead
+
+
+def without_slides(group, g):
+    """A step's sung notes without the ones that only slide into the next: too short to write, and over when it starts."""
+    return [n for n in group if n['end']-n['start'] >= .5*g.step
+            or not any(m is not n and m['start'] >= n['end']-.03 and m['end']-m['start'] > n['end']-n['start'] for m in group)]
+
+
+def sung_melody(voice, g, scale=frozenset(range(12))):
     """The lead singing on the grid, moved by whole octaves to where a right hand plays a tune."""
     if not voice:
         return []
@@ -202,7 +241,12 @@ def sung_melody(voice, g):
     groups = collections.defaultdict(list)
     for n, step, shift in zip(voice, arrange.sung_steps(voice, positions, g), shifts):
         groups[step].append(dict(n, end_step=round(g.position(n['end'])-shift)))
-    picked = [dict(n, step=step) for step, n in sorted(arrange.lead_line(groups).items()) if step >= 0]
+    groups = {step: without_slides(group, g) for step, group in groups.items()}
+    lead = sung_lead(groups) if any('strength' in n for n in voice) else arrange.lead_line(groups)
+    def pitch(n):  # What sounds beside the transcribed note is a slide unless it belongs to the key.
+        heard = n.get('heard', n['pitch'])
+        return heard if heard % 12 in scale else n['pitch']
+    picked = [dict(n, step=step, pitch=pitch(n)) for step, n in sorted(lead.items()) if step >= 0]
     melody = [{'step': n['step'], 'steps': max(1, n['end_step']-n['step']), 'pitch': n['pitch'], 'source': 'voice'} for n in picked]
     for m in melody:
         m['end'] = m['step']+m['steps']
@@ -274,7 +318,34 @@ def left_hand(half, tones, bass, accompaniment, top):
     return out
 
 
-def solo_events(notes, piano, g, bars, chords):
+def soloist(events):
+    """The line of the instrument that plays a melody rather than chords here (one note at a time, and moving), or []."""
+    best = []
+    lines = collections.defaultdict(list)
+    for e in events:
+        lines[e['source']].append(e)
+    for line in lines.values():
+        attacks = len({e['step'] for e in line})
+        if len(line) <= 1.3*attacks and len({e['pitch'] for e in line}) >= 3 and attacks > len({e['step'] for e in best}):
+            best = line
+    return best
+
+
+def rests_between(line, bars):
+    """Parts of bars with singing in which nobody sings for a beat or more: [(from, to)]."""
+    out = []
+    sung = {m['step']//16 for m in line}
+    edges = [(0, 0)]+[(m['step'], m['step']+m['steps']) for m in line]+[(bars*16, bars*16)]
+    for (_, end), (start, _) in zip(edges, edges[1:]):
+        while end < start:
+            stop = min(start, (end//16+1)*16)
+            if end//16 in sung and stop-end >= 4:
+                out.append((end, stop))
+            end = stop
+    return out
+
+
+def solo_events(notes, piano, g, bars, chords, scale):
     notes = usable(notes)
     voice = sorted((n for n in notes if n['instrument'] == 'voice'), key=lambda n: n['start'])
     zones = sung_zones(voice)
@@ -286,14 +357,36 @@ def solo_events(notes, piano, g, bars, chords):
     bass = [snapped(n, g) for n in notes if arrange.is_bass(n['instrument'])]
     others = [snapped(n, g) for n in notes if n['instrument'] not in ('drums', 'voice') and not arrange.is_bass(n['instrument'])]
     recorded = [dict(snapped(n, g), sung=sung(n)) for n in found]
-    melody = sung_melody(voice, g)
+    melody = sung_melody(voice, g, scale)
     played_bars = collections.Counter(e['step']//16 for e in recorded if not e['sung'])
     sung_bars = {m['step']//16 for m in melody}
     right, left, whole = [], [], []
+    bands = [e for e in others if e['pitch'] >= 52 and not is_keyboard(e['source'])]
+    led = {}  # Bars of an interlude in which another instrument has the tune.
+    bar = 0
+    while bar < bars:
+        stop = bar+1
+        while bar not in sung_bars and stop < bars and stop not in sung_bars:
+            stop += 1
+        if bar not in sung_bars:
+            solo = soloist([e for e in bands if bar*16 <= e['step'] < stop*16])
+            played = {e['step'] for e in recorded if bar*16 <= e['step'] < stop*16}
+            if len({e['step'] for e in solo}) > max(3*(stop-bar), len(played)):
+                led.update({b: [e for e in solo if e['step']//16 == b] for b in range(bar, stop)})
+        bar = stop
     for bar in range(bars):
         if bar in sung_bars:
             continue
         here = [e for e in recorded if e['step']//16 == bar]
+        if bar in led:
+            # The piano's own top line only where the soloist pauses for a beat.
+            tune = skyline(led[bar])
+            at = [e['step'] for e in tune]
+            tune += [e for e in skyline([e for e in here if e['pitch'] >= 55])
+                     if min((s for s in at if s >= e['step']), default=(bar+1)*16)-max((s for s in at if s <= e['step']), default=bar*16-4) >= 4
+                     and not any(t['step'] <= e['step'] < t['step']+t['steps'] for t in tune)]
+            right.extend(dict(e, role='melody', hand='R', pitch=fold_into(e['pitch'], 55, 91)) for e in tune)
+            continue
         if played_bars[bar] >= 6:
             # The pianist has the stage: keep what is played.
             whole.extend(here)
@@ -301,6 +394,17 @@ def solo_events(notes, piano, g, bars, chords):
         lead = skyline([e for e in others if e['step']//16 == bar and e['pitch'] >= 55] or [e for e in here if e['pitch'] >= 55])
         right.extend(dict(e, role='melody', hand='R', pitch=fold_into(e['pitch'], 55, 91)) for e in lead)
     right.extend(dict(m, role='melody', hand='R') for m in melody)
+    filled = 0
+    for first, stop in rests_between(melody, bars):
+        # While the singer rests, what answers is part of the tune; a chord struck again is not.
+        def line_of(events):
+            return skyline([e for e in events if first <= e['step'] < stop and e['pitch'] >= 52])
+        options = [line_of(recorded or [e for e in others if is_keyboard(e['source'])]), line_of(soloist([e for e in bands if first <= e['step'] < stop]))]
+        answer = max(options, key=lambda line: len({e['pitch'] for e in line}))
+        if len({e['pitch'] for e in answer}) < 3:
+            continue
+        filled += len(answer)
+        right.extend(dict(e, role='melody', hand='R', pitch=fold_into(e['pitch'], 55, 91), steps=min(e['steps'], stop-e['step'])) for e in answer)
     whole_bars = {e['step']//16 for e in whole}
     right.sort(key=lambda e: e['step'])
     line = []
@@ -357,7 +461,7 @@ def solo_events(notes, piano, g, bars, chords):
         a, b = g.to_step(p['start']), g.to_step(p['end'])
         if a >= 0 and b > a and a//16 in whole_bars:
             spans.append({'step': a, 'steps': min(b, (a//16+1)*16)-a})
-    report = dict(report, sung_notes=len(melody), recorded_bars=len(whole_bars))
+    report = dict(report, sung_notes=len(melody), recorded_bars=len(whole_bars), answers=filled)
     return events, sorted((s for s in spans if s['steps'] > 0), key=lambda s: s['step']), report
 
 
@@ -512,7 +616,7 @@ def make(mode, notes, piano, analysis, title):
     if mode == 'original':
         events, pedals, source = original_events(clean, piano, g)
     elif mode == 'solo':
-        events, pedals, source = solo_events(clean, piano, g, bars, chords)
+        events, pedals, source = solo_events(clean, piano, g, bars, chords, {(analysis['key']['major_tonic']+i) % 12 for i in NATURAL})
     else:
         raise PianoError('没有这种钢琴谱。')
     events = [dict(e) for e in events if 0 <= e['step'] < bars*16 and LOWEST <= e['pitch'] <= HIGHEST]

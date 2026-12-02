@@ -78,6 +78,66 @@ def test_the_solo_arrangement_carries_the_sung_tune_in_the_right_hand():
     assert any(n['role'] == 'bass' and n['source'] == 'electric_bass' for n in by_hand(score, 'L'))
 
 
+def tune_of(score, source=None):
+    return {n['step']: n['pitch'] for n in score['notes'] if n['role'] == 'melody' and n['hand'] == 'R' and source in (None, n['source'])}
+
+
+def test_the_lead_is_the_part_that_sounds_strongest_and_not_the_nearest_harmony():
+    notes = band()
+    lead = [n for n in notes if n['instrument'] == 'voice']
+    choir = [dict(n, pitch=n['pitch']-d, strength=2.) for n in lead[8:] for d in (4, 9)]
+    marked = [dict(n, strength=3.) if n in lead[8:] else n for n in notes]
+    assert tune_of(made('solo', marked+choir)[0], 'voice') == tune_of(made('solo')[0], 'voice')
+
+
+def test_one_doubtful_note_does_not_change_the_part_the_line_follows():
+    line = [64, 64, 66, 64, 64]
+    groups = {i*2: [dict(note(i*.25, .2, p, 'voice'), strength=1.), dict(note(i*.25, .2, p-4, 'voice'), strength=1.02 if i == 2 else .8)]
+              for i, p in enumerate(line)}
+    assert [n['pitch'] for _, n in sorted(pa.sung_lead(groups).items())] == line
+
+
+def test_a_slide_does_not_take_the_place_of_the_note_it_leads_to():
+    g = pa.grid_of(analyse(band()))
+    slide, held = note(1., .05, 69, 'voice'), note(1.05, .6, 68, 'voice')
+    assert pa.without_slides([slide, held], g) == [held]
+    assert pa.without_slides([held], g) == [held]
+
+
+def test_the_piano_answers_where_the_singer_rests_within_a_bar():
+    answer = [note(4.5+i*.25, .2, p) for i, p in enumerate((76, 77, 79, 74))]  # Beats two and three of the third bar.
+    notes = [n for n in band() if n['instrument'] != 'voice' or not 4.4 < n['start'] < 5.4]
+    quiet, answered = made('solo', notes)[0], made('solo', notes+answer)[0]
+    heard = {step: pitch for step, pitch in tune_of(answered).items() if step not in tune_of(quiet, 'voice')}
+    assert [heard[step] for step in sorted(heard)] == [76, 77, 79, 74]
+    assert tune_of(answered, 'voice') == tune_of(quiet, 'voice')
+
+
+def test_an_interlude_keeps_the_soloist_and_not_only_the_pianists_chords():
+    notes = [n for n in band() if n['instrument'] != 'voice' or not 8. <= n['start'] < 16.]
+    solo = [note(8+i*.25, .2, 67+(0, 2, 4, 5, 7)[i % 5], 'distorted_electric_guitar') for i in range(32)]
+    tune = tune_of(made('solo', notes+solo)[0], 'distorted_electric_guitar')
+    assert len(tune) >= 30
+
+
+def test_the_recording_tells_the_lead_from_a_wide_choir(tmp_path):
+    np, sf = pytest.importorskip('numpy'), pytest.importorskip('soundfile')
+    from workbench import piano_voice
+    rate = 22050
+    t = np.arange(rate*2)/rate
+    def tone(pitch):
+        f = 440*2**((pitch-69)/12)
+        return sum(.6**h*np.sin(2*np.pi*f*h*t) for h in range(1, 6))
+    centre, wide = .2*tone(68), .15*tone(64)
+    sf.write(tmp_path/'song.wav', np.stack([centre+wide, centre-.2*wide], axis=1), rate)
+    notes = [note(.2, 1., 64, 'voice'), note(.2, 1., 68, 'voice'), note(1.4, .3, 68, 'voice'), note(.2, 1., 40, 'electric_bass')]
+    choir, lead, alone, bass = piano_voice.measure(tmp_path/'song.wav', notes)
+    assert lead['strength'] > choir['strength'] > 0 and alone['heard'] == 68
+    assert 'strength' not in bass
+    wrong = piano_voice.measure(tmp_path/'song.wav', [note(.2, 1., 69, 'voice'), note(.2, 1., 67, 'voice')])
+    assert [n['heard'] for n in wrong] == [68, 68]
+
+
 def test_the_original_score_keeps_only_the_piano():
     score, report = made('original')
     assert {n['pitch'] for n in score['notes']} <= {p for low, chord in CHORDS for p in (low, *chord)}
