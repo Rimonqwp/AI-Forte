@@ -34,7 +34,7 @@ cd classroom && npm run dev            # Vite 把 /api/workbench 转到 127.0.0.
 - **独奏改编**：右手弹主旋律（有人声就用人声）和旋律下方有依据的和音，左手弹转录到的低音与伴奏音型，缺依据时才按和弦补分解和弦。
 - **原曲钢琴**：只还原录音里的钢琴，用动态规划分给左右手。录音里钢琴太少时会注明，只给独奏改编。
 
-所有模型都在 Google Cloud 上运行，本机只做节拍调性、编配、检查和导出；Google Cloud 不可用时任务直接报错，不会改用本机，后端也拒绝其它设备。沿用上面的 Cloud Run 任务 `muscriptor-gpu`，不新建任务、不重建镜像：每次执行用启动参数换成 `workbench/piano_runner.py`，一次开机跑完 MuScriptor（含人声第二遍）、htdemucs_6s 分离钢琴、[Transkun](https://github.com/Yujia-Yan/Transkun)（MIT，给出力度和踏板）、主唱分离和 SheetSage2-Refined（主旋律与和弦）。第一次执行会把 Transkun 的依赖和 htdemucs_6s 存进桶里的 `models/piano/`，主唱分离的权重存进 `models/separation/`，SheetSage2-Refined 的代码和权重存进 `models/sheetsage2/`。同一音频缺什么只补跑什么（以前的吉他任务的 MuScriptor 结果也沿用；没有人声的歌不分离主唱），都有时完全不启动 GPU。钢琴任务有自己的队列，不经中转站，也不用加花模型。
+所有模型都在 Google Cloud 上运行，本机只做节拍调性、编配、检查和导出；Google Cloud 不可用时任务直接报错，不会改用本机，后端也拒绝其它设备。沿用上面的 Cloud Run 任务 `muscriptor-gpu`，不新建任务、不重建镜像：每次执行用启动参数换成 `workbench/piano_runner.py`，一次开机跑完 MuScriptor（含人声第二遍）、htdemucs_6s 分离钢琴、[Transkun](https://github.com/Yujia-Yan/Transkun)（MIT，给出力度和踏板）、主唱分离和 SheetSage2-Refined（主旋律、和弦与拍点）。第一次执行会把 Transkun 的依赖和 htdemucs_6s 存进桶里的 `models/piano/`，主唱分离的权重存进 `models/separation/`，SheetSage2-Refined 的代码和权重存进 `models/sheetsage2/`。同一音频缺什么只补跑什么（以前的吉他任务的 MuScriptor 结果也沿用；没有人声的歌不分离主唱），都有时完全不启动 GPU。钢琴任务有自己的队列，不经中转站，也不用加花模型。
 
 《至少還有你》实测（4 分 39 秒）：从零全跑 GPU 运行 320 秒，连排队和传输 5.7 分钟（其中主唱分离 43 秒，含从桶里读 1.7 GB 权重）；只补跑 Transkun 时 50 秒、1.1 分钟；独奏改编 1,127 个音，原曲钢琴 784 个音，可弹性检查都是 0 处问题。
 
@@ -57,6 +57,20 @@ MuScriptor 常把主唱和和声一起标成人声，也会有差半音的音。
 | 情歌（没有参与主唱切分的调参） | 9/20，22.4% | 10/26，19.8% |
 
 同时试了 GAME 1.0.3 medium（歌声转音符）：会把滑音写成单独的音（《嘉宾》多 121 个），分离不干净时漏得多（《我記得》少 116 个），没有采用。只补跑这一部分 GPU 99 秒，其中大半是从桶里读 2.9 GB 权重。以前转过的歌再转一次会只补跑这一部分。
+
+拍点先由转录音符估计，它按整首歌一个速度找拍，鼓和乐队进来后很准，自由速度的前奏和尾奏会找错：音落在错的拍上，小节数也不对。同一次开机里 SheetSage2-Refined 的节拍头另存 `beats.json`（多用 1–2 秒 GPU；编译用的 numba 存进桶里的 `models/piano/wheels-beats/`），`piano_beats.py` 只在两者明显分开的段落改用它的拍，并对到附近的起音上；其余的拍不动。它按半拍或倍速数拍时换算回来；段落两边的小节对不上、速度与全曲相差太多，或大部分拍都对不上时，沿用原来的拍。没有 `beats.json` 时同样沿用。
+
+独奏改编里只有钢琴在弹的整段（`piano_alone`，按段落而不是逐小节判断）保留录音里的钢琴，包括停顿，不另编左手，也不填旋律；歌手在这一段的最后半小节弱起时，钢琴弹到小节结束。附近没有别的声音时，分轨和整首两份 Transkun 都有的轻音也保留。难易度同样按这样的小节处理。
+
+| 歌曲（分钟:秒） | 改用的段落 | 结果 |
+| --- | --- | --- |
+| 阿拉斯加海灣 | 0:00–0:23 钢琴前奏、3:38–3:57 尾奏 | 前奏小节线与实际弹奏相差不超过 0.05 秒，原来最多差约 1 秒（半小节） |
+| 情歌 | 0:01–0:11 弦乐前奏、4:14–4:19 尾奏 | 前奏每拍 1 秒，原来按 0.86 秒数 |
+| 我記得 | 5:13–5:30 尾奏 | 长和弦回到拍上 |
+| 嘉宾 | 5:19–5:33 尾奏 | 其余 401 拍不变 |
+| 至少還有你 | 无 | 289 拍全部不变 |
+
+乐谱仍按 4/4 记谱：歌里插入的 2/4 小节（如《情歌》2:17 和 3:00 附近）不会单独写出，之后的小节线以全曲多数为准。
 
 退回主唱切分时，云端用 [Mel-Band RoFormer 主唱/和声模型](https://huggingface.co/becruily/mel-band-roformer-karaoke)（`piano_separator.py`）直接从原曲分出不含和声的主唱，存成 `transcription/piano/lead.wav`；本机的 `piano_lead.py` 测出它的连续音高（YIN，纯计算、不跑模型），再按音节切分：
 
