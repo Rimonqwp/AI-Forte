@@ -1,5 +1,5 @@
 """Queryable community/catalog tables, independent of account-state migrations."""
-from sqlalchemy import (Boolean, CheckConstraint, Column, ForeignKey, ForeignKeyConstraint, Index,
+from sqlalchemy import (BigInteger, Boolean, CheckConstraint, Column, ForeignKey, ForeignKeyConstraint, Index,
                         Integer, JSON, LargeBinary, MetaData, String, Table, Text)
 
 metadata = MetaData()
@@ -45,6 +45,23 @@ scores = Table('catalog_scores', metadata,
     Column('transcription_model', Text, nullable=False), Column('arrangement_model', Text, nullable=False),
     Column('uid', String(128), nullable=False), Column('created_at', Text, nullable=False),
     ForeignKeyConstraint(['song_id', 'arrangement_id'], ['catalog_arrangements.song_id', 'catalog_arrangements.id'], ondelete='CASCADE'))
+
+practice_counts = Table('catalog_practice_counts', metadata,
+    Column('song_id', String(100), primary_key=True), Column('arrangement_id', String(100), primary_key=True),
+    Column('count', BigInteger, nullable=False), CheckConstraint('count > 0'),
+    ForeignKeyConstraint(['song_id', 'arrangement_id'], ['catalog_arrangements.song_id', 'catalog_arrangements.id'], ondelete='CASCADE'))
+practice_events = Table('catalog_practice_events', metadata,
+    Column('song_id', String(100), primary_key=True), Column('arrangement_id', String(100), primary_key=True),
+    Column('event_id', String(32), primary_key=True),
+    ForeignKeyConstraint(['song_id', 'arrangement_id'], ['catalog_arrangements.song_id', 'catalog_arrangements.id'], ondelete='CASCADE'))
+song_ratings = Table('catalog_song_ratings', metadata,
+    Column('song_id', String(100), ForeignKey('catalog_songs.id', ondelete='CASCADE'), primary_key=True),
+    Column('uid', String(128), primary_key=True), Column('value', Integer, nullable=False), CheckConstraint('value BETWEEN 1 AND 5'))
+arrangement_ratings = Table('catalog_arrangement_ratings', metadata,
+    Column('song_id', String(100), primary_key=True), Column('arrangement_id', String(100), primary_key=True),
+    Column('uid', String(128), primary_key=True), Column('value', Integer, nullable=False), CheckConstraint('value BETWEEN 1 AND 5'),
+    ForeignKeyConstraint(['song_id', 'arrangement_id'], ['catalog_arrangements.song_id', 'catalog_arrangements.id'], ondelete='CASCADE'))
+
 posts = Table('community_posts', metadata,
     Column('id', String(100), primary_key=True),
     Column('song_id', String(100), ForeignKey('catalog_songs.id'), nullable=True),

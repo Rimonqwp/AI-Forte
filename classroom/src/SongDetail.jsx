@@ -19,6 +19,8 @@ import SongDiscussions from './SongDiscussions.jsx';
 import { isRemoteCover, remoteCoverFallback } from './song-cover.js';
 import { PublishedTabPreview, VersionKeys } from './PublishedTabPreview.jsx';
 import { archiveVersionTitle, isPublishedAiTab } from './published-tab.js';
+import { ScoreRatingControl } from './ScoreRatingControl.jsx';
+import { recordPracticeOpening, refreshScoreMetrics, useScoreMetrics, withScoreMetrics } from './score-metrics.js';
 import './tab-practice.css';
 const ScorePractice = lazy(()=>import('./ScorePractice.jsx'));
 const TabPractice = lazy(()=>import('./TabPractice.jsx'));
@@ -182,10 +184,12 @@ export function ClassroomApp() {
   </PageLayout>;
 }
 
-function SongDetail({song,onClose,initialVersionId,returnLabel='返回搜索结果'}) {
+function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返回搜索结果'}) {
   const motion = useMotionSurface('dialog');
   const catalog = useCatalog();
-  const versions = catalog.versions.filter(version => version.song_id === song.id);
+  const metrics = useScoreMetrics(catalogSong.id);
+  const song = withScoreMetrics(metrics, catalogSong);
+  const versions = catalog.versions.filter(version => version.song_id === song.id).map(version => withScoreMetrics(metrics, song, version));
   const practiceStats=songPracticeStats(song);
   const [filters,setFilters]=useState(defaultFilters);
   const [sort,setSort]=useState('最热推荐');
@@ -205,12 +209,30 @@ function SongDetail({song,onClose,initialVersionId,returnLabel='返回搜索结�
   const setSongSaved=next=>setSongFavorites(values=>(typeof next==='function'?next(values.includes(song.id)):next)?[...new Set([...values,song.id])]:values.filter(id=>id!==song.id));
   const [section,setSection]=useState('versions');
   const [discussionCount,setDiscussionCount]=useState(0);
-  const [selected,setSelected]=useState(()=>versions.find(version=>version.id===initialVersionId)||null);
+  const [selectedId,setSelectedId]=useState(initialVersionId || null);
+  const selected = versions.find(version => version.id === selectedId);
+  const activeVersionId = selected?.id;
+  const activeOpening = useRef(null);
   const practicePresence = useMotionPresence(!!selected);
   const { user } = useAccount();
   useTrackScorePreview(user?.uid, song.id, !selected);
+  useEffect(() => {
+    const controller = new AbortController();
+    // The catalogue remains visible while refreshing shared numbers for this song.
+    void refreshScoreMetrics(song.id, controller.signal).catch(() => {});
+    return () => controller.abort();
+  }, [song.id]);
   useEffect(()=>{ if(user?.uid) recordScoreVisit(user.uid, 'recent', song.id); },[user?.uid,song.id]);
   useEffect(()=>{ if(user?.uid && selected) recordScoreVisit(user.uid, 'practiced', song.id, selected.id); },[user?.uid,song.id,selected?.id]);
+  useEffect(() => {
+    const versionId = selected?.id;
+    if (!versionId) { activeOpening.current = null; return; }
+    if (activeOpening.current === versionId) return;
+    activeOpening.current = versionId;
+    void recordPracticeOpening(song.id, versionId).catch(() => {
+      window.dispatchEvent(new CustomEvent('classroom:toast', {detail: {message: '暂时未能同步这次练习次数。', tone: 'warning'}}));
+    });
+  }, [song.id, selected?.id]);
   const [tempo,setTempo]=useState(80);
   const [playing,setPlaying]=useState(false);
   const [toast,setToast]=useState('');
@@ -218,19 +240,19 @@ function SongDetail({song,onClose,initialVersionId,returnLabel='返回搜索结�
   const dialog=useRef(null),audio=useRef(null),nodes=useRef([]),timer=useRef(null),toastTimer=useRef(null);
   const stop=()=>{nodes.current.forEach(node=>{try{node.stop();}catch{}});nodes.current=[];clearTimeout(timer.current);setPlaying(false);};
   const notify=text=>{setToast(text);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),3200);};
-  const close=()=>{stop();setSelected(null);};
+  const close=()=>{stop();setSelectedId(null);};
   const back=()=>{onClose();};
   useEffect(()=>{const previousTitle=document.title;document.title=`${song.title} · 玩家编配版本 · 谱芽岛`;return()=>{document.title=previousTitle;};},[song.title]);
   useEffect(()=>()=>{nodes.current.forEach(node=>{try{node.stop();}catch{}});clearTimeout(timer.current);clearTimeout(toastTimer.current);audio.current?.close();},[]);
   useEffect(()=>lockPageScroll(),[]);
-  useEffect(()=>{if(selected)return;const previous=document.activeElement, closingRoot=overlayDialog.current;overlayDialog.current?.focus({preventScroll:true});const handle=event=>{if(event.key==='Escape'){event.preventDefault();onClose();}if(event.key==='Tab'){const controls=[...overlayDialog.current.querySelectorAll('button,input,select,a[href],summary')].filter(el=>!el.disabled&&el.getClientRects().length);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&(document.activeElement===first||document.activeElement===overlayDialog.current)){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}};document.addEventListener('keydown',handle);return()=>{document.removeEventListener('keydown',handle);restoreOverlayFocus(previous,closingRoot);};},[selected,onClose]);
+  useEffect(()=>{if(activeVersionId)return;const previous=document.activeElement, closingRoot=overlayDialog.current;overlayDialog.current?.focus({preventScroll:true});const handle=event=>{if(event.key==='Escape'){event.preventDefault();onClose();}if(event.key==='Tab'){const controls=[...overlayDialog.current.querySelectorAll('button,input,select,a[href],summary')].filter(el=>!el.disabled&&el.getClientRects().length);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&(document.activeElement===first||document.activeElement===overlayDialog.current)){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}};document.addEventListener('keydown',handle);return()=>{document.removeEventListener('keydown',handle);restoreOverlayFocus(previous,closingRoot);};},[activeVersionId,onClose]);
   useEffect(()=>{if(!practicePresence.present)return;const previous=document.activeElement, closingRoot=dialog.current;dialog.current?.focus();const escape=event=>{if(event.key==='Escape')close();if(event.key==='Tab'){const controls=[...(overlayDialog.current?.querySelectorAll('button,input,select')||[])].filter(el=>!el.disabled&&el.getClientRects().length);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&(document.activeElement===first||document.activeElement===dialog.current)){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}};document.addEventListener('keydown',escape);return()=>{document.removeEventListener('keydown',escape);restoreOverlayFocus(previous,closingRoot);};},[practicePresence.present]);
   const play=async()=>{if(playing){stop();return;}audio.current ||= new (window.AudioContext||window.webkitAudioContext)();await audio.current.resume();const start=audio.current.currentTime+.05,beat=60/tempo;[60,64,67,72,67,64,62,60].forEach((note,i)=>{const osc=audio.current.createOscillator(),gain=audio.current.createGain();osc.type=selected?.instrument==='钢琴'?'sine':'triangle';osc.frequency.value=440*Math.pow(2,(note-69)/12);gain.gain.setValueAtTime(0,start+i*beat);gain.gain.linearRampToValueAtTime(.12,start+i*beat+.015);gain.gain.exponentialRampToValueAtTime(.001,start+(i+.95)*beat);osc.connect(gain);gain.connect(audio.current.destination);osc.start(start+i*beat);osc.stop(start+(i+1)*beat);nodes.current.push(osc);});setPlaying(true);timer.current=setTimeout(()=>setPlaying(false),beat*8000);notify('正在播放练习音色。');};
   const change=(key,value)=>setFilters(previous=>({...previous,[key]:value}));
   const performances=demoPerformances.map(performance=>({...performance,singer:performance.singer||song.artist,count:versions.filter(version=>version.performanceId===performance.id).length})).filter(performance=>performance.count>0);
   const performanceLabel=version=>{const performance=performances.find(item=>item.id===version.performanceId);return `${performance.kind} · ${performance.singer}`;};
   const visible=versions.filter(version=>(filters.singer==='all'||version.performanceId===filters.singer)&&(filters.instrument==='全部乐器'||version.instrument===filters.instrument)&&(filters.level==='难度'||version.level===Number(filters.level))&&(filters.type==='谱子类型'||version.type===filters.type)&&(filters.key==='调性'||version.key===filters.key));
-  visible.sort((a,b)=>sort==='最新发布'?b.created_at.localeCompare(a.created_at):sort==='评分最高'?(b.rating||0)-(a.rating||0)||versionRank(a)-versionRank(b):sort==='最适合新手'?a.level-b.level:versionRank(a)-versionRank(b));
+  visible.sort((a,b)=>sort==='最新发布'?b.created_at.localeCompare(a.created_at):sort==='评分最高'?(b.rating||0)-(a.rating||0)||(b.ratingCount||0)-(a.ratingCount||0)||versionRank(a)-versionRank(b):sort==='最适合新手'?a.level-b.level:(b.practiceCount||0)-(a.practiceCount||0)||versionRank(a)-versionRank(b));
   const sectionItems=[{id:'info',label:'歌曲信息',Icon:MusicNotes},{id:'versions',label:'选择乐谱版本',Icon:GraduationCap},{id:'comments',label:'相关讨论',count:discussionCount,Icon:ChatCircle}];
   const chooseSection=id=>{setSection(id);overlayDialog.current?.querySelector(`#${id==='info'?'detail-song-info':`detail-${id}`}`)?.scrollIntoView({behavior:'smooth',block:'start'});};
   const sectionNav=<div className="detail-side-nav" role="navigation" aria-label="歌曲详情导航">{sectionItems.map(({id,label,Icon,count})=><button key={id} className={section===id?'active':''} aria-current={section===id?'location':undefined} onClick={()=>chooseSection(id)}><Icon size={22}/><span>{label}</span>{count!==undefined&&<small>（{count}）</small>}</button>)}</div>;
@@ -241,7 +263,7 @@ function SongDetail({song,onClose,initialVersionId,returnLabel='返回搜索结�
     ? (song.source.source_url || (song.source.video_id ? `https://www.youtube.com/watch?v=${song.source.video_id}` : ''))
     : '';
   const versionBadgeLabel = version => (isPublishedAiTab(version) && (!version.badge || version.badge === '新上架') ? OFFICIAL_AI_TAG : version.badge);
-  const openVersion = version => {stop();setSelected(version);};
+  const openVersion = version => {stop();setSelectedId(version.id);};
   return <div {...motion} className="song-detail-mode detail-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)onClose();}}>
     <div className={'detail-overlay-frame'+(practicePresence.present?' has-practice':'')} role="dialog" aria-modal="true" aria-label={`${song.title} · 选择乐谱版本`} tabIndex={-1} ref={overlayDialog}><div className="detail-overlay-header">{!practicePresence.present&&<><button className="detail-back" onClick={back}><ArrowLeft size={16}/>{returnLabel}</button>{sectionNav}</>}<button className="detail-overlay-close" aria-label="关闭版本选择" onClick={onClose}><X size={21}/></button></div>
     <main data-motion="page" data-motion-state={practicePresence.present?'exit':'enter'} className="song-detail-page" hidden={practicePresence.present}>
@@ -261,7 +283,11 @@ function SongDetail({song,onClose,initialVersionId,returnLabel='返回搜索结�
           {!!displayTags.length && <div className="detail-song-tags">{displayTags.map(tag => <span key={tag}>{tag}</span>)}</div>}
           <p className="detail-song-facts"><span><MusicNotes size={17}/>原调：{song.key.replace(/\s*大调$/, '')} 调</span><span>难度：<Rating level={song.level}/></span></p>
           <SupportedInstruments versions={versions}/>
-          <div className="detail-song-stats"><span><Fire size={18} weight="fill"/>{formatPracticeTotal(practiceStats.total)}次练习</span><button onClick={()=>setSongSaved(!songSaved)} aria-pressed={songSaved} aria-label={`收藏${song.title}`}><Heart size={20} weight={songSaved?'fill':'regular'}/>{songSaved?'已收藏':'收藏歌曲'}</button><span><Star size={18} weight="fill"/>暂无评分</span></div>
+          <div className="detail-song-stats">
+            <span aria-live="polite" title={practiceStats.total?.toLocaleString('zh-CN')}><Fire size={18} weight="fill"/>{formatPracticeTotal(practiceStats.total)}次练习</span>
+            <button onClick={()=>setSongSaved(!songSaved)} aria-pressed={songSaved} aria-label={`${songSaved ? '取消收藏' : '收藏'}${song.title}`}><Heart size={20} weight={songSaved?'fill':'regular'}/>{songSaved?'已收藏':'收藏歌曲'}</button>
+            <ScoreRatingControl songId={song.id} rating={song.rating} ratingCount={song.ratingCount}/>
+          </div>
         </div>
         <aside className="detail-advice"><h3><Lightbulb size={24}/>选择建议 <small>· 不同版本适合不同的练习目标</small></h3><div className="detail-advice-cards">{[{Icon:Plant,title:'新手推荐',tone:'green',tips:['和弦简单、易上手','适合零基础入门']},{Icon:Microphone,title:'适合弹唱',tone:'pink',tips:['边弹边唱、氛围感强','适合自弹自唱练习']},{Icon:Target,title:'进阶提升',tone:'purple',tips:['指弹 / 独奏版本','提升演奏技巧与表现力']}].map(({Icon,title,tone,tips})=><div className={tone} key={title}><h4><Icon size={21}/>{title}</h4>{tips.map(tip=><p key={tip}><Check size={17}/>{tip}</p>)}</div>)}</div></aside>
       </section>
@@ -318,8 +344,8 @@ function SongDetail({song,onClose,initialVersionId,returnLabel='返回搜索结�
                 </div>
                 <div className="detail-list-cell" role="cell">{ai ? <VersionKeys songId={song.id} version={version}/> : <span className="detail-list-key">{version.key}</span>}</div>
                 <div className="detail-list-cell" role="cell"><Rating level={version.level}/></div>
-                <div className="detail-list-cell detail-list-num" role="cell"><SpeakerHigh size={14}/>{version.practiceCount??'—'}</div>
-                <div className="detail-list-cell detail-list-num" role="cell"><Star size={13} weight="fill" className="detail-list-star"/>{version.rating??'—'}</div>
+                <div className="detail-list-cell detail-list-num" role="cell"><SpeakerHigh size={14}/>{formatPracticeTotal(version.practiceCount)}</div>
+                <div className="detail-list-cell" role="cell"><ScoreRatingControl songId={song.id} versionId={version.id} rating={version.rating} ratingCount={version.ratingCount}/></div>
                 <div className="detail-list-cell detail-list-date" role="cell">{new Date(version.created_at).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})}<small>{new Date(version.created_at).getFullYear()}</small></div>
                 <div className="detail-list-actions" role="cell">
                   <button type="button" className="detail-list-save" aria-label={`${isSaved?'取消收藏':'收藏'}${version.author}的${version.subtitle}`} aria-pressed={isSaved} onClick={()=>setSaved(previous=>previous.includes(version.id)?previous.filter(id=>id!==version.id):[...previous,version.id])}><Heart size={17} weight={isSaved?'fill':'regular'}/></button>
@@ -351,7 +377,7 @@ function SongDetail({song,onClose,initialVersionId,returnLabel='返回搜索结�
               {ai ? <PublishedTabPreview songId={song.id} versionId={version.id} onOpen={open}/>
                 : <div className="detail-sheet-strip" role="img" aria-label={`${version.instrument}编配谱面预览`}>{[0,1].map(row => <img key={row} className="detail-sheet-row" src={detailAssets + `sheet-${version.sheet}.png`} alt=""/>)}</div>}
               <p className="detail-version-description">{version.description}</p>
-              <div className="detail-version-stats"><span><SpeakerHigh size={16}/>{version.practiceCount??'—'}次练习</span><span><Star size={15} weight="fill"/>{version.rating??'暂无'}{version.rating?' 分':'评分'}</span><small>收录：{new Date(version.created_at).toLocaleDateString()}</small></div>
+              <div className="detail-version-stats"><span><SpeakerHigh size={16}/>{formatPracticeTotal(version.practiceCount)}次练习</span><ScoreRatingControl songId={song.id} versionId={version.id} rating={version.rating} ratingCount={version.ratingCount}/><small>收录：{new Date(version.created_at).toLocaleDateString()}</small></div>
             </article>;
           })}</div>
         )}

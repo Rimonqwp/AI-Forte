@@ -1,17 +1,17 @@
 import { auth } from './firebase.js';
 
 const base = (import.meta.env.VITE_ACCOUNT_API_BASE || '/api/account') + '/content';
-export async function contentRequest(path, options = {}) {
+export async function contentRequest(path, {publicOnly = false, ...options} = {}) {
   const method = (options.method || 'GET').toUpperCase();
   for (let attempt = 0; ; attempt++) {
-    await auth.authStateReady();
-    const user = auth.currentUser;
+    if (!publicOnly) await auth.authStateReady();
+    const user = publicOnly ? null : auth.currentUser;
     const token = user ? await user.getIdToken() : null;
     const response = await fetch(base + path, {
       ...options,
       headers: {'Content-Type': 'application/json', ...(token && {Authorization: `Bearer ${token}`}), ...options.headers},
     });
-    if (auth.currentUser?.uid !== user?.uid) {
+    if (!publicOnly && auth.currentUser?.uid !== user?.uid) {
       if (method === 'GET' && attempt < 2 && !options.signal?.aborted) continue;
       throw new Error('账号已切换，请重试。');
     }

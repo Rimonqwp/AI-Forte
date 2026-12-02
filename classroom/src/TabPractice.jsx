@@ -114,7 +114,7 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
         </span>
       </div>
       <div className="practice-counts">
-        <span title="练习次数"><Clock size={16}/>{version.practiceCount ?? '—'} 次练习</span>
+        <span title="练习次数" aria-live="polite"><Clock size={16}/>{version.practiceCount?.toLocaleString('zh-CN') ?? '—'} 次练习</span>
         <span aria-live="polite"><Heart size={16} weight={saved ? 'fill' : 'regular'}/>{saved ? '已收藏此版本' : '未收藏此版本'}</span>
       </div>
     </header>

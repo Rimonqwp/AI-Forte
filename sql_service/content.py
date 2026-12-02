@@ -33,8 +33,11 @@ def now():
 
 
 def insert_once(db, table, values):
-    insert = pg_insert if db.dialect.name == 'postgresql' else sqlite_insert
-    db.execute(insert(table).values(**values).on_conflict_do_nothing())
+    db.execute(upsert(db, table).values(**values).on_conflict_do_nothing())
+
+
+def upsert(db, table):
+    return (pg_insert if db.dialect.name == 'postgresql' else sqlite_insert)(table)
 
 
 def seed_catalog(engine):
@@ -100,6 +103,14 @@ class CommentWrite(CleanBody):
 
 class Toggle(CleanBody):
     active: bool = Field(strict=True)
+
+
+class PracticeOpening(CleanBody):
+    event_id: str = Field(pattern=r'^[a-f0-9]{32}$')
+
+
+class RatingWrite(CleanBody):
+    value: int | None = Field(ge=1, le=5, strict=True)
 
 
 OPEN_STRINGS = {1: 64, 2: 59, 3: 55, 4: 50, 5: 45, 6: 40}
@@ -272,6 +283,71 @@ def public_versions(db, song_id=None, user=None):
     return versions
 
 
+def total_practice():
+    counts = s.practice_counts.c
+    return select(func.coalesce(func.sum(counts.count), 0)).where(counts.song_id == s.songs.c.id).scalar_subquery()
+
+
+def rating_query(table):
+    return select(func.avg(table.c.value).label('rating'), func.count().label('n'))
+
+
+def rating_fields(rating, count):
+    return {'rating': round(float(rating), 2) if count else None, 'ratingCount': count}
+
+
+def attach_metrics(db, songs, versions=None):
+    if not songs:
+        return
+    ids = [song['id'] for song in songs]
+    counts = s.practice_counts.c
+    totals, by_version = {}, {}
+    for song_id, version_id, count in db.execute(select(counts.song_id, counts.arrangement_id, counts.count).where(counts.song_id.in_(ids))):
+        totals[song_id] = totals.get(song_id, 0) + count
+        by_version[song_id, version_id] = count
+    song_ratings = s.song_ratings
+    averages = {song_id: (rating, count) for rating, count, song_id in db.execute(
+        rating_query(song_ratings).add_columns(song_ratings.c.song_id).where(song_ratings.c.song_id.in_(ids)).group_by(song_ratings.c.song_id))}
+    for song in songs:
+        song['totalPracticeCount'] = totals.get(song['id'], 0)
+        song.update(rating_fields(*averages.get(song['id'], (None, 0))))
+    if versions is None:
+        return
+    ratings = s.arrangement_ratings
+    averages = {(song_id, version_id): (rating, count) for rating, count, song_id, version_id in db.execute(
+        rating_query(ratings).add_columns(ratings.c.song_id, ratings.c.arrangement_id)
+        .where(ratings.c.song_id.in_(ids)).group_by(ratings.c.song_id, ratings.c.arrangement_id))}
+    for version in versions:
+        key = (version['song_id'], version['id'])
+        version['practiceCount'] = by_version.get(key, 0)
+        version.update(rating_fields(*averages.get(key, (None, 0))))
+
+
+def require_arrangement(db, song_id, version_id):
+    row = db.scalar(select(s.arrangements.c.id).where(s.arrangements.c.song_id == song_id, s.arrangements.c.id == version_id))
+    if row is None:
+        raise HTTPException(404, '乐谱版本不存在或已删除。')
+
+
+def rating_target(db, song_id, version_id):
+    if version_id is None:
+        require_row(db, s.songs, song_id)
+        return s.song_ratings, {'song_id': song_id}
+    require_arrangement(db, song_id, version_id)
+    return s.arrangement_ratings, {'song_id': song_id, 'arrangement_id': version_id}
+
+
+def target_filters(table, fields):
+    return [table.c[key] == value for key, value in fields.items()]
+
+
+def rating_result(db, table, target, uid=None):
+    filters = target_filters(table, target)
+    own_rating = func.max(table.c.value).filter(table.c.uid == uid).label('my_rating')
+    rating, count, mine = db.execute(rating_query(table).add_columns(own_rating).where(*filters)).one()
+    return dict(rating_fields(rating, count), myRating=mine)
+
+
 def create_router(identity):
     router = APIRouter(prefix='/api/account/content', tags=['曲库与社区'])
 
@@ -307,6 +383,7 @@ def create_router(identity):
             songs = [dict(row) for row in db.execute(select(s.songs).order_by(s.songs.c.position, s.songs.c.id)).mappings()]
             versions = public_versions(db, user=user)
             sources = {row['song_id']: public_source(row) for row in db.execute(select(s.song_sources)).mappings()}
+            attach_metrics(db, songs, versions)
         for song in songs:
             song.pop('search_text', None)
             if song['id'] in sources:
@@ -323,15 +400,15 @@ def create_router(identity):
         if type != '全部':
             query = query.where(select(s.arrangements.c.id).where(s.arrangements.c.song_id == s.songs.c.id,
                 (s.arrangements.c.type == type) | (s.arrangements.c.instrument + '谱' == type)).exists())
-        popularity = select(func.count()).select_from(s.posts).where(s.posts.c.song_id == s.songs.c.id).scalar_subquery()
         order = {'难度从低到高': s.songs.c.level.asc(), '难度从高到低': s.songs.c.level.desc(),
                  '最新上传': s.songs.c.position.desc(), '综合推荐': s.songs.c.position.asc(),
-                 '最热门': popularity.desc()}
+                 '最热门': total_practice().desc()}
         if sort not in order:
             raise HTTPException(422, '排序方式无效。')
         with request.app.state.engine.connect() as db:
             total = db.scalar(select(func.count()).select_from(query.subquery()))
             items = [dict(row) for row in db.execute(query.order_by(order[sort], s.songs.c.id).limit(limit).offset(offset)).mappings()]
+            attach_metrics(db, items)
         for item in items:
             item.pop('search_text', None)
         return {'items': items, 'total': total, 'offset': offset, 'limit': limit}
@@ -342,11 +419,47 @@ def create_router(identity):
             song = require_row(db, s.songs, song_id)
             song.pop('search_text', None)
             versions = public_versions(db, song_id, user)
+            attach_metrics(db, [song], versions)
             count = db.scalar(select(func.count()).select_from(s.posts).where(s.posts.c.song_id == song_id))
             source = db.execute(select(s.song_sources).where(s.song_sources.c.song_id == song_id)).mappings().first()
         if source:
             song['source'] = public_source(source)
         return {'song': song, 'versions': versions, 'discussionCount': count}
+
+    @router.post('/songs/{song_id}/versions/{version_id}/practice')
+    def record_practice(song_id: str, version_id: str, body: PracticeOpening, request: Request):
+        target = {'song_id': song_id, 'arrangement_id': version_id}
+        events, counts = s.practice_events, s.practice_counts
+        with request.app.state.engine.begin() as db:
+            require_arrangement(db, song_id, version_id)
+            recorded = db.scalar(upsert(db, events).values(**target, event_id=body.event_id)
+                .on_conflict_do_nothing().returning(events.c.event_id))
+            if recorded:
+                db.execute(upsert(db, counts).values(**target, count=1).on_conflict_do_update(
+                    index_elements=[counts.c.song_id, counts.c.arrangement_id], set_={'count': counts.c.count + 1}))
+            version_count = func.max(counts.c.count).filter(counts.c.arrangement_id == version_id)
+            song_count, practice_count = db.execute(select(func.sum(counts.c.count), version_count)
+                .where(counts.c.song_id == song_id)).one()
+        return {'practiceCount': practice_count, 'totalPracticeCount': song_count}
+
+    @router.get('/songs/{song_id}/rating')
+    def read_rating(song_id: str, request: Request, version_id: str | None = None, user=Depends(optional_identity)):
+        uid = user['uid'] if user and user.get('firebase', {}).get('sign_in_provider') != 'anonymous' else None
+        with request.app.state.engine.connect() as db:
+            table, target = rating_target(db, song_id, version_id)
+            return rating_result(db, table, target, uid)
+
+    @router.put('/songs/{song_id}/rating')
+    def write_rating(song_id: str, body: RatingWrite, request: Request, version_id: str | None = None, user=Depends(member)):
+        with request.app.state.engine.begin() as db:
+            table, target = rating_target(db, song_id, version_id)
+            voter = dict(target, uid=user['uid'])
+            if body.value is None:
+                db.execute(table.delete().where(*target_filters(table, voter)))
+            else:
+                db.execute(upsert(db, table).values(**voter, value=body.value).on_conflict_do_update(
+                    index_elements=list(table.primary_key.columns), set_={'value': body.value}))
+            return rating_result(db, table, target, user['uid'])
 
     @router.post('/workbench/publish', status_code=201)
     def publish_workbench(body: WorkbenchPublish, request: Request, user=Depends(member)):

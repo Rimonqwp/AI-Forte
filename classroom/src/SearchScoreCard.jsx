@@ -3,6 +3,7 @@ import { Fire, Guitar, Heart, PianoKeys, Play, Star } from '@phosphor-icons/reac
 import './search-score-card.css';
 import { formatPracticeTotal, songPracticeStats } from './song-practice-stats.js';
 import { remoteCoverFallback, songCover } from './song-cover.js';
+import { useScoreMetrics, withScoreMetrics } from './score-metrics.js';
 
 const assets = import.meta.env.BASE_URL + 'assets/';
 
@@ -11,7 +12,8 @@ export function SearchScoreCard({song,saved,onSave,onOpen}) {
   const color=song.color||(song.badge==='热门'?'coral':'purple');
   const BadgeIcon=color==='purple'?Star:Fire;
   const Instrument=song.instrument==='钢琴'?PianoKeys:Guitar;
-  const practiceStats=songPracticeStats(song);
+  const metrics=useScoreMetrics(song.id);
+  const practiceStats=songPracticeStats(withScoreMetrics(metrics, song));
   return <article className="score-card results-practice-card" onClick={event=>{
     if(!event.target.closest('button,a,input,select'))practice();
   }}>
@@ -23,7 +25,7 @@ export function SearchScoreCard({song,saved,onSave,onOpen}) {
     <div className="score-info">
       <div className="score-title"><h3>{song.title}</h3><button className={`save-button ${saved.includes(song.id)?'is-saved':''}`} aria-label={`${saved.includes(song.id)?'取消收藏':'收藏'}${song.title}`} aria-pressed={saved.includes(song.id)} onClick={()=>onSave(song.id)}><Heart size={18} weight={saved.includes(song.id)?'fill':'regular'}/></button></div>
       <p className="score-artist"><span>{song.artist}</span></p>
-      <div className="score-meta"><span className={`instrument-badge ${song.instrument==='吉他'?'orange':'purple'}`}><Instrument size={14}/>{song.instrument}</span><span className="score-practice-total" title={`总练习次数：${practiceStats.total.toLocaleString('zh-CN')}次`}><span className="score-practice-label">总次数</span><span className="score-practice-value"><strong>{formatPracticeTotal(practiceStats.total)}</strong><small>次</small></span></span></div>
+      <div className="score-meta"><span className={`instrument-badge ${song.instrument==='吉他'?'orange':'purple'}`}><Instrument size={14}/>{song.instrument}</span><span className="score-practice-total" title={practiceStats.total == null ? undefined : `总练习次数：${practiceStats.total.toLocaleString('zh-CN')}次`}><span className="score-practice-label">总次数</span><span className="score-practice-value"><strong>{formatPracticeTotal(practiceStats.total)}</strong><small>次</small></span></span></div>
       <div className="card-actions"><button className="outline-button" onClick={()=>onOpen({type:'preview',song})}><Play size={12}/>预览</button><button className="coral-button" onClick={practice}>开始练习</button></div>
     </div>
     </div>
