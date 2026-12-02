@@ -224,6 +224,57 @@ class ScoreBody(BaseModel):
         return self
 
 
+class PianoNote(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    step: int = Field(ge=0, le=20000)
+    steps: int = Field(ge=1, le=512)
+    pitch: int = Field(ge=21, le=108)
+    hand: Literal['L', 'R']
+    role: Literal['melody', 'bass', 'inner', 'accompaniment']
+    velocity: int = Field(ge=1, le=127)
+    source: str | None = Field(default=None, max_length=40)
+
+
+class PianoPedal(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    step: int = Field(ge=0, le=20000)
+    steps: int = Field(ge=1, le=20000)
+
+
+class PianoScoreBody(BaseModel):
+    model_config = ConfigDict(extra='ignore')
+    format: Literal['piano-score-v1']
+    mode: Literal['solo', 'original']
+    bpm: float = Field(ge=40, le=240)
+    step_seconds: float = Field(gt=0, le=1)
+    t0: float = Field(ge=-30, le=30)
+    bars: int = Field(ge=1, le=400)
+    fifths: int = Field(ge=-7, le=7)
+    chords: list[str] = Field(max_length=800)
+    beats: list[float] = Field(default_factory=list, max_length=1601)
+    pedals: list[PianoPedal] = Field(default_factory=list, max_length=6000)
+    notes: list[PianoNote] = Field(min_length=1, max_length=9000)
+
+    @model_validator(mode='after')
+    def consistent(self):
+        if abs(self.step_seconds-60/self.bpm/4) > 1e-6:
+            raise ValueError('速度与网格不一致')
+        if any(len(name) > 8 for name in self.chords):
+            raise ValueError('和弦名称无效')
+        if any(not a < b for a, b in zip(self.beats, self.beats[1:])):
+            raise ValueError('拍点顺序无效')
+        if any(x.step+x.steps > self.bars*16 for x in [*self.notes, *self.pedals]):
+            raise ValueError('音符超出小节范围')
+        return self
+
+
+# How a published score shows up in the catalogue: instrument, kind, sheet, search words and its usual description.
+KINDS = {
+    'guitar-tab-v1': ('吉他', '吉他谱', 'workbench-tab', '吉他谱 六线谱 指弹 乐谱', '由 MuScriptor 转录、经可弹性检查的指弹六线谱。'),
+    'piano-score-v1': ('钢琴', '钢琴谱', 'workbench-piano', '钢琴谱 五线谱 双手 乐谱', '由 MuScriptor 和 Transkun 转录、经可弹性检查的双手钢琴谱。'),
+}
+
+
 class ModelCredits(CleanBody):
     transcription: str = Field(min_length=1, max_length=60)
     arrangement: str = Field(min_length=1, max_length=60)
@@ -233,7 +284,7 @@ class WorkbenchPublish(CleanBody):
     song: SongMeta
     source: SourceMeta
     arrangement: ArrangementMeta
-    score: ScoreBody
+    score: ScoreBody | PianoScoreBody = Field(discriminator='format')
     models: ModelCredits
     cover: str | None = Field(default=None, max_length=COVER_BYTES*4//3+8)
     _cover_bytes: bytes = PrivateAttr(b'')
@@ -471,22 +522,23 @@ def create_router(identity):
         created = now()
         name = publisher_name(user['uid'], user.get('name'))
         meta, source = body.song, body.source
+        instrument, kind, sheet, words, usual = KINDS[body.score.format]
         song_tags = [OFFICIAL_AI_TAG, *[tag for tag in meta.tags if tag != OFFICIAL_AI_TAG]][:8]
         with request.app.state.engine.begin() as db:
             if upload and db.scalar(select(s.songs.c.id).where(s.songs.c.id == song_id)) is None:
                 wanted = (normalize(meta.title), normalize(meta.artist))
                 song_id = next((row.id for row in db.execute(select(s.songs.c.id, s.songs.c.title, s.songs.c.artist))
                                 if (normalize(row.title), normalize(row.artist)) == wanted), song_id)
-            existing = db.execute(select(s.songs.c.id, s.songs.c.search_text, s.songs.c.tags).where(s.songs.c.id == song_id).with_for_update()).first()
+            existing = db.execute(select(s.songs.c.id, s.songs.c.search_text, s.songs.c.tags, s.songs.c.types).where(s.songs.c.id == song_id).with_for_update()).first()
             if existing is None:
                 position = (db.scalar(select(func.max(s.songs.c.position))) or 0)+1
                 db.execute(s.songs.insert().values(
-                    id=song_id, title=meta.title, artist=meta.artist, instrument='吉他', level=body.arrangement.level,
+                    id=song_id, title=meta.title, artist=meta.artist, instrument=instrument, level=body.arrangement.level,
                     key=body.arrangement.key, bpm=round(body.score.bpm), cover=cover_path(song_id) if upload else source.thumbnail, date=None, badge=OFFICIAL_AI_TAG,
-                    color='purple', style=meta.style, language=meta.language, tags=song_tags, types=['吉他谱'],
+                    color='purple', style=meta.style, language=meta.language, tags=song_tags, types=[kind],
                     home=False, demo=False, position=position,
-                    search_text=normalize(' '.join([meta.title, meta.artist, '吉他', meta.lyricist, meta.composer, source.channel,
-                                                    name, *song_tags, '吉他谱 六线谱 指弹 乐谱']))))
+                    search_text=normalize(' '.join([meta.title, meta.artist, instrument, meta.lyricist, meta.composer, source.channel,
+                                                    name, *song_tags, words]))))
                 if upload:
                     db.execute(s.song_covers.insert().values(song_id=song_id, content_type='image/jpeg', body=body._cover_bytes, created_at=created))
                 db.execute(s.song_sources.insert().values(
@@ -500,8 +552,10 @@ def create_router(identity):
                 existing_tags = list(existing.tags or [])
                 if OFFICIAL_AI_TAG not in existing_tags:
                     updates['tags'] = [OFFICIAL_AI_TAG, *existing_tags][:8]
+                if kind not in (existing.types or []):
+                    updates['types'] = [*(existing.types or []), kind]
                 next_search = existing.search_text or ''
-                for extra in (name, OFFICIAL_AI_TAG):
+                for extra in (name, OFFICIAL_AI_TAG, *((instrument, *words.split()) if 'types' in updates else ())):
                     if normalize(extra) not in next_search:
                         next_search += normalize(' ' + extra)
                 if next_search != (existing.search_text or ''):
@@ -510,9 +564,9 @@ def create_router(identity):
                     db.execute(s.songs.update().where(s.songs.c.id == song_id).values(**updates))
             db.execute(s.arrangements.insert().values(
                 song_id=song_id, id=arrangement_id, performanceId='original', author=name, avatar='acous',
-                instrument='吉他', type='吉他谱', key=body.arrangement.key, subtitle=body.arrangement.subtitle,
-                badge=OFFICIAL_AI_TAG, description=body.arrangement.description or '由 MuScriptor 转录、经可弹性检查的指弹六线谱。',
-                sheet='workbench-tab', level=body.arrangement.level, certified=False, authorLevel=None, demo=False,
+                instrument=instrument, type=kind, key=body.arrangement.key, subtitle=body.arrangement.subtitle,
+                badge=OFFICIAL_AI_TAG, description=body.arrangement.description or usual,
+                sheet=sheet, level=body.arrangement.level, certified=False, authorLevel=None, demo=False,
                 created_at=created))
             db.execute(s.scores.insert().values(
                 song_id=song_id, arrangement_id=arrangement_id, format=body.score.format,

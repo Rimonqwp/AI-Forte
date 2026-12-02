@@ -161,3 +161,53 @@ def test_upload_sources_are_validated(client):
     for body in bad+[youtube_with_cover]:
         response = client.post(BASE+'/workbench/publish', headers=ALICE, json=body)
         assert response.status_code == 422, response.text
+
+
+def piano_payload(**changes):
+    body = payload(**changes)
+    note = {'step': 0, 'steps': 4, 'pitch': 72, 'hand': 'R', 'role': 'melody', 'velocity': 86, 'source': 'voice'}
+    body['score'] = {'format': 'piano-score-v1', 'mode': 'solo', 'title': '不保存', 'key': 'C', 'level': 2, 'spelling': 'sharp',
+                     'bpm': 128, 'step_seconds': 60/128/4, 't0': -0.8475, 'bars': 1, 'fifths': 0, 'chords': ['C', 'F'], 'beats': [0., .47, .94],
+                     'pedals': [{'step': 0, 'steps': 8}],
+                     'notes': [note, dict(note, pitch=36, hand='L', role='bass', source='harmony')]}
+    body['models'] = {'transcription': 'muscriptor-large + transkun-2.0.1', 'arrangement': 'rules'}
+    return body
+
+
+def test_a_piano_score_publishes_as_a_piano_song(client):
+    response = client.post(BASE+'/workbench/publish', headers=ALICE, json=piano_payload())
+    assert response.status_code == 201, response.text
+    result = response.json()
+    catalog = client.get(BASE+'/catalog').json()
+    song = next(item for item in catalog['songs'] if item['id'] == result['song_id'])
+    assert song['instrument'] == '钢琴' and song['types'] == ['钢琴谱']
+    version = next(item for item in catalog['versions'] if item['id'] == result['arrangement_id'])
+    assert (version['instrument'], version['type'], version['sheet']) == ('钢琴', '钢琴谱', 'workbench-piano')
+    for term in ('钢琴谱', '五线谱'):
+        assert result['song_id'] in [i['id'] for i in client.get(BASE+'/songs', params={'q': term}).json()['items']], term
+    stored = client.get(f"{BASE}/scores/{result['song_id']}/{result['arrangement_id']}").json()
+    assert stored['format'] == 'piano-score-v1' and stored['body']['notes'] == piano_payload()['score']['notes']
+    assert stored['body']['pedals'] and 'title' not in stored['body']
+
+
+def test_a_piano_score_joins_the_song_of_a_guitar_tab(client):
+    guitar = client.post(BASE+'/workbench/publish', headers=ALICE, json=payload()).json()
+    for _ in range(2):
+        piano = client.post(BASE+'/workbench/publish', headers=BOB, json=piano_payload()).json()
+        assert piano['song_id'] == guitar['song_id'] and not piano['created_song']
+    detail = client.get(BASE+'/songs/'+guitar['song_id']).json()
+    assert detail['song']['instrument'] == '吉他' and detail['song']['types'] == ['吉他谱', '钢琴谱']
+    assert sorted(v['sheet'] for v in detail['versions']) == ['workbench-piano', 'workbench-piano', 'workbench-tab']
+    for term in ('钢琴谱', '六线谱'):
+        assert guitar['song_id'] in [i['id'] for i in client.get(BASE+'/songs', params={'q': term}).json()['items']], term
+
+
+def test_invalid_piano_scores_are_refused(client):
+    for change in ({'step_seconds': .2}, {'mode': 'duet'}, {'notes': []}, {'beats': [1., 1.]}, {'fifths': 9}, {'format': 'piano-score-v2'}):
+        body = piano_payload()
+        body['score'].update(change)
+        assert client.post(BASE+'/workbench/publish', headers=ALICE, json=body).status_code == 422, change
+    for change in ({'pitch': 20}, {'steps': 17}, {'hand': 'X'}, {'velocity': 0}, {'finger': 1}):
+        body = piano_payload()
+        body['score']['notes'][0].update(change)
+        assert client.post(BASE+'/workbench/publish', headers=ALICE, json=body).status_code == 422, change
