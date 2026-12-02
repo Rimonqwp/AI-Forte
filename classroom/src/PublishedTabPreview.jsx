@@ -29,10 +29,10 @@ export function PublishedTabPreview({songId, versionId, onOpen}) {
   for (const event of tab?.events || []) {
     bars[Math.floor(event.step / stepsPerBar)]?.push(event);
   }
-  const label = tab ? `前 ${bars.length} 小节` : error ? '打开六线谱' : '正在加载六线谱';
-  return <button type="button" className="detail-tab-preview" onClick={onOpen} aria-label={`${label}，打开完整六线谱`}>
-    <span className="detail-tab-caption"><span>{label}</span>{tab && <span>查看完整六线谱</span>}</span>
-    {!!bars.length && <span className="detail-tab-preview-body" aria-hidden="true">
+  const action = '打开完整六线谱';
+  const loading = !tab && !error;
+  return <button type="button" className="detail-tab-preview" onClick={onOpen} aria-label={loading ? `正在加载六线谱，${action}` : action}>
+    {bars.length ? <span className="detail-tab-preview-body" aria-hidden="true">
       <span className="detail-tab-strings">{strings.map((name, index) => <span key={index}>{name}</span>)}</span>
       <span className="detail-tab-bars">
         {bars.map((events, bar) => <span className="detail-tab-bar" key={bar}>
@@ -44,6 +44,6 @@ export function PublishedTabPreview({songId, versionId, onOpen}) {
           </span>)}
         </span>)}
       </span>
-    </span>}
+    </span> : <span className="detail-tab-status">{loading ? '正在加载六线谱' : action}</span>}
   </button>;
 }

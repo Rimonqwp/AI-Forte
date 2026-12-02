@@ -150,8 +150,7 @@
   border:1px solid #eed8c7;border-radius:9px;background:#fffaf4;text-align:left;color:#63473a;
 }
 .detail-tab-preview:hover{border-color:#dba98e;background:#fff5eb}
-.detail-tab-caption{display:flex;justify-content:space-between;gap:5px;margin-bottom:2px;font-size:10px;font-weight:650;color:#854933}
-.detail-tab-caption span:last-child:not(:first-child){font-weight:500}
+.detail-tab-status{display:block;font-size:10px;font-weight:650;color:#854933}
 .detail-tab-preview-body{
   --tab-unit:clamp(5px,3.5cqi,9px);
   --tab-top:calc(1.75 * var(--tab-unit));
@@ -184,7 +183,7 @@
   background:#352924;border-color:#66493b;color:#ffd1ba;
 }
 :root[data-theme=dark] .detail-source-url:hover,:root[data-theme=dark] .detail-tab-preview:hover{background:#493028}
-:root[data-theme=dark] .detail-source-url svg,:root[data-theme=dark] .detail-tab-caption,:root[data-theme=dark] .detail-tab-strings,
+:root[data-theme=dark] .detail-source-url svg,:root[data-theme=dark] .detail-tab-status,:root[data-theme=dark] .detail-tab-strings,
 :root[data-theme=dark] .detail-tab-bar-number,:root[data-theme=dark] .detail-key-options,:root[data-theme=dark] .detail-key-examples{color:#f5bfaa}
 :root[data-theme=dark] .detail-tab-fret{background:#352924;color:#ffe4ed}
 :root[data-theme=dark] .detail-tab-preview:hover .detail-tab-fret{background:#493028}
