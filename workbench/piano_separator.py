@@ -1,9 +1,12 @@
 """Mel-Band RoFormer, inference only (architecture: arXiv 2310.01809; parameter names as in the public checkpoints).
 
 Splits a song into the lead singer and everything else, harmony singers included. piano_cloud.py uploads this file
-beside piano_runner.py; it runs only on the Google Cloud GPU job. Standalone on purpose: the image has no copy of it.
+beside piano_runner.py, which runs it as a process of its own: a GPU fault would take everything else in its process down.
+It runs only on the Google Cloud GPU job. Standalone on purpose: the image has no copy of it.
 """
 import hashlib
+import sys
+import wave
 
 import torch
 import torch.nn.functional as F
@@ -188,13 +191,13 @@ def load(path):
 
 
 @torch.inference_mode()
-def lead(model, wave):
-    """The lead singer in wave [2, samples] (CPU, at RATE), from overlapping faded pieces."""
+def lead(model, song):
+    """The lead singer in song [2, samples] (CPU, at RATE), from overlapping faded pieces."""
     step = CHUNK//OVERLAP
     border = CHUNK-step
-    length = wave.shape[-1]
+    length = song.shape[-1]
     mode = 'reflect' if length > border else 'constant'
-    x = F.pad(wave[None], (border, border), mode=mode)[0]
+    x = F.pad(song[None], (border, border), mode=mode)[0]
     fade = CHUNK//10
     window = torch.ones(CHUNK)
     window[:fade] = torch.linspace(0, 1, fade)
@@ -203,9 +206,39 @@ def lead(model, wave):
     starts = list(range(0, x.shape[-1], step))
     for i in range(0, len(starts), BATCH):
         parts = [x[:, s:s+CHUNK] for s in starts[i:i+BATCH]]
-        made = model(torch.stack([F.pad(p, (0, CHUNK-p.shape[-1])) for p in parts]).to('cuda'))[:, 0].cpu()
+        # Always a full batch: with a single piece in it the GPU faults.
+        full = torch.zeros(BATCH, x.shape[0], CHUNK)
+        for k, p in enumerate(parts):
+            full[k, :, :p.shape[-1]] = p
+        made = model(full.to('cuda'))[:, 0].cpu()
         for s, p, out in zip(starts[i:i+BATCH], parts, made):
             n = p.shape[-1]
             total[:, s:s+n] += out[:, :n]*window[:n]
             weight[s:s+n] += window[:n]
     return (total/weight.clamp(min=1e-6))[:, border:border+length]
+
+
+def separate(song, weights, out, rate, careful=False):
+    """Write the lead singer of a song as a mono wave. careful: slower, without the fused kernels."""
+    import soxr
+    import sphn
+    data, found = sphn.read(song)
+    if data.shape[0] == 1:
+        data = data.repeat(2, axis=0)
+    data = data[:2]
+    if found != RATE:
+        data = soxr.resample(data.T, found, RATE).T
+    if careful:
+        torch.backends.cuda.enable_flash_sdp(False)
+        torch.backends.cuda.enable_mem_efficient_sdp(False)
+    sung = lead(load(weights), torch.from_numpy(data.copy()).float())
+    mono = soxr.resample(sung.mean(dim=0).numpy(), RATE, rate)
+    with wave.open(out, 'wb') as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes((mono.clip(-1, 1)*32767).astype('<i2').tobytes())
+
+
+if __name__ == '__main__':
+    separate(*sys.argv[1:4], int(sys.argv[4]), careful=sys.argv[5:] == ['careful'])

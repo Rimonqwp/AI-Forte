@@ -21,7 +21,6 @@ import sys
 import threading
 import time
 import traceback
-import wave
 from pathlib import Path
 
 VERSION = '2.0.1'
@@ -119,30 +118,25 @@ def stem_share(stems):
     return {name: round(value/total, 4) for name, value in power.items()}
 
 
-def lead_voice(bucket, prefix, wav, out):
-    import sphn
-    import soxr
-    import torch
-    bucket.blob(prefix+'separator.py').download_to_filename(str(WORK/'separator.py'))
+def lead_voice(bucket, prefix, wav, out, log):
+    """Separate the lead in a process of its own; a second, more careful try when the GPU faults."""
+    script = WORK/'separator.py'
+    bucket.blob(prefix+'separator.py').download_to_filename(str(script))
     sys.path.insert(0, str(WORK))
     import separator
-    data, rate = sphn.read(str(wav))
-    if data.shape[0] == 1:
-        data = data.repeat(2, axis=0)
-    data = data[:2]
-    if rate != separator.RATE:
-        data = soxr.resample(data.T, rate, separator.RATE).T
     weights = WORK/separator.FILE
     separator.fetch(bucket, weights)
-    model = separator.load(weights)
-    weights.unlink()
-    sung = separator.lead(model, torch.from_numpy(data.copy()).float())
-    mono = soxr.resample(sung.mean(dim=0).numpy(), separator.RATE, LEAD_RATE)
-    with wave.open(str(out), 'wb') as handle:
-        handle.setnchannels(1)
-        handle.setsampwidth(2)
-        handle.setframerate(LEAD_RATE)
-        handle.writeframes((mono.clip(-1, 1)*32767).astype('<i2').tobytes())
+    try:
+        for extra in ((), ('careful',)):
+            log.flush()
+            done = subprocess.run([sys.executable, str(script), str(wav), str(weights), str(out), str(LEAD_RATE), *extra],
+                                  stdout=log, stderr=log, timeout=900)
+            if done.returncode == 0:
+                return
+            out.unlink(missing_ok=True)
+        raise RuntimeError(f'lead separation exited with code {done.returncode}')
+    finally:
+        weights.unlink(missing_ok=True)
 
 
 def muscriptor(weights, put, log):
@@ -221,12 +215,11 @@ def main():
             put(True, stage='transcribing', load_seconds=round(time.time()-started, 1), detail='正在分离主唱')
             mark = time.time()
             try:
-                lead_voice(bucket, prefix, WORK/'song.wav', WORK/'lead.wav')
+                lead_voice(bucket, prefix, WORK/'song.wav', WORK/'lead.wav', log)
                 names.append('lead.wav')
             except Exception:
                 traceback.print_exc(file=log)
             timings['lead'] = round(time.time()-mark, 1)
-            torch.cuda.empty_cache()
         if 'muscriptor' in parts:
             put(True, detail='正在载入 MuScriptor')
             download.join()
