@@ -17,7 +17,7 @@ from .piano_levels import BAR, HALF, grid_of, line_of
 GAP = .1                 # Seconds without any sound that are heard as a tear.
 SUNK = -14.              # dB the recording must fall for its own silence to count as one.
 STOPPED = -9.            # dB it must fall for a sudden stop not to be made up.
-SPREAD = .35             # Seconds one chord may be spread over.
+SPREAD, ROLLED = .35, .33  # Seconds one chord may be spread over, and over which four notes are certainly one.
 FAINT, LOST = .62, .42   # Of the tune around it: softer than it should be, and lost.
 PEDALLED = .5            # Of a half bar: it has its pedal.
 LIFT = (-12, 24)         # Most a passage may be turned down or up.
@@ -147,7 +147,9 @@ def find(score, recording=None):
                     'detail': f'静默 {seconds:.2f} 秒'+('，录音里声音没有断' if fall is not None else '')})
     for moving, home in scattered(score):
         notes = sorted(moving, key=lambda n: (n['step'], n['pitch']))
-        out.append({'kind': 'scatter', 'step': home, 'notes': [[n['step'], n['pitch'], n['hand']] for n in notes], 'certain': False,
+        steps = [n['step'] for n in moving]+[home]
+        whole = len(moving)+sum(n['step'] == home for n in score['notes']) >= 4 and g.time_of(max(steps))-g.time_of(min(steps)) <= ROLLED
+        out.append({'kind': 'scatter', 'step': home, 'notes': [[n['step'], n['pitch'], n['hand']] for n in notes], 'certain': whole,
                     'detail': f"{len(notes)} 个音散在相邻的十六分音符上"})
     for n, around in faint(score):
         velocity = n['velocity'] or VELOCITY['melody']

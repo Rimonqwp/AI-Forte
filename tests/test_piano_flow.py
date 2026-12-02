@@ -67,16 +67,24 @@ def rolled():
     return [x for x in tune() if x['step'] not in (24, 28)]+[n(22, 60, 9, 'L', 'accompaniment'), n(23, 64, 9), n(23, 65, 9), n(24, 69, 8)]
 
 
-def test_a_chord_in_pieces_is_put_together_when_chosen_and_the_tune_does_not_move():
+def test_a_chord_in_pieces_is_put_together_and_the_tune_does_not_move():
     s = score(rolled())
-    found = piano_flow.find(s, Sound())
-    assert kinds(found) == [('scatter', 24, False)]
-    assert piano_flow.mend(s, Sound())[1] == {}
-    out, done = piano_flow.mend(s, Sound(), {found[0]['id']})
+    assert kinds(piano_flow.find(s, Sound())) == [('scatter', 24, True)]
+    out, done = piano_flow.mend(s, Sound())
     assert done == {'scatter': 1} and check(out) == []
     assert {x['pitch'] for x in out['notes'] if x['step'] == 24} == {60, 64, 65, 69}
     assert {x['step']+x['steps'] for x in out['notes'] if x['step'] == 24} <= {31, 32}
     assert sorted(x['pitch'] for x in out['notes']) == sorted(x['pitch'] for x in s['notes'])
+
+
+def test_fewer_notes_are_put_together_only_when_chosen():
+    s = score([x for x in rolled() if x['pitch'] != 65])
+    found = piano_flow.find(s, Sound())
+    assert kinds(found) == [('scatter', 24, False)] and piano_flow.mend(s, Sound())[1] == {}
+    assert piano_flow.mend(s, Sound(), {found[0]['id']})[1] == {'scatter': 1}
+    # The model never moves the tune itself.
+    high = score([x for x in rolled() if x['pitch'] != 65]+[n(23, 80, 9)])
+    assert not any(c['kind'] == 'scatter' for c in piano_flow.find(high, Sound()))
 
 
 def test_a_figure_is_not_a_chord():
@@ -114,7 +122,7 @@ def answer(**result):
 
 
 def test_the_model_can_only_choose_what_is_offered_to_it():
-    notes = rolled()
+    notes = [x for x in rolled() if x['pitch'] != 65]
     notes[2]['velocity'] = 20  # Certain, so not the model's to choose.
     found = piano_flow.find(score(notes), Sound())
     certain, doubtful = next(c['id'] for c in found if c['certain']), next(c['id'] for c in found if not c['certain'])
