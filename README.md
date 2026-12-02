@@ -36,9 +36,11 @@ cd classroom && npm run dev            # Vite 把 /api/workbench 转到 127.0.0.
 
 所有模型都在 Google Cloud 上运行，本机只做节拍调性、编配、检查和导出；Google Cloud 不可用时任务直接报错，不会改用本机，后端也拒绝其它设备。沿用上面的 Cloud Run 任务 `muscriptor-gpu`，不新建任务、不重建镜像：每次执行用启动参数换成 `workbench/piano_runner.py`，一次开机跑完 MuScriptor（含人声第二遍）、htdemucs_6s 分离钢琴、[Transkun](https://github.com/Yujia-Yan/Transkun)（MIT，给出力度和踏板）和主唱分离。第一次执行会把 Transkun 的依赖和 htdemucs_6s 存进桶里的 `models/piano/`，主唱分离的权重存进 `models/separation/`。同一音频缺什么只补跑什么（以前的吉他任务的 MuScriptor 结果也沿用；没有人声的歌不分离主唱），都有时完全不启动 GPU。钢琴任务有自己的队列，不经中转站，也不用加花模型。
 
-《至少還有你》实测（4 分 39 秒，只补跑 Transkun）：GPU 运行 50 秒，连排队和传输 1.1 分钟；独奏改编 1,117 个音，原曲钢琴 781 个音，可弹性检查都是 0 处问题。
+《至少還有你》实测（4 分 39 秒）：从零全跑 GPU 运行 320 秒，连排队和传输 5.7 分钟（其中主唱分离 43 秒，含从桶里读 1.7 GB 权重）；只补跑 Transkun 时 50 秒、1.1 分钟；独奏改编 1,127 个音，原曲钢琴 784 个音，可弹性检查都是 0 处问题。
 
 MuScriptor 常把主唱和和声一起标成人声，也会有差半音的音。`piano_voice.py` 用原录音的谐波强度（左右声道共有的部分，纯计算、不跑模型）判断同时唱的几个音里哪个是主唱，并纠正明显偏了半音的调内音。四首歌中有多个候选的 378 处，与 Dettato + RMVPE 的两份结果对照（这两份也不是人工标注），一致的从 186 处升到约 345 处。人声停顿处补回钢琴或独奏乐器的旋律，间奏优先保留独奏乐器。云端完全没识别到的音补不回来。
+
+独奏改编的主旋律优先取自分离出的主唱。云端用 [Mel-Band RoFormer 主唱/和声模型](https://huggingface.co/becruily/mel-band-roformer-karaoke)（`piano_separator.py`）直接从原曲分出不含和声的主唱，存成 `transcription/piano/lead.wav`；本机的 `piano_lead.py` 测出它的连续音高（YIN，纯计算、不跑模型），按音高变化切分音符，MuScriptor 的起音只用来分开同一音高上的不同音节。调外又少唱的音按滑音处理；与前后都差 8 个半音以上、转录里也没有的音折回一个八度。主唱分离失败，或分出的声音盖不到转录人声的一半时，退回上面的挑选方法。《至少還有你》写进谱面的主旋律与 Dettato + RMVPE 两份结果一致的音，从 364 个里的 321 个升到 342 个（切分结果本身是 355 个），没人唱却写了音的从 9 处降到 1 处。参照不是人工标注，只测过这一首，参数也是用它调的。这个权重的页面没有写明授权，正式上线前需要确认。以前转过的歌再转一次会只补跑主唱分离。
 
 - 代码：`piano_cloud.py`（云端客户端）、`piano_arrange.py`（编配和检查）、`piano_export.py`（MIDI、MusicXML）、`piano_jobs.py`（任务流程），都在 `workbench/`；前端是 `classroom/src/` 里的 `PianoSheet.jsx`、`piano-abc.js`、`piano-player.js`。
 - 下载：双手 MIDI、左右手 MIDI、MusicXML；PDF 用谱面上的打印按钮存。
