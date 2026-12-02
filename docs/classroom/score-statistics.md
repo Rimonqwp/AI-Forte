@@ -29,3 +29,9 @@
 3. 核对登录用户的歌曲和版本评分可读取、改分、撤回。确认搜索卡片、详情、练习页的数字一致，原有歌曲与版本收藏也能正确读取和写回。
 
 `tests/test_content_api.py` 覆盖真实 SQL 写入、无身份与登录访问、重复请求、评分归属和并发计数。`FYP_SQL_INTEGRATION=1` 和指向可建独立 schema 的 PostgreSQL `DATABASE_URL` 可以运行 PostgreSQL 用例。
+
+### 本机预览
+
+正式数据服务尚未迁移时，可运行 `python scripts/dev_score_metrics.py --port 8029`，并在 `classroom/.env.local` 配置 `PUYADAO_SCORE_METRICS_PROXY=http://127.0.0.1:8029`。代理读取线上曲库，在本机 SQLite 保存练习次数和评分。完整谱面、讨论、发布和收藏继续使用原有接口。数据库默认写入 `.runtime/dev-score-metrics.sqlite3`，也可用 `--database` 指定本机磁盘上的文件。
+
+用代理的 `/health` 核对数据库连接，再通过 5173 验证歌曲详情和练习写入。正式统计上线后移除本机代理配置，继续使用 Cloud SQL 的真实计数。本机数字不会自动并入正式统计。
