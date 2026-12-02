@@ -437,7 +437,9 @@ function PianoLevels({levels, value, busy, onRemake}) {
   if (!levels?.status) return null;
   const by = levels.status === 'model' ? `三档难易度的力度、织体和表情由 ${MODEL_NAMES[levels.model] || levels.model} 设计。`
     : levels.error || '三档难易度的力度、织体和表情按规则编排。';
-  return <div className="piano-levels-note"><p className="wb-note"><b>{value === 'none' ? '难易度' : `难易度 ${LEVEL_LABEL[value]}`}</b>{by}{levels.status === 'model' && levels.summary}</p>
+  return <div className="piano-levels-note">
+    <p className="wb-note">{value === 'none' && levels.flow && <><b>流畅度</b>{levels.flow.text}{levels.flow.model && `，由 ${MODEL_NAMES[levels.flow.model] || levels.flow.model} 检查`}。{levels.flow.summary}<br/></>}
+      <b>{value === 'none' ? '难易度' : `难易度 ${LEVEL_LABEL[value]}`}</b>{by}{levels.status === 'model' && levels.summary}</p>
     <button type="button" className="outline-button" disabled={busy} onClick={onRemake}>{busy ? <CircleNotch size={14} className="wb-spin"/> : <Sparkle size={14}/>}重新设计</button></div>;
 }
 
@@ -1138,7 +1140,7 @@ export default function Workbench({hash, onUnavailable}) {
         setResult(current => current?.job.id !== jobAt ? current
           : {...current, piano_modes: current.piano_modes.map(item => item.id === mode ? {...item, levels} : item)});
       }
-      const data = wanted === 'none' && mode === result.piano_mode ? null : await workbenchRequest(`/jobs/${jobAt}/piano/${mode}?level=${wanted}`);
+      const data = wanted === 'none' && mode === result.piano_mode && !remake ? null : await workbenchRequest(`/jobs/${jobAt}/piano/${mode}?level=${wanted}`);
       if (resultJob.current === jobAt) setVariant({job: jobAt, id: mode, data, busy: null, error: ''});
     } catch (error) {
       if (resultJob.current === jobAt) setVariant(current => ({...current, busy: null, level: null, error: error.message}));
