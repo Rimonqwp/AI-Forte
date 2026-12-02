@@ -34,4 +34,6 @@
 
 正式数据服务尚未迁移时，可运行 `python scripts/dev_score_metrics.py --port 8029`，并在 `classroom/.env.local` 配置 `PUYADAO_SCORE_METRICS_PROXY=http://127.0.0.1:8029`。代理读取线上曲库，在本机 SQLite 保存练习次数和评分。完整谱面、讨论、发布和收藏继续使用原有接口。数据库默认写入 `.runtime/dev-score-metrics.sqlite3`，也可用 `--database` 指定本机磁盘上的文件。
 
+双击 `启动网站.command` 会按 `classroom/.env.local` 中的地址和端口自动启动代理，代理已在运行则直接复用；启动失败时本次改为直接读取线上曲库。单独启动可运行 `SCORE_METRICS_PORT=8029 sh scripts/start_score_metrics.sh`，缺少的 SQLAlchemy 会装进工作台虚拟环境。
+
 用代理的 `/health` 核对数据库连接，再通过 5173 验证歌曲详情和练习写入。正式统计上线后移除本机代理配置，继续使用 Cloud SQL 的真实计数。本机数字不会自动并入正式统计。
