@@ -4,6 +4,7 @@ import { tabKeys, usePublishedTab } from './published-tab.js';
 
 const strings = ['e', 'B', 'G', 'D', 'A', 'E'];
 const stepsPerBar = 16;
+const previewBarLimit = 2;
 
 export function VersionKeys({songId, version}) {
   const {score} = usePublishedTab(songId, version.id);
@@ -25,7 +26,7 @@ export function VersionKeys({songId, version}) {
 export function PublishedTabPreview({songId, versionId, onOpen}) {
   const {score, error} = usePublishedTab(songId, versionId);
   const tab = score?.body;
-  const bars = Array.from({length: Math.min(tab?.bars || 0, 4)}, () => []);
+  const bars = Array.from({length: Math.min(tab?.bars || 0, previewBarLimit)}, () => []);
   for (const event of tab?.events || []) {
     bars[Math.floor(event.step / stepsPerBar)]?.push(event);
   }
