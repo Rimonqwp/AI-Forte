@@ -714,7 +714,7 @@ function RecentJobs({jobs, current, currentSourceJob, onOpen}) {
   </section>;
 }
 
-export default function Workbench({hash}) {
+export default function Workbench({hash, onUnavailable}) {
   const account = useAccount();
   const query = params(hash);
   const [url, setUrl] = useState(query.get('url') || '');
@@ -733,6 +733,7 @@ export default function Workbench({hash}) {
   const switchSource = mode => { switchedSource.current = true; setSourceMode(mode); };
   const [health, setHealth] = useState(null);
   const [offline, setOffline] = useState('');
+  const sourceRequest = useRef(null);
   const [instrument, setInstrument] = useState('guitar');
   // Defaults come from the admin console (via /health); a user's own pick is kept while it stays available.
   const [arranger, setArranger] = useState('claude-opus-5-5');
@@ -803,8 +804,27 @@ export default function Workbench({hash}) {
       if (request === recentRequest.current) setRecent(data.items);
     } catch { /* Keep the last successful list while the service is unavailable. */ }
   }, []);
-  const refreshHealth = () => workbenchRequest('/health').then(data => { setHealth(data); setOffline(''); }).catch(error => setOffline(error.message));
-  useEffect(() => { refreshHealth(); refreshRecent(); }, []);
+  const refreshHealth = async () => {
+    try {
+      setHealth(await workbenchRequest('/health'));
+      setOffline('');
+    } catch (error) {
+      setOffline(error.message);
+      return error;
+    }
+  };
+  useEffect(() => {
+    let active = true;
+    const fromHash = window.location.hash;
+    const hasSource = query.get('url') || query.get('upload') || query.get('job');
+    refreshHealth().then(error => {
+      if (active && !hasSource && !sourceRequest.current && error?.offline) {
+        onUnavailable(fromHash, linkInput.current?.value || '', error.message);
+      }
+    });
+    refreshRecent();
+    return () => { active = false; };
+  }, []);
   useEffect(() => {
     if (!health) return;
     const arrangers = health.arrangers || [];
@@ -831,15 +851,35 @@ export default function Workbench({hash}) {
   const choosing = !!video && !job;
   useEffect(() => { if (!choosing) return undefined; const timer = setInterval(refreshHealth, 8000); return () => clearInterval(timer); }, [choosing]);
 
-  const lookUp = async text => {
+  const beginSourceRequest = () => {
+    const request = {hash: window.location.hash};
+    sourceRequest.current = request;
+    setVideoState({busy: true, error: ''});
+    return request;
+  };
+  const sourceIsCurrent = request => sourceRequest.current === request && window.location.hash === request.hash;
+  const showSourceError = (error, request, link) => {
+    setVideoState({busy: false, error: error.offline ? '' : error.message});
+    if (error.offline) onUnavailable(request.hash, linkInput.current?.value ?? link, error.message);
+  };
+  const readSource = async (path, link) => {
+    const request = beginSourceRequest();
+    try {
+      const info = await workbenchRequest(path);
+      if (!sourceIsCurrent(request)) return;
+      setVideo(info);
+      setVideoState({busy: false, error: ''});
+    } catch (error) {
+      if (sourceIsCurrent(request)) showSourceError(error, request, link);
+    }
+  };
+  const lookUp = text => {
     const value = (text ?? url).trim();
     if (!youtubeId(value)) { setVideoState({busy: false, error: '请粘贴 YouTube 单个视频的链接（例如 https://www.youtube.com/watch?v=…），或点「上传音频」选一个歌曲文件。'}); return; }
-    activeId.current = null; listening.current = {}; readyScores.current.clear();
-    setGroup(null); setCompareError(''); setCompareBusy(false);
-    setVideoState({busy: true, error: ''}); setVideo(null); setJob(null); setJobId(null); setResult(null); setPublished(null);
-    setHashQuietly('url=' + encodeURIComponent(value));
-    try { setVideo(await workbenchRequest('/video?url=' + encodeURIComponent(value))); setVideoState({busy: false, error: ''}); }
-    catch (error) { setVideoState({busy: false, error: error.message}); if (error.offline) setOffline(error.message); }
+    resetForSource();
+    const encoded = encodeURIComponent(value);
+    setHashQuietly('url=' + encoded);
+    void readSource('/video?url=' + encoded, value);
   };
   const resetForSource = () => {
     activeId.current = null; listening.current = {}; readyScores.current.clear();
@@ -849,17 +889,19 @@ export default function Workbench({hash}) {
   const upload = async file => {
     if (!file || uploading) return;
     resetForSource();
-    setVideoState({busy: true, error: ''}); setUploading({name: file.name, progress: 0});
+    const request = beginSourceRequest();
+    setUploading({name: file.name, progress: 0});
     try {
-      const info = await uploadAudio(file, progress => setUploading({name: file.name, progress}));
+      const info = await uploadAudio(file, progress => {
+        if (sourceIsCurrent(request)) setUploading({name: file.name, progress});
+      });
+      if (!sourceIsCurrent(request)) return;
       setVideo(info); setUrl(''); setHashQuietly('upload=' + info.upload_id); setVideoState({busy: false, error: ''});
-    } catch (error) { setVideoState({busy: false, error: error.message}); if (error.offline) setOffline(error.message); }
-    setUploading(null);
-  };
-  const reopenUpload = async id => {
-    setVideoState({busy: true, error: ''});
-    try { setVideo(await workbenchRequest('/uploads/' + encodeURIComponent(id))); setVideoState({busy: false, error: ''}); }
-    catch (error) { setVideoState({busy: false, error: error.message}); if (error.offline) setOffline(error.message); }
+    } catch (error) {
+      if (sourceIsCurrent(request)) showSourceError(error, request, url);
+    } finally {
+      if (sourceRequest.current === request) setUploading(null);
+    }
   };
   const dropFile = event => {
     event.preventDefault(); setDragging(false);
@@ -867,9 +909,13 @@ export default function Workbench({hash}) {
     if (file) upload(file);
   };
   useEffect(() => {
-    if (query.get('job')) return;
-    if (query.get('url')) lookUp(query.get('url'));
-    else if (query.get('upload')) reopenUpload(query.get('upload'));
+    if (!query.get('job')) {
+      const link = query.get('url');
+      const uploadId = query.get('upload');
+      if (link) lookUp(link);
+      else if (uploadId) void readSource('/uploads/' + encodeURIComponent(uploadId), '');
+    }
+    return () => { sourceRequest.current = null; };
   }, []);
 
   const start = async () => {
@@ -1140,7 +1186,6 @@ export default function Workbench({hash}) {
         </div>
       </section>
       <div className="wb-shell">
-        {offline && <p className="wb-error wb-banner" role="alert"><Warning size={18}/>{offline}</p>}
         {videoState.error && <p className="wb-error wb-banner" role="alert"><Warning size={18}/>{videoState.error}</p>}
         <div className={`wb-columns${hasSide ? '' : ' is-centered'}`}>
           <div className={`wb-main${switching ? ' is-switching' : ''}`} aria-busy={switching || undefined}>

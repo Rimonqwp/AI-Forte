@@ -4,7 +4,7 @@ import { ClassroomHeader } from './ClassroomHeader.jsx';
 import { PageHeader } from './PageLayout.jsx';
 import { ClassroomFooter } from './ClassroomFooter.jsx';
 import { useCloudState, localDay } from './useCloudState.js';
-import { AUDIO_ACCEPT, uploadAudio, youtubeId } from './workbench-api.js';
+import { AUDIO_ACCEPT, openWorkbench, uploadAudio, youtubeId } from './workbench-api.js';
 import './transcribe-page.css';
 
 // "AI 识谱" on the home page: one place to hand over a song, by file or by link. The upload happens here;
@@ -88,22 +88,22 @@ const AUDIENCES = [
 ];
 const hasFiles = event => [...(event.dataTransfer?.types || [])].includes('Files');
 
-export default function TranscribePage() {
+export default function TranscribePage({initialLink = ''}) {
   const [saved] = useCloudState('favorites', []);
   const [checkins, setCheckins] = useCloudState('checkins', []);
   const [upload, setUpload] = useState(null);
   const [error, setError] = useState('');
-  const [link, setLink] = useState('');
+  const [link, setLink] = useState(initialLink);
   const [dragging, setDragging] = useState(false);
   // 'split' shows file and link side by side; 'file' or 'link' stretches that one and keeps the other small.
-  const [mode, setMode] = useState('split');
+  const [mode, setMode] = useState(initialLink ? 'link' : 'split');
   const [lightbox, setLightbox] = useState(null);
   const fileInput = useRef(null);
   const linkInput = useRef(null);
   const dragDepth = useRef(0);
   const view = upload || dragging ? 'file' : mode;
 
-  useEffect(() => { if (mode === 'link') linkInput.current?.focus(); }, [mode]);
+  useEffect(() => { if (mode === 'link') linkInput.current?.focus({preventScroll: true}); }, [mode]);
   useEffect(() => {
     if (!lightbox) return;
     const onKey = event => { if (event.key === 'Escape') setLightbox(null); };
@@ -119,20 +119,28 @@ export default function TranscribePage() {
 
   const send = async file => {
     if (!file || upload) return;
+    const fromHash = window.location.hash;
     setError(''); setUpload({name: file.name, progress: 0});
     try {
       const info = await uploadAudio(file, progress => setUpload({name: file.name, progress}));
+      if (window.location.hash !== fromHash) return;
       setUpload({name: file.name, progress: 1, done: true});
       window.location.hash = 'workbench?upload=' + info.upload_id;
     } catch (failure) {
-      setUpload(null); setError(failure.message);
+      setUpload(null);
+      if (window.location.hash !== fromHash) return;
+      if (failure.offline) {
+        window.dispatchEvent(new CustomEvent('classroom:toast', {detail: {message: failure.message, tone: 'error'}}));
+      } else {
+        setError(failure.message);
+      }
     }
   };
   const openLink = event => {
     event.preventDefault();
     const value = link.trim();
     if (!youtubeId(value)) { setError('请粘贴 YouTube 单个视频的链接，例如 https://www.youtube.com/watch?v=…'); return; }
-    window.location.hash = 'workbench?url=' + encodeURIComponent(value);
+    openWorkbench(value);
   };
 
   // The whole page accepts a dropped file, not only the drop zone.

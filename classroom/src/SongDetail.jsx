@@ -6,7 +6,7 @@ import { recordScoreVisit } from './score-history.js';
 import { useTrackScorePreview } from './recent-preview-stats.js';
 import { useCloudState } from './useCloudState.js';
 import { formatPracticeTotal, songPracticeStats } from './song-practice-stats.js';
-import React, { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowLeft, ChatCircle, Check, CheckCircle, CheckSquare, FileText, Fire, GraduationCap, Guitar, Heart, Lightbulb, Microphone, MusicNote, MusicNotes, Pause, PianoKeys, Plant, Play, Rows, SpeakerHigh, Sparkle, SquaresFour, Star, Target, Warning, X, YoutubeLogo } from '@phosphor-icons/react';
 import { App } from './App.jsx';
@@ -103,13 +103,25 @@ export function ClassroomApp() {
     window.history.replaceState(window.history.state, '', url);
   },[]);
 
+  const showToastMessage=useCallback((message,tone='info')=>{
+    if(!message)return;
+    setToast({message,tone});
+    clearTimeout(toastTimer.current);
+    toastTimer.current=setTimeout(()=>setToast(null),3000);
+  },[]);
+
+  const returnFromUnavailableWorkbench=useCallback((fromHash,link,message)=>{
+    if(window.location.hash!==fromHash)return;
+    const url=new URL(window.location.href);
+    url.hash=link ? 'transcribe?url='+encodeURIComponent(link) : 'transcribe';
+    window.history.replaceState(window.history.state,'',url);
+    lastNonSongHash.current=url.hash;
+    setHash(url.hash);
+    setOverlayId(null);
+    showToastMessage(message,'error');
+  },[showToastMessage]);
+
   useEffect(()=>{
-    const showToastMessage=(message,tone='info')=>{
-      if(!message)return;
-      setToast({message,tone});
-      clearTimeout(toastTimer.current);
-      toastTimer.current=setTimeout(()=>setToast(null),3000);
-    };
     const update=()=>{
       const next=window.location.hash;
       if(next.startsWith('#song?')){
@@ -135,7 +147,7 @@ export function ClassroomApp() {
       window.removeEventListener('classroom:toast',showToast);
       clearTimeout(toastTimer.current);
     };
-  },[]);
+  },[showToastMessage]);
 
   const retriedOverlayId = useRef('');
   const overlaySong = overlayId ? songCatalog.find(song=>song.id===overlayId.id) || null : null;
@@ -167,8 +179,8 @@ export function ClassroomApp() {
   let content;
   const fallback = children => <><RouteFallbackHeader/>{children}</>;
   // The local workbench stays available when the catalogue cannot load.
-  if (isWorkbench) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开转谱工作台…</div>)}><Workbench key={hash} hash={hash}/></Suspense>;
-  else if (isTranscribe) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开 AI 识谱…</div>)}><TranscribePage/></Suspense>;
+  if (isWorkbench) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开转谱工作台…</div>)}><Workbench key={hash} hash={hash} onUnavailable={returnFromUnavailableWorkbench}/></Suspense>;
+  else if (isTranscribe) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开 AI 识谱…</div>)}><TranscribePage key={hash} initialLink={new URLSearchParams(hash.slice('#transcribe'.length)).get('url') || ''}/></Suspense>;
   else if (isAdmin) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开管理员控制台…</div>)}><AdminConsole/></Suspense>;
   else if (isLegal) content=<Suspense fallback={fallback(<div className="account-bootstrap" role="status">正在打开用户条款…</div>)}><LegalPage hash={hash}/></Suspense>;
   else if (catalog.loading) content=fallback(<div className="account-bootstrap" role="status">正在加载曲库…</div>);

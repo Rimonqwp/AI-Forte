@@ -310,6 +310,10 @@ Switching login and registration must slide only the email form horizontally: fo
 
 Use the existing CC0 Meta Nylon Guitar recordings for six-string tablature preview, including comparison playback. The user wants a real acoustic guitar sound. Preserve string-specific samples, calibrated pitch, capo, timing, strums and articulations; do not silently fall back to the old electronic oscillator tone. Loading must be cancellable and failures retryable.
 
+## Workbench connection errors
+
+If the workbench service is unreachable at the start of a new transcription, show a single site toast and return to AI transcription with the entered YouTube link prefilled. Keep errors about individual songs beside the source controls so users can correct them in place.
+
 ## Workbench sing-along accompaniment
 
 Keep 弹唱伴奏 in the tablature listening controls. Preserve the instrumental lead through the actual vocal entrance, including a mid-bar pickup. Use the song's harmony for strumming or fingerpicked chords during sung passages, and bring back the melody for instrumental breaks. Playback and the displayed frets must follow the same arrangement, capo and tracked beats.
