@@ -57,6 +57,65 @@ def test_syllables_on_one_pitch_need_an_onset_and_a_dip():
     assert len(piano_lead.lead_notes(sing(twice, dips=False), voice((.2, 1.3, 60)))) == 1
 
 
+def test_a_syllable_sung_from_the_tone_below_is_one_note():
+    # A tone below for a quarter of a second, then the pitch the transcription heard from the start.
+    wave = sing(voice((.2, .7, 64), (.7, .95, 59), (.95, 1.5, 61), (1.5, 2.1, 59)), dips=False)
+    heard = voice((.2, .7, 64), (.7, 1.5, 61), (1.5, 2.1, 59))
+    found = piano_lead.lead_notes(wave, heard)
+    assert pitches(found) == [64, 61, 59]
+    assert abs(found[1]['start']-.7) < .06
+
+
+def test_two_pitches_on_one_syllable_stay_when_the_transcription_heard_both():
+    wave = sing(voice((.2, .7, 64), (.7, .95, 59), (.95, 1.5, 61)), dips=False)
+    assert pitches(piano_lead.lead_notes(wave, voice((.2, .7, 64), (.7, .95, 59), (.95, 1.5, 61)))) == [64, 59, 61]
+
+
+def test_singing_the_separated_lead_missed_is_taken_from_the_transcription():
+    sung = voice(*((.2+.5*i, .65+.5*i, 60+i % 3) for i in range(8)))
+    missed = [dict(n, start=n['start']+4, end=n['end']+4) for n in sung]
+    harmony = [dict(n, pitch=n['pitch']+4, strength=1.) for n in missed]
+    heard = sung+[dict(n, strength=2.) for n in missed]+harmony
+    found = piano_lead.lead_notes(sing(sung, seconds=9), heard)
+    assert len(found) == 16 and pitches(found)[8:] == [n['pitch'] for n in missed]
+    # An octave off, the first of them return to the octave of the singing right before.
+    octave = sung+[dict(n, pitch=n['pitch']+12) for n in missed]
+    assert pitches(piano_lead.lead_notes(sing(sung, seconds=9), octave))[8] == missed[0]['pitch']
+
+
+def test_chords_the_transcription_made_up_are_not_sung():
+    sung = voice(*((.2+.5*i, .65+.5*i, 60+i % 3) for i in range(8)))
+    made_up = voice(*((6.+.3*i, 6.3+.3*i, p) for i in range(6) for p in (52, 56, 59, 64, 68)))
+    assert len(piano_lead.lead_notes(sing(sung, seconds=9), sung+made_up)) == 8
+
+
+def song(count=10):
+    """Phrases of four syllables on one pitch, two of which the transcription heard as one."""
+    sung, heard, lines = [], [], []
+    for i in range(count):
+        at, pitch = 1+3*i+.37*(i*i % 5), 60+i % 4
+        sung += voice(*((at+.35*k, at+.35*k+.33, pitch) for k in range(4)))
+        heard += voice((at, at+.33, pitch), (at+.35, at+.68, pitch), (at+.7, at+1.38, pitch))
+        lines.append((at, 4))
+    return sung, heard, lines
+
+
+@pytest.mark.parametrize('shift', [0., -2.5, 4.])
+def test_the_lyrics_say_how_many_syllables_a_line_has(shift):
+    sung, heard, lines = song()
+    wave = sing(sung, seconds=sung[-1]['end']+1)
+    plain = piano_lead.lead_notes(wave, heard)
+    guided = piano_lead.lead_notes(wave, heard, lines=[(t+shift, n) for t, n in lines])
+    assert len(plain) < len(guided) == len(sung)
+
+
+def test_lyrics_of_another_song_change_nothing():
+    sung, heard, _ = song()
+    wave = sing(sung, seconds=sung[-1]['end']+1)
+    other = [(2.1*i+.3*(i % 3), 11) for i in range(14)]
+    assert piano_lead.lead_notes(wave, heard, lines=other) == piano_lead.lead_notes(wave, heard)
+
+
 def test_a_slide_and_a_passing_black_key_are_not_notes():
     wave = sing(voice((.2, .8, 60), (.8, .86, 61), (.86, 1.5, 62)), dips=False)
     assert pitches(piano_lead.lead_notes(wave, voice((.2, .86, 60), (.86, 1.5, 62)), C_MAJOR)) == [60, 62]

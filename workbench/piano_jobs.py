@@ -8,7 +8,7 @@ Job folder, beside what every job has (jobs.py):
 """
 import time
 
-from . import jobs, piano_arrange, piano_cloud, piano_export, piano_lead, piano_voice, remote
+from . import jobs, lyrics, media, piano_arrange, piano_cloud, piano_export, piano_lead, piano_voice, remote
 from .analysis import analyse
 from .audio_grid import calibrate_grid
 
@@ -164,7 +164,7 @@ class PianoPipeline(jobs.Pipeline):
         except Exception as exc:
             notes = self.notes
             self.log('主唱与和声的录音核对未完成，按音高连贯性挑选主旋律：'+str(exc))
-        lead = self.lead_singing()
+        lead = self.lead_singing(job, notes)
         for mode, label in MODES.items():
             try:
                 self.scores[mode] = piano_arrange.make(mode, notes, self.piano, self.analysis, title, lead)
@@ -182,19 +182,32 @@ class PianoPipeline(jobs.Pipeline):
         else:
             self.step('arrange', 'done', 1, detail)
 
-    def lead_singing(self):
+    def lead_singing(self, job, notes):
         """The tune measured from the separated lead, or [] to take it from the transcription."""
         path = self.folder/LEAD
         if not path.is_file():
             return []
         try:
-            found = piano_lead.lead_notes(piano_lead.read(path), [n for n in self.notes if n['instrument'] == 'voice'],
-                                          piano_arrange.key_scale(self.analysis))
+            lines = self.lyric_lines(job)
+            found = piano_lead.lead_notes(piano_lead.read(path), [n for n in notes if n['instrument'] == 'voice'],
+                                          piano_arrange.key_scale(self.analysis), lines)
         except Exception as exc:
             self.log('主唱音高测量未完成，主旋律沿用转录的人声：'+str(exc))
             return []
-        self.log(f'按主唱音轨切分出 {len(found)} 个旋律音' if found else '主唱音轨与转录的人声对不上，主旋律沿用转录的人声')
+        self.log(f'按主唱音轨切分出 {len(found)} 个旋律音（{"参考同步歌词的字数" if lines else "没有同步歌词"}）' if found
+                 else '主唱音轨与转录的人声对不上，主旋律沿用转录的人声')
         return found
+
+    def lyric_lines(self, job):
+        """[(seconds, syllables)] of the song's synchronised lyrics, or [] without any."""
+        try:
+            info = {**(jobs.read_json(self.folder/'source'/'info.json') or {}), **(job.get('video') or {})}
+            network = bool(media.VIDEO_ID.match(str(info.get('video_id') or ''))) or info.get('source') == 'upload'
+            found = lyrics.fetch_synced_lrc(info, cache_dir=jobs.LOCAL_CACHE.parent/'lyrics', allow_network=network)
+            return [(t, len(lyrics.tokenize_phrase(text))) for t, text in lyrics.parse_lrc_lines(found or '')]
+        except Exception as exc:
+            self.log('没有取得同步歌词：'+str(exc))
+            return []
 
     def do_check(self, job):
         self.step('check', 'running', .2, '检查两只手并导出')

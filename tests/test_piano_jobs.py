@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from tests.test_piano_arrange import band, transkun
 from tests.test_piano_lead import sing
-from workbench import audio_grid, jobs, main, media, piano_arrange, piano_cloud, piano_jobs, piano_lead, remote, timing
+from workbench import audio_grid, jobs, lyrics, main, media, piano_arrange, piano_cloud, piano_jobs, piano_lead, remote, timing
 
 VIDEO = {'video_id': 'abc', 'title': '测试曲', 'channel': '歌手', 'duration': 32, 'thumbnail': '', 'url': 'https://youtu.be/abc',
          'allowed': True, 'reason': '', 'suggestion': {'title': '测试曲', 'artist': '歌手', 'composer': ''}}
@@ -63,6 +63,7 @@ def no_local_models(monkeypatch):
             if hasattr(owner, name):
                 monkeypatch.setattr(owner, name, touched)
     monkeypatch.setattr(jobs.subprocess, 'Popen', touched)
+    monkeypatch.setattr(lyrics, 'fetch_synced_lrc', lambda info, **kwargs: None)
     monkeypatch.setattr(media, 'save_thumbnail', lambda url, dest: dest.write_bytes(b'cover'))
     monkeypatch.setattr(media, 'download_audio', lambda vid, folder, progress: wave(folder/'song.wav'))
 
@@ -143,10 +144,29 @@ EARLIER = ['notes.json', 'muscriptor.mid', 'piano/piano.json', 'piano/piano-stem
 
 def test_the_singer_is_measured_in_the_songs_key(tmp_path, cloud, monkeypatch):
     real, asked = piano_lead.lead_notes, []
-    monkeypatch.setattr(piano_lead, 'lead_notes', lambda wave, voice, scale: asked.append(scale) or real(wave, voice, scale))
+    monkeypatch.setattr(piano_lead, 'lead_notes', lambda wave, voice, scale, lines: asked.append(scale) or real(wave, voice, scale, lines))
     store = jobs.Store(tmp_path)
     assert run(store, piano_job(store))['state'] == 'done'
     assert asked == [{0, 2, 4, 5, 7, 9, 11}]
+
+
+def test_the_lyrics_count_the_syllables_of_the_tune(tmp_path, cloud, monkeypatch):
+    real, asked = piano_lead.lead_notes, []
+    monkeypatch.setattr(piano_lead, 'lead_notes', lambda wave, voice, scale, lines: asked.append(lines) or real(wave, voice, scale, lines))
+    monkeypatch.setattr(lyrics, 'fetch_synced_lrc', lambda info, **kwargs: '[00:01.00]一二三\n[00:05.50]四五 six\n[00:08.00]')
+    store = jobs.Store(tmp_path)
+    assert run(store, piano_job(store))['state'] == 'done'
+    assert asked == [[(1., 3), (5.5, 3), (8., 0)]]
+
+
+def test_a_song_is_converted_when_its_lyrics_cannot_be_fetched(tmp_path, cloud, monkeypatch):
+    def unreachable(info, **kwargs):
+        raise OSError('no network')
+    monkeypatch.setattr(lyrics, 'fetch_synced_lrc', unreachable)
+    store = jobs.Store(tmp_path)
+    job = run(store, piano_job(store))
+    assert job['state'] == 'done', job['error']
+    assert jobs.result(store, job['id'])['tab']['notes']
 
 
 def test_a_song_converted_before_only_needs_its_singer_separated(tmp_path, cloud):
