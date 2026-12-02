@@ -60,6 +60,44 @@ workbench_ready() {
   curl -fsS --connect-timeout 1 --max-time 2 "http://127.0.0.1:${WORKBENCH_PORT}/api/workbench/health" >/dev/null 2>&1
 }
 
+# 正在运行的后端启动之后，workbench 的代码有没有改过。改过的话它仍在跑旧代码，新功能不会出现。
+workbench_pid() {
+  local pid
+  for pid in $(lsof -nP -tiTCP:"$WORKBENCH_PORT" -sTCP:LISTEN 2>/dev/null); do
+    if [[ "$(ps -o command= -p "$pid" 2>/dev/null)" == *"uvicorn workbench.main:app"* ]]; then
+      echo "$pid"
+      return 0
+    fi
+  done
+  return 1
+}
+
+workbench_outdated() {
+  local pid started newest
+  pid="$(workbench_pid)" || return 1
+  started="$(LC_ALL=C date -j -f '%a %b %d %T %Y' "$(LC_ALL=C ps -o lstart= -p "$pid" | xargs)" +%s 2>/dev/null)" || return 1
+  newest="$(find "$ROOT_DIR/workbench" -name '*.py' ! -name '._*' -exec stat -f %m {} + 2>/dev/null | sort -n | tail -n 1)"
+  [ -n "$newest" ] && (( newest > started ))
+}
+
+# 查不到任务列表时当作有任务，不去停它。
+workbench_busy() {
+  local list
+  list="$(curl -fsS --max-time 20 "http://127.0.0.1:${WORKBENCH_PORT}/api/workbench/jobs?limit=200" 2>/dev/null)" || return 0
+  [[ "$list" =~ '"state": ?"(running|queued)"' ]]
+}
+
+stop_workbench() {
+  local pid
+  pid="$(workbench_pid)" || return 1
+  kill -TERM "$pid" 2>/dev/null || return 1
+  for _ in {1..60}; do
+    kill -0 "$pid" 2>/dev/null || return 0
+    sleep 0.5
+  done
+  return 1
+}
+
 metrics_ready() {
   curl -fsS --connect-timeout 1 --max-time 2 "${METRICS_URL}/health" >/dev/null 2>&1
 }
@@ -77,6 +115,13 @@ if ! command -v node >/dev/null 2>&1; then
 fi
 
 # 1. 启动本地转谱工作台后端 (127.0.0.1:8010)
+if workbench_ready && workbench_outdated; then
+  if workbench_busy; then
+    echo "提示：正在运行的转谱后端还是旧代码，但有任务在转换，暂不重启。任务完成后请再次打开此文件。"
+  elif echo "[1/3] 正在运行的转谱后端还是旧代码，先停止它再启动新的……"; ! stop_workbench; then
+    echo "警告：旧的转谱后端没有停下来，请关闭之前的启动窗口后再次打开此文件。" >&2
+  fi
+fi
 if workbench_ready; then
   echo "[1/3] 转谱工作台后端已在 http://127.0.0.1:${WORKBENCH_PORT} 运行，直接复用。"
 else
