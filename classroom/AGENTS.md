@@ -348,6 +348,6 @@ Administrators can create shared named/color tags, rename or delete them, and as
 
 ## Published AI score details
 
-Show published AI versions as song title followed by AI 转译, with the verified publishing account and a label that credits the user for reviewing and publishing the transcription. Preview the first two bars of the actual tab on one row and scale the notation to the card width. In compact rows show the available transposition count. On cards show up to three keys and an ellipsis for additional keys. Keep the full list available when expanded. Put the source link on a themed button and keep the AI badge out of the song metadata tags.
+Show published AI versions as song title followed by AI 转译, with the verified publishing account and a label that credits the user for reviewing and publishing the transcription. Preview the first two bars of the actual tab on one row and scale the notation to the card width. In compact rows show the available transposition count. On cards show only the score key followed by an ellipsis when transposition is available. Keep the full list available when expanded. Put the source link on a themed button and keep the AI badge out of the song metadata tags.
 
 For practice counts, ratings, and favourites, follow `docs/classroom/score-statistics.md` from the repository root. Count each opening of a specific version once for both guests and signed-in users.
