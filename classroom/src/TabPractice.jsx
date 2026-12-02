@@ -1,17 +1,15 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, ArrowsOut, Clock, FloppyDisk, GameController, Guitar, Heart, Microphone, Minus, Moon, MusicNote, MusicNotes, Pause, Play, Plus, Printer, ShareNetwork, Stop, Sun, Warning } from '@phosphor-icons/react';
 import { useMotionSurface } from './Motion.jsx';
 import { useCloudState } from './useCloudState.js';
-import { contentRequest } from './content-api.js';
 import { TabSheet } from './TabSheet.jsx';
 import { PracticeMetronome, PracticeSelect } from './PracticeControls.jsx';
-import { MODEL_NAMES } from './workbench-api.js';
+import { archiveVersionTitle, tabKeys, transposePublishedTab, usePublishedTab } from './published-tab.js';
 import { useAccount } from './account-context.js';
 import { useTrackPracticeTime } from './favorites-store.js';
 import './score-practice.css';
 import './tab-practice.css';
 
-const MODEL_LABEL = MODEL_NAMES;
 const seconds = value => `${String(Math.floor((value || 0) / 60)).padStart(2, '0')}:${String(Math.floor((value || 0) % 60)).padStart(2, '0')}`;
 
 // Practice view for a workbench arrangement: real six-string tab inside the unified practice workspace.
@@ -19,8 +17,12 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
   const motion = useMotionSurface('practice');
   const { user } = useAccount();
   useTrackPracticeTime(user?.uid, song.id);
-  const [score, setScore] = useState(null);
-  const [error, setError] = useState('');
+  const {score, error} = usePublishedTab(song.id, version.id);
+  const [offset, setOffset] = useState(0);
+  const keys = useMemo(() => tabKeys(version.key, score?.body), [version.key, score]);
+  const selectedKey = keys.find(option => option.offset === offset) || keys[0];
+  const tab = useMemo(() => score && transposePublishedTab(score.body, selectedKey), [score, selectedKey]);
+  const publisher = version.publisherName || version.author;
   const [openControl, setOpenControl] = useState(null);
   const [zoom, setZoom] = useState(100);
   const [dark, setDark] = useState(false);
@@ -45,17 +47,9 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
   }, []);
 
   useEffect(() => {
-    let active = true;
-    contentRequest(`/scores/${encodeURIComponent(song.id)}/${encodeURIComponent(version.id)}`)
-      .then(data => {
-        if (!active) return;
-        setScore(data);
-        const tabBpm = Math.round(data?.body?.bpm || 0);
-        if (tabBpm >= 40 && tabBpm <= 180) setBpm(tabBpm);
-      })
-      .catch(failure => { if (active) setError(failure.message); });
-    return () => { active = false; };
-  }, [song.id, version.id]);
+    const tabBpm = Math.round(score?.body?.bpm || 0);
+    if (tabBpm >= 40 && tabBpm <= 180) setBpm(tabBpm);
+  }, [score]);
 
   useEffect(() => {
     if (!score || restored.current || !cloudProgress) return;
@@ -106,7 +100,6 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
   };
   const handlePlaybackState = useCallback(state => setPlayback(state), []);
   const speedLabel = `${playback.rate.toFixed(playback.rate % 1 ? 2 : 1)}x`;
-  const modelMeta = score ? `${MODEL_LABEL[score.transcription_model] || score.transcription_model} · ${MODEL_LABEL[score.arrangement_model] || score.arrangement_model}` : '';
 
   return <section {...motion} className={`score-practice practice-embedded tab-practice ${dark ? 'practice-dark' : ''}`} data-theme={dark ? 'dark' : undefined} role="region" aria-label={`${song.title}六线谱练习`} tabIndex={-1} ref={dialogRef}>
     <header className="practice-heading">
@@ -114,10 +107,10 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
       <div className="practice-song-heading">
         <MusicNotes size={29} weight="duotone"/>
         <h1>《{song.title}》</h1>
-        <span className="practice-version-facts">吉他谱 · {version.key} 调</span>
-        <span className="practice-arranger" title={`歌手：${song.artist} · 编配：${version.author}`}>
+        <span className="practice-version-facts">吉他谱 · {selectedKey.key} 调</span>
+        <span className="practice-arranger" title={`歌手：${song.artist} · 转译发布：${publisher}`}>
           <span className="practice-performer-credit">歌手：<strong>{song.artist}</strong></span>
-          <span>编配：<strong>{version.author}</strong></span>
+          <span>转译发布：<strong>{publisher}</strong></span>
         </span>
       </div>
       <div className="practice-counts">
@@ -128,6 +121,16 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
     <div className="practice-toolbar">
       <PracticeSelect id="notation" label="谱式" value="六线谱" icon={Guitar} dark={dark} openControl={openControl} setOpenControl={setOpenControl}
         options={[{value: '六线谱', description: '吉他六线指法与和弦，支持真实吉他音色试听', onSelect: () => {}}]}/>
+      {keys.length > 1 && <PracticeSelect id="key" label="转调" value={`${selectedKey.key} 调`} icon={MusicNote} dark={dark} openControl={openControl} setOpenControl={setOpenControl}
+        options={keys.map(option => ({
+          value: `${option.key} 调`,
+          description: `${option.offset === 0 ? '谱面调 · ' : ''}${option.capo === 0 ? '不使用变调夹' : `变调夹 ${option.capo} 品`}`,
+          onSelect: () => {
+            if (option.offset === offset) return;
+            if (playback.playing || playback.loading) tabControl.current?.togglePlayback();
+            setOffset(option.offset);
+          },
+        }))}/>}
       <span className="practice-tool-divider"/>
       <div className="practice-zoom">
         <span>缩放</span>
@@ -163,17 +166,17 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
       <div className="practice-sheet-meta">
         <span>
           <MusicNote size={14} weight="fill"/> = {Math.round(score?.body?.bpm || bpm)}
-          {score?.body && <> · 变调夹 {score.body.capo} 品 · {score.body.bars} 小节</>}
+          {tab && <> · 变调夹 {tab.capo} 品 · {tab.bars} 小节</>}
         </span>
         <span>
-          编配：{version.author}
+          转译发布：{publisher}
           <br/>
-          版本：{version.subtitle || modelMeta || '吉他六线谱'}
+          版本：{archiveVersionTitle(song, version)}
         </span>
       </div>
       {error && <p className="tab-practice-error" role="alert"><Warning size={18}/>{error}</p>}
       {!score && !error && <p role="status" className="tab-practice-loading">正在加载六线谱…</p>}
-      {score && <TabSheet tab={score.body} title={song.title} hideToolbar autoScroll={auto} followHighlight={mode === '跟弹练习'} zoom={zoom} controlRef={tabControl} onPlaybackState={handlePlaybackState}/>}
+      {tab && <TabSheet tab={tab} title={song.title} hideToolbar autoScroll={auto} followHighlight={mode === '跟弹练习'} zoom={zoom} controlRef={tabControl} onPlaybackState={handlePlaybackState}/>}
     </main>
     <footer className="practice-player">
       <button className="practice-play" aria-label={playback.playing ? '暂停播放' : '开始播放'} disabled={!score || playback.pending} onClick={() => tabControl.current?.togglePlayback()}>

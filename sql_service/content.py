@@ -5,6 +5,7 @@ import json
 import re
 import unicodedata
 from datetime import datetime, timezone
+from hashlib import sha256
 from pathlib import Path
 from uuid import uuid4
 
@@ -250,6 +251,27 @@ def public_source(row):
     return {key: value for key, value in dict(row).items() if key not in ('song_id', 'published_by')}
 
 
+def publisher_name(uid, name):
+    return name.strip()[:100] if name and name.strip() not in ('', '音乐同学') else '谱友 ' + sha256(uid.encode()).hexdigest()[:8]
+
+
+def public_versions(db, song_id=None, user=None):
+    query = select(s.arrangements, s.scores.c.uid.label('publisher_uid')).outerjoin(s.scores,
+        (s.scores.c.song_id == s.arrangements.c.song_id) & (s.scores.c.arrangement_id == s.arrangements.c.id))
+    if song_id is not None:
+        query = query.where(s.arrangements.c.song_id == song_id)
+    member_uid = user['uid'] if user and user.get('firebase', {}).get('sign_in_provider') != 'anonymous' else None
+    versions = []
+    for record in db.execute(query.order_by(s.arrangements.c.song_id, s.arrangements.c.id)).mappings():
+        version = dict(record)
+        uid = version.pop('publisher_uid')
+        version['owned'] = bool(uid and uid == member_uid)
+        if uid:
+            version['publisherName'] = publisher_name(uid, version['author'])
+        versions.append(version)
+    return versions
+
+
 def create_router(identity):
     router = APIRouter(prefix='/api/account/content', tags=['曲库与社区'])
 
@@ -283,17 +305,12 @@ def create_router(identity):
     def catalog(request: Request, user=Depends(optional_identity)):
         with request.app.state.engine.connect() as db:
             songs = [dict(row) for row in db.execute(select(s.songs).order_by(s.songs.c.position, s.songs.c.id)).mappings()]
-            versions = [dict(row) for row in db.execute(select(s.arrangements).order_by(s.arrangements.c.song_id, s.arrangements.c.id)).mappings()]
+            versions = public_versions(db, user=user)
             sources = {row['song_id']: public_source(row) for row in db.execute(select(s.song_sources)).mappings()}
-            owned_scores = set()
-            if user and user.get('firebase', {}).get('sign_in_provider') != 'anonymous':
-                owned_scores = set(db.execute(select(s.scores.c.song_id, s.scores.c.arrangement_id).where(s.scores.c.uid == user['uid'])).all())
         for song in songs:
             song.pop('search_text', None)
             if song['id'] in sources:
                 song['source'] = sources[song['id']]
-        for version in versions:
-            version['owned'] = (version['song_id'], version['id']) in owned_scores
         return {'songs': songs, 'versions': versions}
 
     @router.get('/songs')
@@ -320,11 +337,11 @@ def create_router(identity):
         return {'items': items, 'total': total, 'offset': offset, 'limit': limit}
 
     @router.get('/songs/{song_id}')
-    def song_detail(song_id: str, request: Request):
+    def song_detail(song_id: str, request: Request, user=Depends(optional_identity)):
         with request.app.state.engine.connect() as db:
             song = require_row(db, s.songs, song_id)
             song.pop('search_text', None)
-            versions = [dict(row) for row in db.execute(select(s.arrangements).where(s.arrangements.c.song_id == song_id)).mappings()]
+            versions = public_versions(db, song_id, user)
             count = db.scalar(select(func.count()).select_from(s.posts).where(s.posts.c.song_id == song_id))
             source = db.execute(select(s.song_sources).where(s.song_sources.c.song_id == song_id)).mappings().first()
         if source:
@@ -339,7 +356,7 @@ def create_router(identity):
         song_id = ('up-' if upload else 'yt-')+body.source.video_id
         arrangement_id = 'ws-'+uuid4().hex[:12]
         created = now()
-        name = author(user)
+        name = publisher_name(user['uid'], user.get('name'))
         meta, source = body.song, body.source
         song_tags = [OFFICIAL_AI_TAG, *[tag for tag in meta.tags if tag != OFFICIAL_AI_TAG]][:8]
         with request.app.state.engine.begin() as db:
