@@ -1,5 +1,6 @@
 """Two-hand piano scores: which notes get into them, whether hands can play them, and that the files say the same."""
 import collections
+import json
 import xml.etree.ElementTree as ET
 
 import mido
@@ -41,6 +42,17 @@ def made(mode, notes=None):
     notes = notes or band()
     analysis = analyse(notes)
     return pa.make(mode, notes, transkun(notes), analysis, '测试曲')
+
+
+@pytest.mark.parametrize('mode', pa.MODES)
+def test_scores_are_plain_json_when_the_beats_come_from_the_recording(mode):
+    np = pytest.importorskip('numpy')
+    notes = band()
+    analysis = analyse(notes)
+    analysis['beats'] = list(np.arange(len(analysis['beats']))*60/analysis['bpm']+analysis['t0'])
+    analysis.update(bpm=np.float64(analysis['bpm']), step_seconds=np.float64(60/analysis['bpm']/4))
+    score, report = pa.make(mode, notes, transkun(notes), analysis, '')
+    json.dumps([score, report])
 
 
 def by_hand(score, hand):

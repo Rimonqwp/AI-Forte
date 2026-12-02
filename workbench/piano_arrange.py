@@ -484,7 +484,7 @@ def difficulty(score):
     attacks = len({(n['step'], n['hand']) for n in score['notes']})/seconds
     thick = sum(1 for n in score['notes'])/max(1, len({(n['step'], n['hand']) for n in score['notes']}))
     level = 1+(attacks > 2.5)+(attacks > 4.5)+(attacks > 7)+(thick > 1.7)
-    return max(1, min(5, level))
+    return int(min(5, level))
 
 
 def report_for(score, problems, extra=None):
@@ -520,15 +520,17 @@ def make(mode, notes, piano, analysis, title):
     events, jumps = ease_jumps(events, g)
     events = release(events)
     for e in events:
-        e['steps'] = min(e['steps'], bars*16-e['step'], 64)
+        # The grid works on numpy arrays when the beats follow the recording; scores are plain numbers.
+        e['step'], e['pitch'] = int(e['step']), int(e['pitch'])
+        e['steps'] = int(min(e['steps'], bars*16-e['step'], 64))
         e['velocity'] = int(e.get('velocity') or VELOCITY[e['role']])
-    pedals = [{'step': p['step'], 'steps': min(p['steps'], bars*16-p['step'])} for p in pedals if p['step'] < bars*16]
+    pedals = [{'step': int(p['step']), 'steps': int(min(p['steps'], bars*16-p['step']))} for p in pedals if p['step'] < bars*16]
     key = analysis['key']
-    score = {'format': FORMAT, 'mode': mode, 'title': title, 'key': key['name'], 'bpm': analysis['bpm'], 'step_seconds': g.step, 't0': analysis['t0'],
-             'bars': bars, 'fifths': fifths(key), 'spelling': key['spelling'], 'chords': chords, 'pedals': pedals,
+    score = {'format': FORMAT, 'mode': mode, 'title': title, 'key': key['name'], 'bpm': float(analysis['bpm']), 'step_seconds': float(g.step),
+             't0': float(analysis['t0']), 'bars': int(bars), 'fifths': fifths(key), 'spelling': key['spelling'], 'chords': chords, 'pedals': pedals,
              'notes': [{k: e.get(k) for k in NOTE_FIELDS} for e in sorted(events, key=lambda e: (e['step'], e['hand'], e['pitch']))]}
     if g.beats:
-        score['beats'] = list(g.beats[:bars*4+1])
+        score['beats'] = [float(b) for b in g.beats[:bars*4+1]]
     score['level'] = difficulty(score)
     return score, report_for(score, check(score), {'moved': moved, 'removed': removed+jumps, 'source': source})
 
@@ -564,6 +566,17 @@ def speller(count):
     return spell
 
 
+def split_length(position, length):
+    """Note values for a span; anything shorter than a beat stays inside its beat, so every beat can be seen."""
+    values = []
+    while length > 0:
+        steps = next(v for v in (16, 12, 8, 6, 4, 3, 2, 1) if v <= length and (position % 4 == 0 if v >= 4 else position % 4+v <= 4))
+        values.append(steps)
+        position += steps
+        length -= steps
+    return values
+
+
 def measures(score, hand):
     """One voice per hand: per bar [(start in bar, length, sorted pitches, tied onward)], rests with no pitches.
 
@@ -591,7 +604,7 @@ def measures(score, hand):
         while start < end:
             bar = start//16
             stop = min(end, (bar+1)*16)
-            for _, _, steps_here in arrange.split_length(start-bar*16, stop-start):
+            for steps_here in split_length(start-bar*16, stop-start):
                 bars[bar].append((start-bar*16, steps_here, pitches, bool(pitches) and start+steps_here < end))
                 start += steps_here
     return bars
