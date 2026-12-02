@@ -34,7 +34,7 @@ cd classroom && npm run dev            # Vite 把 /api/workbench 转到 127.0.0.
 - **独奏改编**：右手弹主旋律（有人声就用人声）和旋律下方有依据的和音，左手弹转录到的低音与伴奏音型，缺依据时才按和弦补分解和弦。
 - **原曲钢琴**：只还原录音里的钢琴，用动态规划分给左右手。录音里钢琴太少时会注明，只给独奏改编。
 
-所有模型都在 Google Cloud 上运行，本机只做节拍调性、编配、检查和导出；Google Cloud 不可用时任务直接报错，不会改用本机，后端也拒绝其它设备。沿用上面的 Cloud Run 任务 `muscriptor-gpu`，不新建任务、不重建镜像：每次执行用启动参数换成 `workbench/piano_runner.py`，一次开机跑完 MuScriptor（含人声第二遍）、htdemucs_6s 分离钢琴和 [Transkun](https://github.com/Yujia-Yan/Transkun)（MIT，给出力度和踏板）。第一次执行会把 Transkun 的依赖和 htdemucs_6s 存进桶里的 `models/piano/`。同一音频已有 MuScriptor 结果（包括以前的吉他任务）时只补跑 Transkun；两者都有时完全不启动 GPU。钢琴任务有自己的队列，不经中转站，也不用加花模型。
+所有模型都在 Google Cloud 上运行，本机只做节拍调性、编配、检查和导出；Google Cloud 不可用时任务直接报错，不会改用本机，后端也拒绝其它设备。沿用上面的 Cloud Run 任务 `muscriptor-gpu`，不新建任务、不重建镜像：每次执行用启动参数换成 `workbench/piano_runner.py`，一次开机跑完 MuScriptor（含人声第二遍）、htdemucs_6s 分离钢琴、[Transkun](https://github.com/Yujia-Yan/Transkun)（MIT，给出力度和踏板）和主唱分离。第一次执行会把 Transkun 的依赖和 htdemucs_6s 存进桶里的 `models/piano/`，主唱分离的权重存进 `models/separation/`。同一音频缺什么只补跑什么（以前的吉他任务的 MuScriptor 结果也沿用；没有人声的歌不分离主唱），都有时完全不启动 GPU。钢琴任务有自己的队列，不经中转站，也不用加花模型。
 
 《至少還有你》实测（4 分 39 秒，只补跑 Transkun）：GPU 运行 50 秒，连排队和传输 1.1 分钟；独奏改编 1,117 个音，原曲钢琴 781 个音，可弹性检查都是 0 处问题。
 
