@@ -75,7 +75,17 @@ MuScriptor 常把主唱和和声一起标成人声，也会有差半音的音。
 
 最后一列用歌词校正、又用歌词检查，只能说明数目对得上；音高没有人工标注的参照，《至少還有你》里 Dettato + RMVPE 两份结果一致处的音高符合率由 94.0% 降到 92.2%，主要是字头的滑音不再单独写出。分离失败，或分出的声音盖不到转录人声的三成时，退回 `piano_voice.py` 的挑选方法。这个权重的页面没有写明授权，正式上线前需要确认。以前转过的歌再转一次会只补跑主唱分离。
 
-- 代码：`piano_cloud.py`（云端客户端）、`piano_arrange.py`（编配和检查）、`piano_export.py`（MIDI、MusicXML）、`piano_jobs.py`（任务流程），都在 `workbench/`；前端是 `classroom/src/` 里的 `PianoSheet.jsx`、`piano-abc.js`、`piano-player.js`。
+#### 难易度与听感优化
+
+每次转换的最后一步会为每种谱生成三档难易度，谱面工具栏的“难易度”可切换：**无**（原来的谱，一个音也不改）、**简单**、**中等**、**困难**。以前转过的歌没有这三档，选中时现场生成一次；“重新设计”会用后台的默认模型再做一遍。
+
+- `piano_levels.py`（纯计算）先按规则找出表情候选：倚音、滑音（音阶快速滑入）、和弦琶音、突然停顿、延长、渐慢；音高只用调内音，旋律音高三档都不变。简单档是单音旋律加低音或三音和弦，中等档是旋律、和音加分解或柱式伴奏，困难档可用八度、和弦旋律和大跨度琶音。乐句里有人唱的音全部保留，简单档只省略乐器快速经过的音。
+- `piano_polish.py` 把逐小节的和弦、旋律、原录音响度和候选列表发给中转站上的模型（转换设置里的“听感模型”，默认取后台设置），由它按段落决定力度（pp–ff）、渐强渐弱、每档左右手的弹法和用哪些候选；提示词在 `prompts/piano_polish.txt`。只发音符数据、响度数字和歌名，不发音频、链接或账号资料。模型不能写音，返回内容严格校验，每一档都重新做可弹性检查。
+- 没有密钥、余额不足、模型失败时改用规则编排，任务照常完成，页面写明原因。每种谱调用一次模型；《嘉宾》（102 小节）用 Gemini 4 Carbon 约 13 秒、1.4 万 token。
+- 表情写进谱面、MIDI 和 MusicXML。单独听谱面时停顿、延长和渐慢会真的多占时间；对照原曲时仍按录音的时间走。
+- 文件在 `arrangement/piano/<solo|original>/<easy|medium|hard>/`，方案在 `levels.json`。接口：`GET /jobs/{id}/piano/{mode}?level=`、`POST /jobs/{id}/piano/{mode}/levels`。发布带表情的谱需要线上 `sql_service` 先部署新版，旧版会忽略表情。
+
+- 代码：`piano_cloud.py`（云端客户端）、`piano_arrange.py`（编配和检查）、`piano_export.py`（MIDI、MusicXML）、`piano_jobs.py`（任务流程），都在 `workbench/`；前端是 `classroom/src/` 里的 `PianoSheet.jsx`、`piano-abc.js`、`piano-player.js`、`piano-expression.js`。
 - 下载：双手 MIDI、左右手 MIDI、MusicXML；PDF 用谱面上的打印按钮存。
 - 试听用 Salamander Grand Piano 采样（Alexander Holm，CC BY 3.0，文件和许可在 `classroom/public/assets/piano/`）。
 - 发布写入曲库的 `instrument='钢琴'`、`sheet='workbench-piano'`，不改数据库结构；线上 `sql_service` 部署新版之前只能在本机试发布。
