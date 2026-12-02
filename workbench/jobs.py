@@ -40,7 +40,7 @@ STEPS = [('download', '获取视频音频'), ('model', '准备 MuScriptor 模型
          ('analyse', '估计节拍与调性'), ('arrange', '规则编配指弹'), ('embellish', '加花模型挑选'), ('check', '可弹性检查与导出')]
 # Both lists are edited in the admin console (workbench/settings.py) and read again on every use.
 ARRANGERS = settings.Live(settings.arranger_labels)
-INSTRUMENTS = {'guitar': '吉他 · 指弹六线谱'}
+INSTRUMENTS = {'guitar': '吉他 · 指弹六线谱', 'piano': '钢琴 · 双手五线谱'}
 TRANSCRIBERS = {'muscriptor-large': 'MuScriptor Large', 'dettato': 'Dettato'}
 RAW_MIDI = {'muscriptor-large': 'muscriptor.mid', 'dettato': 'dettato.mid'}
 DEVICES = settings.Live(settings.device_labels)
@@ -58,6 +58,9 @@ FILES = {
     'accompaniment-midi': 'arrangement/final/accompaniment.mid', 'text': 'arrangement/final/fingerstyle_tab.txt',
     'tab': 'arrangement/final/tab.json', 'rules-gp5': 'arrangement/rules/fingerstyle.gp5',
     'rules-midi': 'arrangement/rules/fingerstyle.mid', 'rules-text': 'arrangement/rules/fingerstyle_tab.txt',
+    **{f'piano-{mode}-{name}': f'arrangement/piano/{mode}/{path}' for mode in ('solo', 'original') for name, path in
+       (('xml', 'piano.musicxml'), ('midi', 'piano.mid'), ('right', 'right.mid'), ('left', 'left.mid'))},
+    'transkun-stem-midi': 'transcription/piano/piano-stem.mid', 'transkun-mix-midi': 'transcription/piano/piano-mix.mid',
 }
 
 
@@ -134,7 +137,19 @@ def transcriber(job):
     return job['options'].get('transcriber', 'muscriptor-large')
 
 
-def steps(model):
+def is_piano(job):
+    return job.get('options', {}).get('instrument') == 'piano'
+
+
+def piano():
+    """The piano pipeline (it imports this module)."""
+    from . import piano_jobs
+    return piano_jobs
+
+
+def steps(model, instrument='guitar'):
+    if instrument == 'piano':
+        return [{'id': key, 'label': label, 'state': 'pending', 'progress': 0., 'detail': ''} for key, label in piano().STEPS]
     labels = {'model': '准备 '+TRANSCRIBERS[model]+' 模型', 'transcribe': TRANSCRIBERS[model]+' 转录'}
     return [{'id': key, 'label': labels.get(key, label), 'state': 'pending', 'progress': 0., 'detail': ''}
             for key, label in STEPS]
@@ -145,7 +160,7 @@ def new_job(store, video, options, job_id=None, comparison_parent=None, source_j
     if options.get('transcriber') == 'dettato':
         options = dict(options, model_review=False, dettato_input=options.get('dettato_input', 'vocal'))
     job = {'id': job_id, 'state': 'queued', 'created_at': time.time(), 'video': {k: v for k, v in video.items() if k != 'description'},
-           'options': options, 'steps': steps(options.get('transcriber', 'muscriptor-large')),
+           'options': options, 'steps': steps(options.get('transcriber', 'muscriptor-large'), options.get('instrument')),
            'error': None, 'published': None}
     if comparison_parent:
         job['comparison_parent'] = comparison_parent
@@ -294,7 +309,8 @@ class Runner:
         self.workers = {}
 
     def worker_for(self, job_id):
-        model = self.store.get(job_id)['options'].get('transcriber', 'muscriptor-large')
+        job = self.store.get(job_id)
+        model = 'piano' if is_piano(job) else transcriber(job)  # Piano jobs never wait behind guitar ones.
         with self.store.lock:
             if model not in self.workers:
                 self.workers[model] = ModelWorker(self.store, self.relay_keys, self.cancelled)
@@ -316,7 +332,7 @@ class Runner:
                 self.submit(job['id'])
                 continue
             out = self.store.folder(job['id'])/'transcription'
-            sent = [read_json(folder/'remote.json', {}) for folder in (out, out/'vocal')]
+            sent = [read_json(folder/'remote.json', {}) for folder in (out, out/'vocal', out/'piano')]
             if any(s.get('state') == 'running' and s.get('worker_job') for s in sent) and job['options'].get('device') in remote.TARGETS:
                 self.store.update(job['id'], lambda j: j.update(state='queued', error=None))
                 self.submit(job['id'])
@@ -347,7 +363,8 @@ class ModelWorker:
                     continue
                 if key:
                     self.keys[job_id] = key
-                Pipeline(self, job_id).run()
+                kind = piano().PianoPipeline if is_piano(self.store.get(job_id)) else Pipeline
+                kind(self, job_id).run()
             except Exception:  # The worker must survive any single job.
                 traceback.print_exc()
             finally:
@@ -356,6 +373,8 @@ class ModelWorker:
 
 
 class Pipeline:
+    STEPS = None  # A subclass's own steps; guitar jobs use the module's.
+
     def __init__(self, runner, job_id):
         self.runner, self.store, self.id = runner, runner.store, job_id
         self.folder = self.store.folder(job_id)
@@ -384,7 +403,7 @@ class Pipeline:
         job = self.store.update(self.id, lambda j: j.update(state='running', started_at=time.time()))
         current = None
         try:
-            for key, _ in STEPS:
+            for key, _ in self.STEPS or STEPS:
                 current = key
                 getattr(self, 'do_'+key)(job)
             self.store.update(self.id, lambda j: j.update(state='done', finished_at=time.time()))
@@ -1298,6 +1317,8 @@ def accompaniment_tab(folder, style):
 def result(store, job_id):
     """Everything the review page needs, read back from the files on disk."""
     job = store.get(job_id)
+    if is_piano(job):
+        return piano().result(store, job)
     folder = store.folder(job_id)
     final = folder/'arrangement'/'final'
     versions = []

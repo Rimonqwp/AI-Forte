@@ -19,7 +19,7 @@ from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import admin, embellish, jobs, media, remote, settings, user_tags
+from . import admin, embellish, jobs, media, piano_cloud, remote, settings, user_tags
 from .embellish import MODELS, EmbellishError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -176,6 +176,7 @@ class JobRequest(BaseModel):
     model_review: bool = True
     transcriber: Literal['muscriptor-large', 'dettato', 'both'] = 'muscriptor-large'
     dettato_input: Literal['vocal', 'mix', 'mix-refined', 'vocal-refined'] = 'vocal'
+    piano_mode: Literal['solo', 'original'] = 'solo'
     relay_key: str | None = Field(default=None, max_length=300)
     owner_uid: str | None = Field(default=None, max_length=128)
     owner_name: str | None = Field(default=None, max_length=120)
@@ -184,7 +185,9 @@ class JobRequest(BaseModel):
 @app.post('/api/workbench/jobs', status_code=201)
 def create(body: JobRequest):
     if body.instrument not in jobs.INSTRUMENTS:
-        raise HTTPException(422, '暂时只支持吉他指弹六线谱。')
+        raise HTTPException(422, '暂时只支持吉他指弹六线谱和钢琴双手谱。')
+    if body.instrument == 'piano':
+        return create_piano(body)
     body.arranger = body.arranger or settings.default_arranger()
     body.device = body.device or settings.default_device()
     if body.arranger not in settings.arranger_labels(enabled_only=True):
@@ -198,14 +201,7 @@ def create(body: JobRequest):
             raise HTTPException(422, f"{remote.LABELS[body.device]}不可用：{found['detail']}")
         if any(m not in found.get('transcribers', ['muscriptor-large']) for m in selected):
             raise HTTPException(422, '所选设备未安装所需的转录模型。')
-    if not body.url and not body.upload_id:
-        raise HTTPException(422, '请先粘贴 YouTube 链接或上传音频文件。')
-    try:
-        info = media.upload_info(body.upload_id) if body.upload_id else media.fetch_info(body.url)
-    except media.MediaError as exc:
-        raise HTTPException(400, str(exc)) from None
-    if not info['allowed']:
-        raise HTTPException(422, info['reason'] or '这个视频不能转换。')
+    info = source_info(body)
     job = jobs.new_job(app.state.store, info, {'instrument': body.instrument, 'arranger': body.arranger,
                                                'transcriber': selected[0], 'device': body.device,
                                                'model_review': body.model_review, 'dettato_input': body.dettato_input},
@@ -220,6 +216,34 @@ def create(body: JobRequest):
     return job
 
 
+def create_piano(body):
+    """A piano job: its models run on Google Cloud only, so no other device is accepted or fallen back to."""
+    body.device = body.device or 'gcp'
+    if body.device != 'gcp':
+        raise HTTPException(422, '钢琴谱只在 Google Cloud 上转录。')
+    try:
+        piano_cloud.find()
+    except RuntimeError as exc:
+        raise HTTPException(422, str(exc)) from None
+    job = jobs.new_job(app.state.store, source_info(body), {
+        'instrument': 'piano', 'piano_mode': body.piano_mode, 'arranger': 'rules', 'transcriber': 'muscriptor-large',
+        'device': 'gcp', 'model_review': False}, owner_uid=body.owner_uid or None, owner_name=body.owner_name or None)
+    app.state.runner.submit(job['id'])
+    return job
+
+
+def source_info(body):
+    if not body.url and not body.upload_id:
+        raise HTTPException(422, '请先粘贴 YouTube 链接或上传音频文件。')
+    try:
+        info = media.upload_info(body.upload_id) if body.upload_id else media.fetch_info(body.url)
+    except media.MediaError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if not info['allowed']:
+        raise HTTPException(422, info['reason'] or '这个视频不能转换。')
+    return info
+
+
 @app.get('/api/workbench/jobs')
 def list_jobs(limit: int = Query(12, ge=1, le=200), owner_uid: str | None = Query(default=None, max_length=128)):
     return {'items': app.state.store.list(limit, owner_uid=owner_uid)}
@@ -232,25 +256,46 @@ def get_job(job_id):
         raise HTTPException(404, '任务不存在。') from None
 
 
+def guitar_job(job_id):
+    """The job, for the endpoints that only a guitar tab has."""
+    job = get_job(job_id)
+    if jobs.is_piano(job):
+        raise HTTPException(409, '这是钢琴谱任务，没有这项吉他功能。')
+    return job
+
+
 @app.get('/api/workbench/jobs/{job_id}')
 def read(job_id: str):
     job = get_job(job_id)
-    return dict(job, comparison=jobs.comparison(app.state.store, job))
+    return dict(job, comparison=None if jobs.is_piano(job) else jobs.comparison(app.state.store, job))
+
+
+@app.get('/api/workbench/jobs/{job_id}/piano/{mode}')
+def read_piano(job_id: str, mode: Literal['solo', 'original']):
+    job = get_job(job_id)
+    if not jobs.is_piano(job):
+        raise HTTPException(409, '这不是钢琴谱任务。')
+    if job['state'] != 'done':
+        raise HTTPException(409, '任务还没有完成。')
+    out = jobs.piano().version(app.state.store.folder(job_id), mode)
+    if out is None:
+        raise HTTPException(404, '这首歌没有这种钢琴谱。')
+    return out
 
 
 @app.get('/api/workbench/jobs/{job_id}/models')
 def model_states(job_id: str):
-    return jobs.comparison(app.state.store, get_job(job_id))
+    return jobs.comparison(app.state.store, guitar_job(job_id))
 
 
 @app.post('/api/workbench/jobs/{job_id}/models/{model}')
 def start_model(job_id: str, model: Literal['muscriptor-large', 'dettato']):
-    return jobs.queue_model(app.state.runner, get_job(job_id), model)
+    return jobs.queue_model(app.state.runner, guitar_job(job_id), model)
 
 
 @app.post('/api/workbench/jobs/{job_id}/dettato/{mode}')
 def dettato_edition(job_id: str, mode: Literal['vocal', 'mix', 'mix-refined', 'vocal-refined']):
-    return jobs.queue_model(app.state.runner, get_job(job_id), 'dettato', input_mode=mode)
+    return jobs.queue_model(app.state.runner, guitar_job(job_id), 'dettato', input_mode=mode)
 
 
 @app.get('/api/workbench/jobs/{job_id}/result')
@@ -259,13 +304,13 @@ def read_result(job_id: str):
     if job['state'] != 'done':
         raise HTTPException(409, '任务还没有完成。')
     out = jobs.result(app.state.store, job_id)
-    out['embellishments'] = jobs.embellishment_options(app.state.store.folder(job_id), relay_keys())
+    out['embellishments'] = [] if jobs.is_piano(job) else jobs.embellishment_options(app.state.store.folder(job_id), relay_keys())
     return out
 
 
 @app.get('/api/workbench/jobs/{job_id}/embellishments/{variant}')
 def read_embellishment(job_id: str, variant: str):
-    if get_job(job_id)['state'] != 'done':
+    if guitar_job(job_id)['state'] != 'done':
         raise HTTPException(409, '任务还没有完成。')
     out = jobs.embellishment_version(app.state.store.folder(job_id), variant)
     if out is None:
@@ -276,7 +321,7 @@ def read_embellishment(job_id: str, variant: str):
 @app.post('/api/workbench/jobs/{job_id}/embellishments/{model}')
 def make_embellishment(job_id: str, model: str):
     """Ask another arranging model to choose embellishments for this finished tab (one relay call, then cached)."""
-    job = get_job(job_id)
+    job = guitar_job(job_id)
     if job['state'] != 'done':
         raise HTTPException(409, '任务还没有完成。')
     if model not in MODELS:
@@ -293,7 +338,7 @@ def make_embellishment(job_id: str, model: str):
 
 @app.get('/api/workbench/jobs/{job_id}/accompaniment')
 def read_accompaniment(job_id: str, style: Literal['auto', 'strum', 'arpeggio'] = 'auto'):
-    if get_job(job_id)['state'] != 'done':
+    if guitar_job(job_id)['state'] != 'done':
         raise HTTPException(409, '任务还没有完成。')
     tab = jobs.accompaniment_tab(app.state.store.folder(job_id), style)
     if tab is None:
@@ -325,7 +370,7 @@ class TabEdits(BaseModel):
 
 
 def edit_folder(job_id, variant):
-    if get_job(job_id)['state'] != 'done':
+    if guitar_job(job_id)['state'] != 'done':
         raise HTTPException(409, '任务还没有完成。')
     if not jobs.edit_variant_ok(variant):
         raise HTTPException(404, '没有这个加花版本。')
@@ -403,7 +448,8 @@ def file(job_id: str, name: str):
     path = app.state.store.folder(job_id)/jobs.FILES[name]
     if not path.exists():
         raise HTTPException(404, '文件还没有生成。')
-    filename = None if name in ('audio', 'thumbnail') else f'{jobs.transcriber(job)}-{job_id}-{path.name}'
+    prefix = name.rsplit('-', 1)[0] if jobs.is_piano(job) else jobs.transcriber(job)
+    filename = None if name in ('audio', 'thumbnail') else f'{prefix}-{job_id}-{path.name}'
     return FileResponse(path, filename=filename)
 
 

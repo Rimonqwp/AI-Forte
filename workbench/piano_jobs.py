@@ -1,0 +1,207 @@
+"""The piano pipeline: every model runs on Google Cloud, this Mac only arranges the notes that come back.
+
+Job folder, beside what every job has (jobs.py):
+  transcription/notes.json, muscriptor.mid   MuScriptor over the mix (reused from an earlier job of the same audio)
+  transcription/piano/piano.json, *.mid      Transkun over the piano stem and over the mix; remote.json, log.txt
+  arrangement/piano/<solo|original>/         tab.json (piano-score-v1), check.json, MIDI files, MusicXML
+"""
+import time
+
+from . import jobs, piano_arrange, piano_cloud, piano_export, remote
+from .analysis import analyse
+from .audio_grid import calibrate_grid
+
+STEPS = [('download', '获取视频音频'), ('model', '连接 Google Cloud'), ('transcribe', 'MuScriptor + Transkun 云端转录'),
+         ('analyse', '估计节拍与调性'), ('arrange', '编配左右手'), ('check', '可弹性检查与导出')]
+MODES = piano_arrange.MODES
+PIANO = 'transcription/piano/piano.json'
+
+
+def score_folder(folder, mode):
+    return folder/'arrangement'/'piano'/mode
+
+
+def mode_of(job):
+    return job['options'].get('piano_mode') or 'solo'
+
+
+class PianoPipeline(jobs.Pipeline):
+    STEPS = STEPS
+
+    def do_model(self, job):
+        self.step('model', 'running', .3, '连接 Google Cloud')
+        wav = self.folder/'source'/'song.wav'
+        digest = jobs.audio_digest(wav)
+
+        def same_audio(folder):
+            other = folder/'source'/'song.wav'
+            return other.is_file() and jobs.audio_digest(other) == digest
+        video = job['video']['video_id']
+        # A job resumed after a restart already has what it downloaded.
+        self.have_mix = (self.folder/'transcription'/'notes.json').is_file() or bool(self.reuse(
+            video, ['transcription/notes.json', 'transcription/muscriptor.mid'],
+            lambda folder: jobs.with_vocal_pass(folder) and same_audio(folder)))
+        self.have_piano = (self.folder/PIANO).is_file() or bool(self.reuse(
+            video, [PIANO, 'transcription/piano/piano-stem.mid', 'transcription/piano/piano-mix.mid'],
+            lambda folder: same_audio(folder)))
+        self.remote = None
+        if self.have_mix and self.have_piano:
+            self.step('model', 'done', 1, '沿用这份音频之前的云端转录，不再使用 GPU')
+            return
+        self.remote = piano_cloud.find()
+        self.step('model', 'done', 1, self.remote['detail'])
+
+    def do_transcribe(self, job):
+        if not self.remote:
+            self.step('transcribe', 'done', 1, '沿用之前的 MuScriptor 和 Transkun 结果')
+            return
+        out = self.folder/'transcription'/'piano'
+        out.mkdir(parents=True, exist_ok=True)
+        wav, client = self.folder/'source'/'song.wav', self.remote['client']
+        whole = not self.have_mix
+        started, shown = time.time(), [0.]
+
+        def uploaded(fraction):
+            if fraction-shown[0] >= .1 or fraction >= 1:
+                shown[0] = fraction
+                self.step('transcribe', detail=f'上传音频到 Google Cloud：{fraction*100:.0f}%')
+        self.step('transcribe', 'running', 0, f'上传音频到 Google Cloud（{wav.stat().st_size >> 20} MB）')
+        worker = self.resumable(client, out)
+        if worker:
+            whole = jobs.read_json(out/'remote.json', {}).get('whole', whole)
+            self.step('transcribe', detail='继续等待 Google Cloud 上的转录')
+        else:
+            try:
+                worker = client.upload(wav, job['video'].get('video_id', ''), uploaded, whole=whole)['id']
+            except remote.RemoteError as exc:
+                raise RuntimeError(f'上传失败：{exc}') from None
+            self.log(f'Google Cloud 钢琴任务 {worker}：已上传，{"MuScriptor + Transkun" if whole else "Transkun"}')
+        sent = {'device': self.remote['device'], 'host': self.remote.get('host'), 'url': self.remote.get('url'),
+                'worker_job': worker, 'whole': whole}
+        jobs.write_json(out/'remote.json', dict(sent, state='running'))
+        try:
+            self.follow(client, worker)
+        except jobs.Cancelled:
+            try:
+                client.cancel(worker)
+            except remote.RemoteError:
+                pass
+            jobs.write_json(out/'remote.json', dict(sent, state='cancelled'))
+            raise
+        except RuntimeError:
+            jobs.write_json(out/'remote.json', dict(sent, state='failed'))
+            raise
+        self.step('transcribe', detail='从 Google Cloud 取回转录结果')
+        mix = self.folder/'transcription'
+        wanted = [('log.txt', out), *((name, mix) for name in piano_cloud.MIX_FILES if whole), *((name, out) for name in piano_cloud.PIANO_FILES)]
+        for name, folder in wanted:
+            try:
+                client.download(worker, name, folder/name)
+            except remote.RemoteError as exc:
+                raise RuntimeError(f'取回 {name} 失败：{exc}') from None
+        body = jobs.read_json(self.folder/PIANO)
+        jobs.write_json(out/'remote.json', dict(sent, state='done', gpu_seconds=body.get('elapsed_seconds'), timings=body.get('timings'),
+                                                total_seconds=round(time.time()-started, 1)))
+        self.step('transcribe', 'done', 1, f"钢琴声部 {len(body['stem']['notes'])} 个音，GPU 用时 {body.get('elapsed_seconds', 0):.0f} 秒，"
+                  f'共 {(time.time()-started)/60:.1f} 分钟（含排队和传输）')
+
+    def follow(self, client, worker):
+        failures = 0
+        while True:
+            time.sleep(1)
+            try:
+                status = client.status(worker)
+                failures = 0
+            except remote.RemoteError as exc:
+                failures += 1
+                if failures >= 30:
+                    raise RuntimeError(f'与 Google Cloud 的连接中断：{exc}') from None
+                self.step('transcribe', detail=f'暂时连接不到 Google Cloud，重试中（{failures}/30）')
+                continue
+            if status['state'] == 'done':
+                return
+            if status['state'] in ('failed', 'cancelled'):
+                raise RuntimeError(f"Google Cloud 转录失败：{status.get('error') or status['state']}")
+            if status.get('total'):
+                self.step('transcribe', progress=status['completed']/status['total'],
+                          detail=f"MuScriptor：第 {status['completed']}/{status['total']} 段（每段 5 秒）")
+            else:
+                self.step('transcribe', detail=status.get('detail') or 'Google Cloud 正在转录')
+
+    def do_analyse(self, job):
+        self.step('analyse', 'running', .2, '从转录音符估计节拍和调性')
+        self.notes = jobs.read_json(self.folder/'transcription'/'notes.json')['notes']
+        self.piano = jobs.read_json(self.folder/PIANO)
+        self.analysis = analyse(self.notes)
+        try:
+            # Onset strength only; the beat model stays off because it would run on this Mac.
+            self.analysis.update(calibrate_grid(self.folder/'source'/'song.wav', self.analysis, allow_model=False))
+        except Exception as exc:
+            self.log('音频节拍核对未完成，沿用转录拍点：'+str(exc))
+        jobs.write_json(self.folder/'analysis.json', self.analysis)
+        a = self.analysis
+        self.step('analyse', 'done', 1, f"{a['bpm']:g} BPM，{a['key']['name']} 调（{'大调' if a['key']['mode'] == 'major' else '小调'}）")
+
+    def do_arrange(self, job):
+        """Both kinds of score come from the same notes, so the other one is ready to switch to."""
+        self.step('arrange', 'running', .1, '分配左右手')
+        title = job['video']['suggestion']['title'] or job['video']['title']
+        self.scores, self.unavailable = {}, {}
+        for mode, label in MODES.items():
+            try:
+                self.scores[mode] = piano_arrange.make(mode, self.notes, self.piano, self.analysis, title)
+            except piano_arrange.PianoError as exc:
+                self.unavailable[mode] = str(exc)
+                self.log(f'{label}：{exc}')
+        wanted = mode_of(job)
+        if not self.scores:
+            raise RuntimeError(self.unavailable[wanted])
+        self.shown = wanted if wanted in self.scores else next(iter(self.scores))
+        score, report = self.scores[self.shown]
+        detail = f"{MODES[self.shown]}：{score['bars']} 小节，右手 {report['right']} 个音，左手 {report['left']} 个音"
+        if self.shown != wanted:
+            self.step('arrange', 'warning', 1, f'{self.unavailable[wanted]}已改为{MODES[self.shown]}。{detail}')
+        else:
+            self.step('arrange', 'done', 1, detail)
+
+    def do_check(self, job):
+        self.step('check', 'running', .2, '检查两只手并导出')
+        composer = (job['video'].get('suggestion') or {}).get('composer') or ''
+        for mode, (score, report) in self.scores.items():
+            folder = score_folder(self.folder, mode)
+            piano_export.export(folder, score, composer)
+            jobs.write_json(folder/'tab.json', score)
+            jobs.write_json(folder/'check.json', report)
+        jobs.write_json(self.folder/'arrangement'/'piano'/'modes.json', {'shown': self.shown, 'unavailable': self.unavailable})
+        problems = self.scores[self.shown][1]['problems']
+        self.step('check', 'done' if not problems else 'warning', 1,
+                  '0 个问题，按规则判断可以弹奏' if not problems else f'{len(problems)} 个问题')
+
+
+def modes(folder):
+    """The scores the review page can switch between."""
+    saved = jobs.read_json(folder/'arrangement'/'piano'/'modes.json', {})
+    return [{'id': mode, 'label': label, 'ready': (score_folder(folder, mode)/'tab.json').is_file(),
+             'reason': saved.get('unavailable', {}).get(mode)} for mode, label in MODES.items()]
+
+
+def version(folder, mode):
+    """{mode, tab, check, files} of one score, or None when the song has none of that kind."""
+    if mode not in MODES:
+        return None
+    out = score_folder(folder, mode)
+    tab, check = jobs.read_json(out/'tab.json'), jobs.read_json(out/'check.json')
+    if not (tab and check):
+        return None
+    return {'mode': mode, 'tab': tab, 'check': check,
+            'files': {name: (folder/path).exists() for name, path in jobs.FILES.items() if name.startswith(f'piano-{mode}-')}}
+
+
+def result(store, job):
+    folder = store.folder(job['id'])
+    saved = jobs.read_json(folder/'arrangement'/'piano'/'modes.json', {})
+    shown = version(folder, saved.get('shown') or mode_of(job)) or {}
+    return {'job': job, 'analysis': jobs.read_json(folder/'analysis.json'), 'tab': shown.get('tab'), 'check': shown.get('check'),
+            'piano_mode': shown.get('mode'), 'piano_modes': modes(folder), 'versions': [], 'rules_tab': None, 'embellish': None,
+            'video': jobs.read_json(folder/'source'/'info.json'),
+            'files': {name: (folder/path).exists() for name, path in jobs.FILES.items()}}

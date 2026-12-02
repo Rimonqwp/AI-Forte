@@ -1,0 +1,226 @@
+"""The piano pipeline, end to end, with Google Cloud faked and every local model made to fail if it is touched."""
+import json
+import threading
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tests.test_piano_arrange import band, transkun
+from workbench import audio_grid, jobs, main, media, piano_arrange, piano_cloud, piano_jobs, remote, timing
+
+VIDEO = {'video_id': 'abc', 'title': '测试曲', 'channel': '歌手', 'duration': 32, 'thumbnail': '', 'url': 'https://youtu.be/abc',
+         'allowed': True, 'reason': '', 'suggestion': {'title': '测试曲', 'artist': '歌手', 'composer': ''}}
+
+
+class Cloud:
+    """The piano client's interface; every transcription succeeds at once unless told otherwise."""
+
+    def __init__(self, notes, piano=None):
+        self.notes, self.piano = notes, piano or transkun(notes)
+        self.uploads, self.cancelled, self.states = [], [], [{'state': 'done'}]
+
+    def upload(self, wav, label, progress, whole=True):
+        progress(1.)
+        self.uploads.append(whole)
+        return {'id': f'run{len(self.uploads)}'}
+
+    def status(self, job_id):
+        return self.states.pop(0) if len(self.states) > 1 else self.states[0]
+
+    def cancel(self, job_id):
+        self.cancelled.append(job_id)
+
+    def download(self, job_id, name, dest):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        body = {'notes.json': {'notes': self.notes, 'vocal_pass': {'sung_notes': 4}},
+                'piano.json': dict(self.piano, elapsed_seconds=30., timings={}, stem_share=.5)}.get(name)
+        dest.write_text(json.dumps(body) if body else 'MThd', encoding='utf-8')
+
+
+@pytest.fixture
+def cloud(monkeypatch):
+    fake = Cloud(band())
+    monkeypatch.setattr(piano_cloud, 'find', lambda max_age=0: {'available': True, 'url': 'gcp:job', 'detail': 'Google Cloud', 'device': {'name': 'GPU'},
+                                                                'host': None, 'client': fake})
+    real = time.sleep
+    monkeypatch.setattr(piano_jobs.time, 'sleep', lambda seconds: real(.01))
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def no_local_models(monkeypatch):
+    def touched(*args, **kwargs):
+        raise AssertionError('a piano job loaded a model on this computer')
+    monkeypatch.setattr(audio_grid, '_recording_beats', touched)
+    for owner, names in ((timing, ('prepare_features',)), (jobs.Pipeline, ('prepare_model_review', 'refine_vocal_studio', 'transcribe_remote'))):
+        for name in names:
+            if hasattr(owner, name):
+                monkeypatch.setattr(owner, name, touched)
+    monkeypatch.setattr(jobs.subprocess, 'Popen', touched)
+    monkeypatch.setattr(media, 'save_thumbnail', lambda url, dest: dest.write_bytes(b'cover'))
+    monkeypatch.setattr(media, 'download_audio', lambda vid, folder, progress: wave(folder/'song.wav'))
+
+
+def wave(path):
+    import numpy as np
+    import soundfile as sf
+    path.parent.mkdir(parents=True, exist_ok=True)
+    t = np.arange(32*11025)/11025
+    sf.write(path, (.3*np.sin(440*t)*(t % .5 < .1)).astype('float32'), 11025)
+
+
+def piano_job(store, mode='solo', video=VIDEO):
+    return jobs.new_job(store, video, {'instrument': 'piano', 'piano_mode': mode, 'arranger': 'rules',
+                                       'transcriber': 'muscriptor-large', 'device': 'gcp', 'model_review': False})['id']
+
+
+def finish(store, job_id):
+    deadline = time.monotonic()+30
+    while time.monotonic() < deadline:
+        job = store.get(job_id)
+        if job['state'] not in ('queued', 'running'):
+            return job
+        time.sleep(.02)
+    raise AssertionError('still running')
+
+
+def run(store, job_id):
+    runner = jobs.Runner(store)
+    runner.submit(job_id)
+    return finish(store, job_id)
+
+
+def test_a_song_becomes_both_scores_from_one_gpu_run(tmp_path, cloud):
+    store = jobs.Store(tmp_path)
+    job = run(store, piano_job(store))
+    assert job['state'] == 'done', job['error']
+    assert [s['id'] for s in job['steps']] == [key for key, _ in piano_jobs.STEPS]
+    assert all(s['state'] == 'done' for s in job['steps'])
+    assert cloud.uploads == [True]
+    out = jobs.result(store, job['id'])
+    assert out['tab']['format'] == 'piano-score-v1' and out['piano_mode'] == 'solo' and out['check']['problems'] == []
+    assert [m['ready'] for m in out['piano_modes']] == [True, True]
+    for name in ('piano-solo-xml', 'piano-solo-midi', 'piano-original-right', 'transkun-stem-midi', 'muscriptor-midi'):
+        assert out['files'][name], name
+    other = piano_jobs.version(store.folder(job['id']), 'original')
+    assert other['tab']['mode'] == 'original' and all(other['files'].values())
+
+
+def test_a_rerun_of_the_same_audio_uses_no_gpu_and_a_guitar_jobs_notes_are_reused(tmp_path, cloud):
+    store = jobs.Store(tmp_path)
+    guitar = jobs.new_job(store, VIDEO, {'instrument': 'guitar', 'transcriber': 'muscriptor-large', 'device': 'gcp'})['id']
+    folder = store.folder(guitar)
+    wave(folder/'source'/'song.wav')
+    for name in ('notes.json', 'muscriptor.mid'):
+        cloud.download('', name, folder/'transcription'/name)
+    store.update(guitar, lambda j: j.update(state='done'))
+    assert run(store, piano_job(store))['state'] == 'done'
+    assert cloud.uploads == [False]  # Transkun only.
+    assert run(store, piano_job(store, 'original'))['state'] == 'done'
+    assert cloud.uploads == [False]
+
+
+def test_a_song_without_a_piano_falls_back_to_the_solo_arrangement(tmp_path, cloud):
+    cloud.notes = [dict(n, instrument='acoustic_guitar') if n['instrument'] == 'piano' else n for n in band()]
+    cloud.piano = {'stem': {'notes': [], 'pedals': []}, 'mix': {'notes': [], 'pedals': []}}
+    store = jobs.Store(tmp_path)
+    job = run(store, piano_job(store, 'original'))
+    assert job['state'] == 'done' and next(s for s in job['steps'] if s['id'] == 'arrange')['state'] == 'warning'
+    out = jobs.result(store, job['id'])
+    assert out['piano_mode'] == 'solo'
+    assert out['piano_modes'][1] == {'id': 'original', 'label': '原曲钢琴', 'ready': False, 'reason': out['piano_modes'][1]['reason']}
+    assert '没有足够的钢琴' in out['piano_modes'][1]['reason']
+
+
+def test_google_cloud_being_unavailable_fails_the_job(tmp_path, cloud, monkeypatch):
+    def gone(max_age=0):
+        raise RuntimeError('Google Cloud 不可用：未连接')
+    monkeypatch.setattr(piano_cloud, 'find', gone)
+    store = jobs.Store(tmp_path)
+    job = run(store, piano_job(store))
+    assert job['state'] == 'failed' and job['error'] == 'Google Cloud 不可用：未连接'
+
+
+def test_a_failed_execution_fails_the_job(tmp_path, cloud):
+    cloud.states = [{'state': 'failed', 'error': 'GPU quota exceeded'}]
+    store = jobs.Store(tmp_path)
+    job = run(store, piano_job(store))
+    assert job['state'] == 'failed' and 'GPU quota exceeded' in job['error']
+
+
+def test_cancelling_stops_the_cloud_execution(tmp_path, cloud):
+    cloud.states = [{'state': 'running'}]
+    store = jobs.Store(tmp_path)
+    runner, job_id = jobs.Runner(store), piano_job(store)
+    runner.submit(job_id)
+    deadline = time.monotonic()+10
+    while not jobs.read_json(store.folder(job_id)/'transcription'/'piano'/'remote.json', {}) and time.monotonic() < deadline:
+        time.sleep(.01)
+    runner.cancel(job_id)
+    assert finish(store, job_id)['state'] == 'cancelled'
+    assert cloud.cancelled == ['run1']
+
+
+def test_a_restart_keeps_waiting_for_the_same_execution(tmp_path, cloud):
+    store = jobs.Store(tmp_path)
+    job_id = piano_job(store)
+    store.update(job_id, lambda j: j.update(state='running'))
+    jobs.write_json(store.folder(job_id)/'transcription'/'piano'/'remote.json',
+                    {'state': 'running', 'worker_job': 'earlier', 'url': 'gcp:job', 'whole': True})
+    jobs.Runner(store).recover()
+    assert finish(store, job_id)['state'] == 'done'
+    assert cloud.uploads == []
+
+
+def test_a_piano_job_does_not_wait_behind_a_guitar_job(tmp_path, cloud, monkeypatch):
+    release = threading.Event()
+    monkeypatch.setattr(jobs.Pipeline, 'run', lambda self: release.wait(10))
+    monkeypatch.setattr(piano_jobs.PianoPipeline, 'run', lambda self: self.store.update(self.id, lambda j: j.update(state='done')))
+    store = jobs.Store(tmp_path)
+    runner = jobs.Runner(store)
+    guitar = jobs.new_job(store, VIDEO, {'transcriber': 'muscriptor-large', 'device': 'gcp'})['id']
+    runner.submit(guitar)
+    job_id = piano_job(store)
+    runner.submit(job_id)
+    assert finish(store, job_id)['state'] == 'done'
+    release.set()
+
+
+@pytest.fixture
+def api(tmp_path, cloud, monkeypatch):
+    monkeypatch.setattr(media, 'fetch_info', lambda url: dict(VIDEO))
+    store = jobs.Store(tmp_path)
+    monkeypatch.setattr(main.app.state, 'store', store, raising=False)
+    monkeypatch.setattr(main.app.state, 'runner', jobs.Runner(store), raising=False)
+    return TestClient(main.app), store
+
+
+def test_the_api_makes_piano_scores_on_google_cloud_only(api, cloud):
+    client, store = api
+    body = {'url': VIDEO['url'], 'instrument': 'piano', 'piano_mode': 'original'}
+    assert client.post('/api/workbench/jobs', json=dict(body, device='mac')).status_code == 422
+    made = client.post('/api/workbench/jobs', json=body)
+    assert made.status_code in (200, 201), made.text
+    job_id = made.json()['id']
+    assert made.json()['options']['device'] == 'gcp'
+    assert finish(store, job_id)['state'] == 'done'
+    assert client.get(f'/api/workbench/jobs/{job_id}').json()['comparison'] is None
+    out = client.get(f'/api/workbench/jobs/{job_id}/result').json()
+    assert out['piano_mode'] == 'original' and out['embellishments'] == []
+    assert client.get(f'/api/workbench/jobs/{job_id}/piano/solo').json()['tab']['mode'] == 'solo'
+    assert client.get(f'/api/workbench/jobs/{job_id}/piano/other').status_code == 422
+    sheet = client.get(f'/api/workbench/jobs/{job_id}/files/piano-original-xml')
+    assert sheet.status_code == 200 and b'score-partwise' in sheet.content
+    assert 'piano-original' in sheet.headers['content-disposition']
+    for method, path in (('get', 'embellishments/rules'), ('get', 'accompaniment'), ('post', 'models/dettato')):
+        assert getattr(client, method)(f'/api/workbench/jobs/{job_id}/{path}').status_code == 409, path
+
+
+def test_the_api_reports_google_cloud_being_unavailable(api, monkeypatch):
+    client, _ = api
+    def gone(max_age=0):
+        raise RuntimeError('Google Cloud 不可用：未连接')
+    monkeypatch.setattr(piano_cloud, 'find', gone)
+    answer = client.post('/api/workbench/jobs', json={'url': VIDEO['url'], 'instrument': 'piano'})
+    assert answer.status_code == 422 and 'Google Cloud' in answer.json()['detail']

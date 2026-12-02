@@ -167,7 +167,7 @@ def test_api_validates_links_and_options(monkeypatch, tmp_path):
     monkeypatch.setattr(media, 'fetch_info', lambda url: info if media.video_id(url) else (_ for _ in ()).throw(media.MediaError('请输入有效的 YouTube 单个视频链接。')))
     with TestClient(main.app) as client:
         assert client.get('/api/workbench/video', params={'url': 'https://evil.example/x'}).status_code == 400
-        assert client.post('/api/workbench/jobs', json={'url': info['url'], 'instrument': 'piano'}).status_code == 422
+        assert client.post('/api/workbench/jobs', json={'url': info['url'], 'instrument': 'violin'}).status_code == 422
         assert client.post('/api/workbench/jobs', json={'url': info['url'], 'arranger': 'gpt'}).status_code == 422
         assert client.post('/api/workbench/jobs', json={'url': info['url'], 'device': 'tpu'}).status_code == 422
         offline = client.post('/api/workbench/jobs', json={'url': info['url'], 'device': 'gpu'})
