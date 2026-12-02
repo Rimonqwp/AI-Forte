@@ -25,6 +25,7 @@ VELOCITY = {'melody': 86, 'bass': 68, 'inner': 54, 'accompaniment': 56}
 KEYBOARDS = ('piano', 'organ', 'harpsichord', 'clavinet', 'celesta', 'keyboard')
 MATCH = .08            # Seconds between two transcriptions of one attack.
 NOTE_FIELDS = ('step', 'steps', 'pitch', 'hand', 'role', 'velocity', 'source')
+ALONE, STRAY = 3, .1   # Notes a bar the piano plays on its own, and the share of them another instrument may seem to play.
 CHORD_WINDOW = 8       # Chords are estimated per half bar.
 
 
@@ -89,6 +90,22 @@ def solo_recording(notes):
     return keyboard >= .85*len(pitched) and voice <= .05*len(pitched) and len(notes)-len(pitched) <= .03*len(notes)
 
 
+def sounding(notes, lead=.1, ring=1.):
+    """A test whether any of the notes sounds at a time, or rang a moment before it."""
+    spans = []
+    for n in sorted(notes, key=lambda n: n['start']):
+        if spans and n['start']-lead <= spans[-1][1]:
+            spans[-1][1] = max(spans[-1][1], n['end']+ring)
+        else:
+            spans.append([n['start']-lead, n['end']+ring])
+    starts = [a for a, _ in spans]
+
+    def test(t):
+        i = bisect.bisect_right(starts, t)-1
+        return i >= 0 and t <= spans[i][1]
+    return test
+
+
 def piano_notes(notes, piano, fitting=lambda n: True):
     """(notes, pedals, report) of the recorded piano: Transkun checked against MuScriptor's instrument labels.
 
@@ -99,10 +116,14 @@ def piano_notes(notes, piano, fitting=lambda n: True):
     keyboard = Attacks([n for n in notes if is_keyboard(n['instrument'])])
     # Singing and bass leak into a separated piano stem; a soft stem note on top of one of theirs is not the piano.
     leaking = Attacks([n for n in notes if n['instrument'] == 'voice' or arrange.is_bass(n['instrument'])])
+    # Where nothing else sounds there is no leak, however softly the piano is played: the mix has the same notes then.
+    mix, company = Attacks(usable(piano['mix']['notes'])), sounding([n for n in notes if not is_keyboard(n['instrument'])])
     kept = []
     stem = usable(piano['stem']['notes'])
     for n in stem:
         if keyboard.near(n['pitch'], n['start']):
+            kept.append(n)
+        elif not company(n['start']) and mix.near(n['pitch'], n['start']) and fitting(n):
             kept.append(n)
         elif n['velocity'] >= 40 and n['end']-n['start'] >= .08 and not leaking.near(n['pitch'], n['start']) and fitting(n):
             kept.append(n)
@@ -186,6 +207,26 @@ def original_events(notes, piano, g, fitting=lambda n: True):
 
 
 # ---- The whole song for one pianist.
+
+def piano_alone(recorded, others, free):
+    """Bars of the passages in which only the piano plays. It is kept there as played, rests and all: choosing bar by
+    bar would put a made-up accompaniment between two recorded bars of one introduction.
+
+    recorded: the piano's notes; others: every instrument's except drums and singing; free: bars nobody sings in."""
+    piano, band = (collections.Counter(e['step']//16 for e in events) for events in
+                   (recorded, [e for e in others if not is_keyboard(e['source'])]))
+    out, run = set(), []
+    for bar in sorted(free)+[None]:
+        if run and bar != run[-1]+1:
+            played = [piano[b] for b in run if piano[b]]
+            if played and sum(played) >= ALONE*len(played):
+                out.update(run)
+            run = []
+        # A stray note is a mistake in the transcription rather than a band.
+        if bar is not None and band[bar] <= STRAY*piano[bar]:
+            run.append(bar)
+    return out
+
 
 def sung_zones(voice):
     zones = []
@@ -372,7 +413,7 @@ def solo_events(notes, piano, g, bars, chords, scale, lead=(), tune=(), fitting=
         carried[e['step']//16].append(e)
     played_bars = collections.Counter(e['step']//16 for e in recorded if not e['sung'])
     sung_bars = {m['step']//16 for m in melody}
-    right, left, whole = [], [], []
+    right, left, whole, whole_bars = [], [], [], set()
     bands = [e for e in others if e['pitch'] >= 52 and not is_keyboard(e['source'])]
     led = {}  # Bars of an interlude in which another instrument has the tune.
     bar = 0
@@ -386,10 +427,22 @@ def solo_events(notes, piano, g, bars, chords, scale, lead=(), tune=(), fitting=
             if len({e['step'] for e in solo}) > max(3*(stop-bar), len(played)):
                 led.update({b: [e for e in solo if e['step']//16 == b] for b in range(bar, stop)})
         bar = stop
+    alone = piano_alone(recorded, others+bass, [bar for bar in range(bars) if bar not in sung_bars])
+    entries = {}  # The bar in which the singer joins such a passage -> the first sung step.
+    for bar in sorted(sung_bars):
+        first = min(m['step'] for m in melody if m['step']//16 == bar)
+        if bar-1 in alone and first % 16 >= CHORD_WINDOW and not any(e['step']//16 == bar and not is_keyboard(e['source']) for e in others+bass):
+            entries[bar] = first
     for bar in range(bars):
+        here = [e for e in recorded if e['step']//16 == bar]
+        if bar in entries:
+            # The piano goes on to the end of the bar, under the upbeat.
+            low = min(m['pitch'] for m in melody if m['step']//16 == bar)
+            whole.extend(e for e in here if e['step'] < entries[bar] or e['pitch'] < low)
+            whole_bars.add(bar)
+            continue
         if bar in sung_bars:
             continue
-        here = [e for e in recorded if e['step']//16 == bar]
         if bar in led:
             # The piano's own top line only where the soloist pauses for a beat.
             top = skyline(led[bar])
@@ -399,9 +452,10 @@ def solo_events(notes, piano, g, bars, chords, scale, lead=(), tune=(), fitting=
                      and not any(t['step'] <= e['step'] < t['step']+t['steps'] for t in top)]
             right.extend(dict(e, role='melody', hand='R', pitch=fold_into(e['pitch'], 55, 91)) for e in top)
             continue
-        if played_bars[bar] >= 6:
+        if bar in alone or played_bars[bar] >= 6:
             # The pianist has the stage: keep what is played.
             whole.extend(here)
+            whole_bars.add(bar)
             continue
         lead = carried[bar] or skyline([e for e in others if e['step']//16 == bar and e['pitch'] >= 55] or [e for e in here if e['pitch'] >= 55])
         right.extend(dict(e, role='melody', hand='R', pitch=fold_into(e['pitch'], 55, 91)) for e in lead)
@@ -418,18 +472,18 @@ def solo_events(notes, piano, g, bars, chords, scale, lead=(), tune=(), fitting=
             continue
         filled += len(answer)
         right.extend(dict(e, role='melody', hand='R', pitch=fold_into(e['pitch'], 55, 91), steps=min(e['steps'], stop-e['step'])) for e in answer)
-    whole_bars = {e['step']//16 for e in whole}
     right.sort(key=lambda e: e['step'])
     line = []
     for e in right:  # One note at a time, and nothing under a bar that keeps the recorded piano.
-        if e['step'] < 0 or e['step']//16 in whole_bars or (line and line[-1]['step'] == e['step']):
+        upbeat = e['step']//16 in entries and e['step'] >= entries[e['step']//16]
+        if e['step'] < 0 or (e['step']//16 in whole_bars and not upbeat) or (line and line[-1]['step'] == e['step']):
             continue
         line.append(e)
     for a, b in zip(line, line[1:]):
         a['steps'] = max(1, min(a['steps'], b['step']-a['step']))
     for e in line:  # A long last note must not run into a bar where the recorded piano takes over.
         bar_end = (e['step']//16+1)*16
-        if bar_end//16 in whole_bars:
+        if bar_end//16 in whole_bars and bar_end//16 not in entries:
             e['steps'] = max(1, min(e['steps'], bar_end-e['step']))
     if len(line)+len(whole) < 16:
         raise PianoError('没有识别到足够的旋律音，无法改编成钢琴独奏。')
@@ -453,7 +507,7 @@ def solo_events(notes, piano, g, bars, chords, scale, lead=(), tune=(), fitting=
     for e in (recorded+others):
         heard[e['step']//4].add(e['pitch'] % 12)
     for e in line:
-        if e['step'] % 4 or e['steps'] < 2:
+        if e['step'] % 4 or e['steps'] < 2 or e['step']//16 in whole_bars:
             continue
         tones = chord_tones(chords, g, e['step'])
         options = [p for p in range(e['pitch']-3, e['pitch']-10, -1) if p % 12 in tones and p >= 57]

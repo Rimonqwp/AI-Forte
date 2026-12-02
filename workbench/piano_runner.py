@@ -10,10 +10,11 @@ names what is still missing:
                piano-stem.mid, piano-mix.mid
   lead         lead.wav                     the lead singer without harmonies, mono at 16 kHz (piano_separator.py);
                                             left out when it fails, since scores can be made without it
-  tune        tune.npz, harmony.json        SheetSage2-Refined: the tune's note probabilities and the chords
+  tune         tune.npz, harmony.json       SheetSage2-Refined: the tune's note probabilities and the chords
                                             (piano_sheetsage.py); left out when it fails, for the same reason
+  beats        beats.json                   SheetSage2-Refined: the beats and the first beat of every bar; likewise
 
-Transkun, its few dependencies, SheetSage2-Refined and the weights of both separators are fetched once and kept in the bucket under
+Transkun, the few dependencies, SheetSage2-Refined and the weights of both separators are fetched once and kept in the bucket under
 models/; later runs read them from there. Standalone on purpose: the image has no copy of it.
 """
 import json
@@ -30,6 +31,8 @@ VERSION = '2.0.1'
 # Pinned, and installed without their own dependencies: the image already has torch, numpy and mido.
 WHEELS = {'transkun': VERSION, 'moduleconf': '0.1.4', 'pretty_midi': '0.2.11.post0', 'six': '1.17.0',
           'importlib_resources': '7.1.0'}
+# What SheetSage2-Refined's beat tracker is compiled with.
+BEAT_WHEELS = {'numba': '0.68.1', 'llvmlite': '0.50.0'}
 MODEL_PREFIX = 'models/piano/'
 DEMUCS_NAME, DEMUCS_FILE = 'htdemucs_6s', '5c90dfd2-34c22ccb.th'
 WORK = Path(os.environ.get('JOB_WORK', '/tmp/work'))
@@ -37,21 +40,21 @@ SUSTAIN = 64
 LEAD_RATE = 16000
 
 
-def install(bucket, log):
+def install(bucket, log, wanted=WHEELS, group=VERSION):
     """Install the pinned wheels from the bucket, after fetching any it lacks."""
-    wheels = WORK/'wheels'
+    wheels = WORK/f'wheels-{group}'
     wheels.mkdir(parents=True, exist_ok=True)
-    stored = f'{MODEL_PREFIX}wheels-{VERSION}/'
+    stored = f'{MODEL_PREFIX}wheels-{group}/'
     names = {blob.name.rsplit('/', 1)[-1]: blob for blob in bucket.list_blobs(prefix=stored)}
     missing = []
-    for package, version in WHEELS.items():
+    for package, version in wanted.items():
         name = next((n for n in names if n.startswith(f'{package}-{version}-') and n.endswith('.whl')), None)
         if name:
             names[name].download_to_filename(str(wheels/name))
         else:
             missing.append(f'{package}=={version}')
     if missing:
-        fetched = WORK/'fetched'
+        fetched = WORK/f'fetched-{group}'
         subprocess.run([sys.executable, '-m', 'pip', 'download', '--no-deps', '--only-binary', ':all:',
                         '--disable-pip-version-check', '-d', str(fetched), *missing], check=True, stdout=log, stderr=log)
         for wheel in fetched.glob('*.whl'):
@@ -142,8 +145,13 @@ def lead_voice(bucket, prefix, wav, out, log):
         weights.unlink(missing_ok=True)
 
 
-def tune(bucket, prefix, wav, out, log):
-    """SheetSage2-Refined in a process of its own."""
+def sheetsage2(bucket, prefix, wav, out, parts, log):
+    """SheetSage2-Refined in a process of its own; what it could not make is left out."""
+    if 'beats' in parts:
+        try:
+            install(bucket, log, BEAT_WHEELS, 'beats')
+        except Exception:
+            traceback.print_exc(file=log)
     script, folder = WORK/'sheetsage.py', WORK/'sheetsage2'
     bucket.blob(prefix+'sheetsage.py').download_to_filename(str(script))
     sys.path.insert(0, str(WORK))
@@ -151,7 +159,8 @@ def tune(bucket, prefix, wav, out, log):
     sheetsage.fetch(bucket, folder)
     try:
         log.flush()
-        subprocess.run([sys.executable, str(script), str(wav), str(folder), str(out)], check=True, stdout=log, stderr=log, timeout=600)
+        subprocess.run([sys.executable, str(script), str(wav), str(folder), str(out), ','.join(parts)], check=True,
+                       stdout=log, stderr=log, timeout=600)
     finally:
         shutil.rmtree(folder, ignore_errors=True)
 
@@ -237,14 +246,16 @@ def main():
             except Exception:
                 traceback.print_exc(file=log)
             timings['lead'] = round(time.time()-mark, 1)
-        if 'tune' in parts:
-            put(True, stage='transcribing', load_seconds=round(time.time()-started, 1), detail='正在识别主旋律与和弦')
+        heard = [part for part in ('tune', 'beats') if part in parts]
+        if heard:
+            put(True, stage='transcribing', load_seconds=round(time.time()-started, 1), detail='正在识别主旋律、和弦与拍点')
             mark = time.time()
             try:
-                tune(bucket, prefix, WORK/'song.wav', WORK, log)
-                names += ['tune.npz', 'harmony.json']
+                sheetsage2(bucket, prefix, WORK/'song.wav', WORK, heard, log)
             except Exception:
                 traceback.print_exc(file=log)
+            for made in (('tune.npz', 'harmony.json'), ('beats.json',)):
+                names += made if all((WORK/name).is_file() for name in made) else ()
             timings['tune'] = round(time.time()-mark, 1)
         if 'muscriptor' in parts:
             put(True, detail='正在载入 MuScriptor')

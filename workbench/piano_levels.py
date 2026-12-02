@@ -71,7 +71,8 @@ def recorded_bars(score):
     """Bars that keep what the pianist on the recording plays; only the easy level rewrites their left hand."""
     if score['mode'] == 'original':
         return set(range(score['bars']))
-    return {n['step']//BAR for n in score['notes'] if n['hand'] == 'L' and n['source'] not in ('accompaniment', 'harmony') and n['role'] == 'accompaniment'}
+    # An arranged bar has a bass of its own; in what is kept as played no note is called one. A silent bar stays silent.
+    return set(range(score['bars']))-{n['step']//BAR for n in score['notes'] if n['role'] in ('bass', 'inner')}
 
 
 def phrases(line):
@@ -330,8 +331,8 @@ def left_hand(score, level, texture_at, right, kept_bars, rolled=frozenset()):
     for half in range(score['bars']*2):
         texture, bar = texture_at(half*HALF), half//2
         sounding = own[half] or half in floor
-        if not sounding:
-            continue
+        if not sounding or bar in kept_bars and not (own[bar*2] or own[bar*2+1]):
+            continue  # Where the pianist's left hand rests it has nothing to simplify.
         if half*HALF in rolled and bar not in kept_bars:
             texture = 'block'
         if level != 'easy' and (bar in kept_bars or texture == 'original'):

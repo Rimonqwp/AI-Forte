@@ -5,6 +5,7 @@ Job folder, beside what every job has (jobs.py):
   transcription/piano/piano.json, *.mid      Transkun over the piano stem and over the mix; remote.json, log.txt
   transcription/piano/lead.wav               the lead singer without harmonies, for the tune's octaves and syllables
   transcription/piano/tune.npz, harmony.json the tune's note probabilities and the chords, by SheetSage2-Refined
+  transcription/piano/beats.json             the beats and bars it follows through free time (piano_beats.py)
   arrangement/piano/<solo|original>/         tab.json (piano-score-v1), check.json, MIDI files, MusicXML
     <easy|medium|hard>/                      the same files of each level, with its expression (piano_levels.py)
     levels.json, levels_request.json         who planned the levels and how; what was sent to the arranging model
@@ -13,17 +14,18 @@ import concurrent.futures
 import threading
 import time
 
-from . import jobs, lyrics, media, piano_arrange, piano_cloud, piano_export, piano_lead, piano_levels, piano_polish, piano_tune, piano_voice, remote
+from . import jobs, lyrics, media, piano_arrange, piano_beats, piano_cloud, piano_export, piano_lead, piano_levels, piano_polish, piano_tune, piano_voice, remote
 from .analysis import analyse
 from .audio_grid import calibrate_grid
 
 STEPS = [('download', '获取视频音频'), ('model', '连接 Google Cloud'), ('transcribe', '云端转录与主唱分离'),
          ('analyse', '估计节拍与调性'), ('arrange', '编配左右手'), ('check', '可弹性检查与导出'), ('levels', '难易度与听感优化')]
 MODES = piano_arrange.MODES
-NAMES = {'muscriptor': 'MuScriptor', 'piano': 'Transkun', 'lead': '主唱分离', 'tune': 'SheetSage2'}
+NAMES = {'muscriptor': 'MuScriptor', 'piano': 'Transkun', 'lead': '主唱分离', 'tune': 'SheetSage2', 'beats': 'SheetSage2 拍点'}
 PIANO = 'transcription/piano/piano.json'
 LEAD = 'transcription/piano/lead.wav'
 TUNE = ['transcription/piano/tune.npz', 'transcription/piano/harmony.json']
+BEATS = 'transcription/piano/beats.json'
 
 
 def score_folder(folder, mode):
@@ -57,8 +59,9 @@ class PianoPipeline(jobs.Pipeline):
         sung = not have_mix or any(n['instrument'] == 'voice' for n in jobs.read_json(self.folder/'transcription'/'notes.json')['notes'])
         have_lead = not sung or (self.folder/LEAD).is_file() or bool(self.reuse(video, [LEAD], same_audio))
         have_tune = all((self.folder/name).is_file() for name in TUNE) or bool(self.reuse(video, TUNE, same_audio))
-        self.parts = [part for part, have in (('muscriptor', have_mix), ('piano', have_piano), ('lead', have_lead), ('tune', have_tune))
-                      if not have]
+        have_beats = (self.folder/BEATS).is_file() or bool(self.reuse(video, [BEATS], same_audio))
+        self.parts = [part for part, have in (('muscriptor', have_mix), ('piano', have_piano), ('lead', have_lead), ('tune', have_tune),
+                                              ('beats', have_beats)) if not have]
         self.remote = None
         if not self.parts:
             self.step('model', 'done', 1, '沿用这份音频之前的云端转录，不再使用 GPU')
@@ -111,7 +114,7 @@ class PianoPipeline(jobs.Pipeline):
         wanted = [('log.txt', out)]
         for part in parts:
             if part in piano_cloud.OPTIONAL and piano_cloud.PARTS[part][0] not in status.get('made', ()):
-                self.log(f'{NAMES[part]} 未完成，主旋律改用其余的转录结果')
+                self.log(f"{NAMES[part]} 未完成，{'拍点沿用转录音符的估计' if part == 'beats' else '主旋律改用其余的转录结果'}")
                 continue
             wanted += [(name, mix if part == 'muscriptor' else out) for name in piano_cloud.PARTS[part]]
         for name, folder in wanted:
@@ -157,9 +160,25 @@ class PianoPipeline(jobs.Pipeline):
             self.analysis.update(calibrate_grid(self.folder/'source'/'song.wav', self.analysis, allow_model=False))
         except Exception as exc:
             self.log('音频节拍核对未完成，沿用转录拍点：'+str(exc))
+        self.follow_beats()
         jobs.write_json(self.folder/'analysis.json', self.analysis)
         a = self.analysis
         self.step('analyse', 'done', 1, f"{a['bpm']:g} BPM，{a['key']['name']} 调（{'大调' if a['key']['mode'] == 'major' else '小调'}）")
+
+    def follow_beats(self):
+        """The beats of passages that leave the song's tempo, such as a free introduction."""
+        path = self.folder/BEATS
+        if not path.is_file():
+            return
+        try:
+            changes = piano_beats.follow(self.analysis, jobs.read_json(path), self.notes)
+        except Exception as exc:
+            self.log('拍点识别的结果无法使用，沿用转录拍点：'+str(exc))
+            return
+        self.analysis.update(changes)
+        if changes:
+            spans = '、'.join(f'{a:.0f}–{b:.0f} 秒' for a, b in changes['beat_model']['passages'])
+            self.log('拍点改用 SheetSage2：'+(f'速度自由的段落 {spans}' if spans else '')+('，小节线按其重新对齐' if changes['beat_model']['bar_moved'] else ''))
 
     def do_arrange(self, job):
         """Both kinds of score come from the same notes, so the other one is ready to switch to."""

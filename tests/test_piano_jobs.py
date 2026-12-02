@@ -20,7 +20,8 @@ class Cloud:
 
     def __init__(self, notes, piano=None):
         self.notes, self.piano = notes, piano or transkun(notes)
-        self.uploads, self.cancelled, self.states = [], [], [{'state': 'done', 'made': ['lead.wav', 'tune.npz', 'harmony.json'], 'seconds': 30.}]
+        self.beats = {'beats': [], 'downbeats': []}
+        self.uploads, self.cancelled, self.states = [], [], [{'state': 'done', 'made': ['lead.wav', 'tune.npz', 'harmony.json', 'beats.json'], 'seconds': 30.}]
 
     def upload(self, wav, label, progress, parts):
         progress(1.)
@@ -43,7 +44,7 @@ class Cloud:
             import numpy as np
             np.savez_compressed(dest, **hear([n for n in self.notes if n['instrument'] == 'voice'] or [n for n in self.notes if n['instrument'] == 'piano'][:1]))
             return
-        body = {'harmony.json': {'chords': [[0., 'C:maj7']]},
+        body = {'harmony.json': {'chords': [[0., 'C:maj7']]}, 'beats.json': self.beats,
                 'notes.json': {'notes': self.notes, 'vocal_pass': {'sung_notes': 4}},
                 'piano.json': dict(self.piano, elapsed_seconds=30., timings={}, stem_share=.5)}.get(name)
         dest.write_text(json.dumps(body) if body else 'MThd', encoding='utf-8')
@@ -112,7 +113,7 @@ def test_a_song_becomes_both_scores_from_one_gpu_run(tmp_path, cloud):
     assert job['state'] == 'done', job['error']
     assert [s['id'] for s in job['steps']] == [key for key, _ in piano_jobs.STEPS]
     assert all(s['state'] == 'done' for s in job['steps'])
-    assert cloud.uploads == [['muscriptor', 'piano', 'lead', 'tune']]
+    assert cloud.uploads == [['muscriptor', 'piano', 'lead', 'tune', 'beats']]
     assert 'SheetSage2 识别出' in (store.folder(job['id'])/'log.txt').read_text(encoding='utf-8')
     assert jobs.read_json(store.folder(job['id'])/'transcription'/'piano'/'remote.json')['gpu_seconds'] == 30.
     out = jobs.result(store, job['id'])
@@ -133,9 +134,9 @@ def test_a_rerun_of_the_same_audio_uses_no_gpu_and_a_guitar_jobs_notes_are_reuse
         cloud.download('', name, folder/'transcription'/name)
     store.update(guitar, lambda j: j.update(state='done'))
     assert run(store, piano_job(store))['state'] == 'done'
-    assert cloud.uploads == [['piano', 'lead', 'tune']]  # No MuScriptor.
+    assert cloud.uploads == [['piano', 'lead', 'tune', 'beats']]  # No MuScriptor.
     assert run(store, piano_job(store, 'original'))['state'] == 'done'
-    assert cloud.uploads == [['piano', 'lead', 'tune']]
+    assert cloud.uploads == [['piano', 'lead', 'tune', 'beats']]
 
 
 def finished_before(store, cloud, names):
@@ -186,12 +187,12 @@ def test_a_song_is_converted_when_its_lyrics_cannot_be_fetched(tmp_path, cloud, 
     assert jobs.result(store, job['id'])['tab']['notes']
 
 
-def test_a_song_converted_before_only_needs_its_singer_and_tune(tmp_path, cloud):
+def test_a_song_converted_before_only_needs_its_singer_tune_and_beats(tmp_path, cloud):
     store = jobs.Store(tmp_path)
     finished_before(store, cloud, EARLIER)
     job = run(store, piano_job(store))
     assert job['state'] == 'done', job['error']
-    assert cloud.uploads == [['lead', 'tune']]
+    assert cloud.uploads == [['lead', 'tune', 'beats']]
     assert (store.folder(job['id'])/piano_jobs.LEAD).is_file()
 
 
@@ -200,7 +201,7 @@ def test_a_song_without_singing_needs_no_singer_separated(tmp_path, cloud):
     store = jobs.Store(tmp_path)
     finished_before(store, cloud, EARLIER)
     assert run(store, piano_job(store))['state'] == 'done'
-    assert cloud.uploads == [['tune']]
+    assert cloud.uploads == [['tune', 'beats']]
 
 
 def test_the_models_tune_and_chords_reach_the_score(tmp_path, cloud):
