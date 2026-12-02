@@ -218,6 +218,9 @@ def create(body: JobRequest):
 
 def create_piano(body):
     """A piano job: its models run on Google Cloud only, so no other device is accepted or fallen back to."""
+    body.arranger = body.arranger or settings.default_arranger()
+    if body.arranger not in settings.arranger_labels(enabled_only=True):
+        raise HTTPException(422, '这个加花模型不存在或已停用。')
     body.device = body.device or 'gcp'
     if body.device != 'gcp':
         raise HTTPException(422, '钢琴谱只在 Google Cloud 上转录。')
@@ -226,9 +229,9 @@ def create_piano(body):
     except RuntimeError as exc:
         raise HTTPException(422, str(exc)) from None
     job = jobs.new_job(app.state.store, source_info(body), {
-        'instrument': 'piano', 'piano_mode': body.piano_mode, 'arranger': 'rules', 'transcriber': 'muscriptor-large',
+        'instrument': 'piano', 'piano_mode': body.piano_mode, 'arranger': body.arranger, 'transcriber': 'muscriptor-large',
         'device': 'gcp', 'model_review': False}, owner_uid=body.owner_uid or None, owner_name=body.owner_name or None)
-    app.state.runner.submit(job['id'])
+    app.state.runner.submit(job['id'], body.relay_key)
     return job
 
 
@@ -264,6 +267,16 @@ def guitar_job(job_id):
     return job
 
 
+def piano_job(job_id):
+    """The finished job, for the endpoints that only a piano score has."""
+    job = get_job(job_id)
+    if not jobs.is_piano(job):
+        raise HTTPException(409, '这不是钢琴谱任务。')
+    if job['state'] != 'done':
+        raise HTTPException(409, '任务还没有完成。')
+    return job
+
+
 @app.get('/api/workbench/jobs/{job_id}')
 def read(job_id: str):
     job = get_job(job_id)
@@ -271,16 +284,32 @@ def read(job_id: str):
 
 
 @app.get('/api/workbench/jobs/{job_id}/piano/{mode}')
-def read_piano(job_id: str, mode: Literal['solo', 'original']):
-    job = get_job(job_id)
-    if not jobs.is_piano(job):
-        raise HTTPException(409, '这不是钢琴谱任务。')
-    if job['state'] != 'done':
-        raise HTTPException(409, '任务还没有完成。')
-    out = jobs.piano().version(app.state.store.folder(job_id), mode)
+def read_piano(job_id: str, mode: Literal['solo', 'original'], level: Literal['none', 'easy', 'medium', 'hard'] = 'none'):
+    piano_job(job_id)
+    out = jobs.piano().version(app.state.store.folder(job_id), mode, level)
     if out is None:
-        raise HTTPException(404, '这首歌没有这种钢琴谱。')
+        raise HTTPException(404, '这首歌没有这种钢琴谱。' if level == 'none' else '这个难易度还没有生成。')
     return out
+
+
+class LevelsRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
+    arranger: str | None = Field(default=None, max_length=80)  # None: the default set in the admin console.
+
+
+@app.post('/api/workbench/jobs/{job_id}/piano/{mode}/levels')
+def make_piano_levels(job_id: str, mode: Literal['solo', 'original'], body: LevelsRequest):
+    """Plan and build the difficulty levels of a finished piano score."""
+    piano_job(job_id)
+    arranger = body.arranger or settings.default_arranger()
+    if arranger not in settings.arranger_labels(enabled_only=True):
+        raise HTTPException(422, '这个加花模型不存在或已停用。')
+    folder = app.state.store.folder(job_id)
+    try:
+        jobs.piano().make_levels(folder, mode, arranger, relay_keys().get(arranger))
+    except RuntimeError as exc:
+        raise HTTPException(404, str(exc)) from None
+    return jobs.piano().levels_info(folder, mode)
 
 
 @app.get('/api/workbench/jobs/{job_id}/models')
@@ -411,17 +440,19 @@ class Published(BaseModel):
     song_id: str = Field(max_length=100)
     arrangement_id: str = Field(max_length=100)
     piano_mode: Literal['solo', 'original'] | None = None
+    piano_level: Literal['none', 'easy', 'medium', 'hard'] = 'none'
 
 
 @app.post('/api/workbench/jobs/{job_id}/published')
 def mark_published(job_id: str, body: Published):
     get_job(job_id)
-    entry = body.model_dump(exclude={'piano_mode'})
+    entry = body.model_dump(exclude={'piano_mode', 'piano_level'})
 
     def change(job):
         job['published'] = entry
-        if body.piano_mode and jobs.is_piano(job):  # Both kinds of score of one song can be published.
-            job['piano_published'] = {**(job.get('piano_published') or {}), body.piano_mode: entry}
+        if body.piano_mode and jobs.is_piano(job):  # Both kinds of score of one song can be published, at each level.
+            name = body.piano_mode if body.piano_level == 'none' else f'{body.piano_mode}-{body.piano_level}'
+            job['piano_published'] = {**(job.get('piano_published') or {}), name: entry}
     return app.state.store.update(job_id, change)
 
 

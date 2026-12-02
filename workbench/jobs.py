@@ -60,6 +60,8 @@ FILES = {
     'rules-midi': 'arrangement/rules/fingerstyle.mid', 'rules-text': 'arrangement/rules/fingerstyle_tab.txt',
     **{f'piano-{mode}-{name}': f'arrangement/piano/{mode}/{path}' for mode in ('solo', 'original') for name, path in
        (('xml', 'piano.musicxml'), ('midi', 'piano.mid'), ('right', 'right.mid'), ('left', 'left.mid'))},
+    **{f'piano-{mode}-{level}-{name}': f'arrangement/piano/{mode}/{level}/{path}' for mode in ('solo', 'original') for level in ('easy', 'medium', 'hard')
+       for name, path in (('xml', 'piano.musicxml'), ('midi', 'piano.mid'), ('right', 'right.mid'), ('left', 'left.mid'))},
     'transkun-stem-midi': 'transcription/piano/piano-stem.mid', 'transkun-mix-midi': 'transcription/piano/piano-mix.mid',
 }
 

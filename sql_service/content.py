@@ -10,7 +10,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
 from sqlalchemy import func, select
@@ -241,6 +241,54 @@ class PianoPedal(BaseModel):
     steps: int = Field(ge=1, le=20000)
 
 
+class PianoSpot(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    step: int = Field(ge=0, le=20000)
+
+
+class PianoDynamic(PianoSpot):
+    mark: Literal['pp', 'p', 'mp', 'mf', 'f', 'ff']
+
+
+class PianoSpan(PianoSpot):
+    steps: int = Field(ge=1, le=20000)
+
+
+class PianoHairpin(PianoSpan):
+    kind: Literal['crescendo', 'diminuendo']
+
+
+class PianoHandSpot(PianoSpot):
+    hand: Literal['L', 'R']
+
+
+class PianoGrace(PianoHandSpot):
+    into: int = Field(ge=21, le=108)
+    pitches: list[Annotated[int, Field(ge=21, le=108)]] = Field(min_length=1, max_length=8)
+    kind: Literal['grace', 'slide']
+
+
+class PianoText(PianoSpot):
+    text: Literal['rit.', 'a tempo']
+
+
+class PianoStretch(PianoSpan):
+    seconds: float = Field(ge=0, le=10)
+
+
+class PianoExpression(BaseModel):
+    """How a level is played: loudness, small notes, stops and the time they take."""
+    model_config = ConfigDict(extra='forbid')
+    dynamics: list[PianoDynamic] = Field(default_factory=list, max_length=400)
+    hairpins: list[PianoHairpin] = Field(default_factory=list, max_length=200)
+    graces: list[PianoGrace] = Field(default_factory=list, max_length=400)
+    rolls: list[PianoHandSpot] = Field(default_factory=list, max_length=400)
+    fermatas: list[PianoHandSpot] = Field(default_factory=list, max_length=200)
+    stops: list[PianoSpan] = Field(default_factory=list, max_length=200)
+    texts: list[PianoText] = Field(default_factory=list, max_length=200)
+    stretches: list[PianoStretch] = Field(default_factory=list, max_length=800)
+
+
 class PianoScoreBody(BaseModel):
     model_config = ConfigDict(extra='ignore')
     format: Literal['piano-score-v1']
@@ -254,6 +302,8 @@ class PianoScoreBody(BaseModel):
     beats: list[float] = Field(default_factory=list, max_length=1601)
     pedals: list[PianoPedal] = Field(default_factory=list, max_length=6000)
     notes: list[PianoNote] = Field(min_length=1, max_length=9000)
+    level_id: Literal['easy', 'medium', 'hard'] | None = None
+    expression: PianoExpression | None = None
 
     @model_validator(mode='after')
     def consistent(self):

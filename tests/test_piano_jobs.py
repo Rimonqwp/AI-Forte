@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from tests.test_piano_arrange import band, transkun
 from tests.test_piano_lead import sing
 from tests.test_piano_tune import hear
-from workbench import audio_grid, jobs, lyrics, main, media, piano_arrange, piano_cloud, piano_jobs, piano_lead, remote, timing
+from workbench import audio_grid, embellish, jobs, lyrics, main, media, piano_arrange, piano_cloud, piano_jobs, piano_lead, remote, timing
 
 VIDEO = {'video_id': 'abc', 'title': '测试曲', 'channel': '歌手', 'duration': 32, 'thumbnail': '', 'url': 'https://youtu.be/abc',
          'allowed': True, 'reason': '', 'suggestion': {'title': '测试曲', 'artist': '歌手', 'composer': ''}}
@@ -69,6 +69,9 @@ def no_local_models(monkeypatch):
             if hasattr(owner, name):
                 monkeypatch.setattr(owner, name, touched)
     monkeypatch.setattr(jobs.subprocess, 'Popen', touched)
+    def no_relay(*args, **kwargs):
+        raise embellish.requests.ConnectionError('no network in tests')
+    monkeypatch.setattr(embellish.requests, 'post', no_relay)
     monkeypatch.setattr(lyrics, 'fetch_synced_lrc', lambda info, **kwargs: None)
     monkeypatch.setattr(media, 'save_thumbnail', lambda url, dest: dest.write_bytes(b'cover'))
     monkeypatch.setattr(media, 'download_audio', lambda vid, folder, progress: wave(folder/'song.wav'))
@@ -161,6 +164,9 @@ def test_the_lyrics_count_the_syllables_of_the_tune(tmp_path, cloud, monkeypatch
     cloud.states = [{'state': 'done', 'made': ['lead.wav']}]  # Without the model's tune it is measured.
     real, asked = piano_lead.lead_notes, []
     monkeypatch.setattr(piano_lead, 'lead_notes', lambda wave, voice, scale, lines: asked.append(lines) or real(wave, voice, scale, lines))
+    def no_relay(*args, **kwargs):
+        raise embellish.requests.ConnectionError('no network in tests')
+    monkeypatch.setattr(embellish.requests, 'post', no_relay)
     monkeypatch.setattr(lyrics, 'fetch_synced_lrc', lambda info, **kwargs: '[00:01.00]一二三\n[00:05.50]四五 six\n[00:08.00]')
     store = jobs.Store(tmp_path)
     assert run(store, piano_job(store))['state'] == 'done'
@@ -170,6 +176,9 @@ def test_the_lyrics_count_the_syllables_of_the_tune(tmp_path, cloud, monkeypatch
 def test_a_song_is_converted_when_its_lyrics_cannot_be_fetched(tmp_path, cloud, monkeypatch):
     def unreachable(info, **kwargs):
         raise OSError('no network')
+    def no_relay(*args, **kwargs):
+        raise embellish.requests.ConnectionError('no network in tests')
+    monkeypatch.setattr(embellish.requests, 'post', no_relay)
     monkeypatch.setattr(lyrics, 'fetch_synced_lrc', unreachable)
     store = jobs.Store(tmp_path)
     job = run(store, piano_job(store))
@@ -230,7 +239,8 @@ def test_a_song_without_a_piano_falls_back_to_the_solo_arrangement(tmp_path, clo
     assert job['state'] == 'done' and next(s for s in job['steps'] if s['id'] == 'arrange')['state'] == 'warning'
     out = jobs.result(store, job['id'])
     assert out['piano_mode'] == 'solo'
-    assert out['piano_modes'][1] == {'id': 'original', 'label': '原曲钢琴', 'ready': False, 'reason': out['piano_modes'][1]['reason']}
+    other = out['piano_modes'][1]
+    assert (other['id'], other['label'], other['ready'], bool(other['reason'])) == ('original', '原曲钢琴', False, True)
     assert '没有足够的钢琴' in out['piano_modes'][1]['reason']
 
 
@@ -339,3 +349,48 @@ def test_the_api_reports_google_cloud_being_unavailable(api, monkeypatch):
     monkeypatch.setattr(piano_cloud, 'find', gone)
     answer = client.post('/api/workbench/jobs', json={'url': VIDEO['url'], 'instrument': 'piano'})
     assert answer.status_code == 422 and 'Google Cloud' in answer.json()['detail']
+
+
+def test_every_job_ends_with_three_levels_of_each_score(tmp_path, cloud):
+    store = jobs.Store(tmp_path)
+    job = run(store, piano_job(store))
+    folder = store.folder(job['id'])
+    base = piano_jobs.version(folder, 'solo')
+    for mode in piano_jobs.MODES:
+        for level in ('easy', 'medium', 'hard'):
+            made = piano_jobs.version(folder, mode, level)
+            assert made['tab']['level_id'] == level and made['check']['problems'] == [] and all(made['files'].values())
+    assert 'level_id' not in base['tab'] and 'expression' not in base['tab']
+    levels = jobs.result(store, job['id'])['piano_modes'][0]['levels']
+    assert [i['ready'] for i in levels['items']] == [True]*4 and levels['status'] == 'rules'
+
+
+def test_a_job_is_done_when_the_model_cannot_be_reached_or_has_no_key(tmp_path, cloud):
+    for keys, status in (({}, 'no_key'), ({'claude-opus-5-5': 'k'}, 'failed')):
+        store = jobs.Store(tmp_path/status)
+        job_id = piano_job(store)
+        store.update(job_id, lambda j: j['options'].update(arranger='claude-opus-5-5'))
+        runner = jobs.Runner(store, lambda: keys)
+        runner.submit(job_id)
+        job = finish(store, job_id)
+        assert job['state'] == 'done' and job['steps'][-1]['state'] == 'warning'
+        levels = jobs.result(store, job_id)['piano_modes'][0]['levels']
+        assert levels['status'] == status and levels['error'] and all(i['ready'] for i in levels['items'])
+
+
+def test_levels_can_be_read_and_made_again_for_a_finished_job(tmp_path, cloud, monkeypatch):
+    store = jobs.Store(tmp_path)
+    job = run(store, piano_job(store))
+    import shutil
+    shutil.rmtree(store.folder(job['id'])/'arrangement'/'piano'/'solo'/'easy')
+    monkeypatch.setattr(main.app.state, 'store', store, raising=False)
+    client = TestClient(main.app)
+    path = f"/api/workbench/jobs/{job['id']}/piano/solo"
+    assert client.get(path).json()['level'] == 'none'
+    assert client.get(path, params={'level': 'easy'}).status_code == 404
+    assert client.get(path, params={'level': 'expert'}).status_code == 422
+    assert client.post(path+'/levels', json={'arranger': 'nobody'}).status_code == 422
+    made = client.post(path+'/levels', json={'arranger': 'rules'})
+    assert made.status_code == 200 and all(i['ready'] for i in made.json()['items'])
+    assert client.get(path, params={'level': 'easy'}).json()['tab']['level_id'] == 'easy'
+    assert client.get(f"/api/workbench/jobs/{job['id']}/files/piano-solo-hard-midi").status_code == 200

@@ -73,27 +73,34 @@ def parse_response(data, count):
         raise EmbellishError('模型返回的格式无效，已改用规则加花。') from exc
 
 
-def request_selection(key, title, analysis, state, model=MODEL, timeout=(15, 300)):
-    if model not in MODELS:
-        raise EmbellishError('这个加花模型已被管理员移除，已改用规则加花。')
-    payload = build_request(title, analysis, state, model)
+def ask(key, payload, model, timeout=(15, 300), instead='已改用规则加花'):
+    """The relay's answer to a chat request, or EmbellishError saying what went wrong and what is used instead."""
     try:
         response = requests.post(settings.endpoint_url(MODELS[model]['endpoint']), headers={'Authorization': 'Bearer '+key}, json=payload,
                                  timeout=timeout, allow_redirects=False)
     except requests.RequestException as exc:
-        raise EmbellishError('无法连接中转站，已改用规则加花。') from exc
+        raise EmbellishError(f'无法连接中转站，{instead}。') from exc
+    if response.status_code == 403 and 'quota' in response.text:
+        raise EmbellishError(f'中转站余额不足，{instead}。')
     if response.status_code in (401, 403):
-        raise EmbellishError('中转站拒绝了密钥，已改用规则加花。')
+        raise EmbellishError(f'中转站拒绝了密钥，{instead}。')
     if response.status_code in (404, 503) and 'model_not_found' in response.text:
-        raise EmbellishError(f'这个密钥在中转站上没有开通 {model}，已改用规则加花。')
+        raise EmbellishError(f'这个密钥在中转站上没有开通 {model}，{instead}。')
     if response.status_code == 429:
-        raise EmbellishError('中转站额度不足或请求过于频繁，已改用规则加花。')
+        raise EmbellishError(f'中转站额度不足或请求过于频繁，{instead}。')
     if not response.ok:
-        raise EmbellishError(f'中转站返回错误（HTTP {response.status_code}），已改用规则加花。')
+        raise EmbellishError(f'中转站返回错误（HTTP {response.status_code}），{instead}。')
     try:
-        data = response.json()
+        return response.json()
     except ValueError as exc:
-        raise EmbellishError('中转站返回了无法识别的结果，已改用规则加花。') from exc
+        raise EmbellishError(f'中转站返回了无法识别的结果，{instead}。') from exc
+
+
+def request_selection(key, title, analysis, state, model=MODEL, timeout=(15, 300)):
+    if model not in MODELS:
+        raise EmbellishError('这个加花模型已被管理员移除，已改用规则加花。')
+    payload = build_request(title, analysis, state, model)
+    data = ask(key, payload, model, timeout)
     result = parse_response(data, len(state['candidates']))
     if state['candidates'] and len(result['keep']) < .15*len(state['candidates']):
         raise EmbellishError('模型几乎删掉了全部加花，已改用规则加花。')

@@ -202,6 +202,22 @@ def test_a_piano_score_joins_the_song_of_a_guitar_tab(client):
         assert guitar['song_id'] in [i['id'] for i in client.get(BASE+'/songs', params={'q': term}).json()['items']], term
 
 
+def test_a_piano_level_publishes_with_its_expression(client):
+    body = piano_payload()
+    expression = {'dynamics': [{'step': 0, 'mark': 'mp'}], 'hairpins': [{'step': 0, 'steps': 16, 'kind': 'crescendo'}],
+                  'graces': [{'step': 0, 'hand': 'R', 'into': 72, 'pitches': [71], 'kind': 'grace'}], 'rolls': [{'step': 0, 'hand': 'L'}],
+                  'fermatas': [{'step': 0, 'hand': 'R'}], 'stops': [{'step': 8, 'steps': 4}], 'texts': [{'step': 0, 'text': 'rit.'}],
+                  'stretches': [{'step': 8, 'steps': 4, 'seconds': .3}]}
+    body['score'].update(level_id='easy', expression=expression)
+    result = client.post(BASE+'/workbench/publish', headers=ALICE, json=body).json()
+    stored = client.get(f"{BASE}/scores/{result['song_id']}/{result['arrangement_id']}").json()['body']
+    assert stored['level_id'] == 'easy' and stored['expression'] == expression
+    for change in ({'level_id': 'expert'}, {'expression': {'texts': [{'step': 0, 'text': '<b>'}]}}, {'expression': {'other': []}}):
+        body = piano_payload()
+        body['score'].update(change)
+        assert client.post(BASE+'/workbench/publish', headers=ALICE, json=body).status_code == 422, change
+
+
 def test_invalid_piano_scores_are_refused(client):
     for change in ({'step_seconds': .2}, {'mode': 'duet'}, {'notes': []}, {'beats': [1., 1.]}, {'fifths': 9}, {'format': 'piano-score-v2'}):
         body = piano_payload()

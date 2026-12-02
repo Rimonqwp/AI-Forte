@@ -6,15 +6,19 @@ Job folder, beside what every job has (jobs.py):
   transcription/piano/lead.wav               the lead singer without harmonies, for the tune's octaves and syllables
   transcription/piano/tune.npz, harmony.json the tune's note probabilities and the chords, by SheetSage2-Refined
   arrangement/piano/<solo|original>/         tab.json (piano-score-v1), check.json, MIDI files, MusicXML
+    <easy|medium|hard>/                      the same files of each level, with its expression (piano_levels.py)
+    levels.json, levels_request.json         who planned the levels and how; what was sent to the arranging model
 """
+import concurrent.futures
+import threading
 import time
 
-from . import jobs, lyrics, media, piano_arrange, piano_cloud, piano_export, piano_lead, piano_tune, piano_voice, remote
+from . import jobs, lyrics, media, piano_arrange, piano_cloud, piano_export, piano_lead, piano_levels, piano_polish, piano_tune, piano_voice, remote
 from .analysis import analyse
 from .audio_grid import calibrate_grid
 
 STEPS = [('download', '获取视频音频'), ('model', '连接 Google Cloud'), ('transcribe', '云端转录与主唱分离'),
-         ('analyse', '估计节拍与调性'), ('arrange', '编配左右手'), ('check', '可弹性检查与导出')]
+         ('analyse', '估计节拍与调性'), ('arrange', '编配左右手'), ('check', '可弹性检查与导出'), ('levels', '难易度与听感优化')]
 MODES = piano_arrange.MODES
 NAMES = {'muscriptor': 'MuScriptor', 'piano': 'Transkun', 'lead': '主唱分离', 'tune': 'SheetSage2'}
 PIANO = 'transcription/piano/piano.json'
@@ -253,24 +257,88 @@ class PianoPipeline(jobs.Pipeline):
         self.step('check', 'done' if not problems else 'warning', 1,
                   '0 个问题，按规则判断可以弹奏' if not problems else f'{len(problems)} 个问题')
 
+    def do_levels(self, job):
+        """The three levels of each score. They are an addition: whatever goes wrong here leaves the job finished."""
+        model = job['options'].get('arranger') or 'rules'
+        key = None
+        if model != 'rules':
+            key = self.runner.keys.pop(self.id, None) or self.runner.relay_keys().get(model)
+        self.step('levels', 'running', .1, '按规则编排三档难易度' if model == 'rules' else f'请 {model} 设计力度、织体和表情')
+        with concurrent.futures.ThreadPoolExecutor(len(MODES)) as pool:
+            done = list(pool.map(lambda mode: self.levels_of(mode, model, key), self.scores))
+        key = None
+        failed = [error for error in done if error]
+        names = '、'.join(piano_levels.LEVELS.values())
+        if not failed:
+            self.step('levels', 'done', 1, f'{names}三档已生成，按规则编排' if model == 'rules' else f'{names}三档已生成，表情由 {model} 设计')
+        else:
+            self.step('levels', 'warning', 1, failed[0])
+
+    def levels_of(self, mode, model, key):
+        """What went wrong, or None."""
+        try:
+            error = make_levels(self.folder, mode, model, key)['error']
+        except Exception as exc:
+            error = f'难易度没有生成：{exc}'
+        if error:
+            self.log(f'{MODES[mode]}：{error}')
+        return error
+
+
+LEVELS = {'none': '无', **piano_levels.LEVELS}
+_making = threading.Lock()
+
+
+def make_levels(folder, mode, model, key):
+    """Plan, build and save the levels of a finished score; also for jobs from before there were any."""
+    out = score_folder(folder, mode)
+    score = jobs.read_json(out/'tab.json')
+    if not score:
+        raise RuntimeError('这首歌没有这种钢琴谱。')
+    info = jobs.read_json(folder/'source'/'info.json') or {}
+    video = (jobs.read_json(folder/'job.json') or {}).get('video') or {}
+    composer = ((video.get('suggestion') or info.get('suggestion') or {}).get('composer')) or ''
+    try:
+        loud = piano_levels.loudness(folder/'source'/'song.wav', score)
+    except Exception:
+        loud = []  # The plan then follows the notes alone.
+    about, made, request = piano_polish.make(score, score.get('title') or '', model, key, loud)
+    with _making:
+        piano_polish.save(out, made, composer)
+        if request:
+            jobs.write_json(out/'levels_request.json', request)
+        jobs.write_json(out/'levels.json', about)
+    return about
+
+
+def levels_info(folder, mode):
+    """What the difficulty selector needs: which levels are ready and who made them."""
+    out = score_folder(folder, mode)
+    about = jobs.read_json(out/'levels.json', {})
+    return {'items': [{'id': level, 'label': label, 'ready': level == 'none' or (out/level/'tab.json').is_file()} for level, label in LEVELS.items()],
+            'status': about.get('status'), 'model': about.get('model'), 'error': about.get('error'), 'summary': (about.get('plan') or {}).get('summary', '')}
+
 
 def modes(folder):
     """The scores the review page can switch between."""
     saved = jobs.read_json(folder/'arrangement'/'piano'/'modes.json', {})
     return [{'id': mode, 'label': label, 'ready': (score_folder(folder, mode)/'tab.json').is_file(),
-             'reason': saved.get('unavailable', {}).get(mode)} for mode, label in MODES.items()]
+             'reason': saved.get('unavailable', {}).get(mode), 'levels': levels_info(folder, mode)} for mode, label in MODES.items()]
 
 
-def version(folder, mode):
-    """{mode, tab, check, files} of one score, or None when the song has none of that kind."""
-    if mode not in MODES:
+def version(folder, mode, level='none'):
+    """{mode, level, tab, check, files} of one score, or None when the song has none of that kind."""
+    if mode not in MODES or level not in LEVELS:
         return None
     out = score_folder(folder, mode)
+    if level != 'none':
+        out = out/level
     tab, check = jobs.read_json(out/'tab.json'), jobs.read_json(out/'check.json')
     if not (tab and check):
         return None
-    return {'mode': mode, 'tab': tab, 'check': check,
-            'files': {name: (folder/path).exists() for name, path in jobs.FILES.items() if name.startswith(f'piano-{mode}-')}}
+    prefix = f'piano-{mode}-' + ('' if level == 'none' else f'{level}-')
+    return {'mode': mode, 'level': level, 'tab': tab, 'check': check,
+            'files': {prefix+name: (folder/jobs.FILES[prefix+name]).exists() for name in ('xml', 'midi', 'right', 'left')}}
 
 
 def result(store, job):
