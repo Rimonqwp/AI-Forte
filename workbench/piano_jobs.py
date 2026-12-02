@@ -3,21 +3,23 @@
 Job folder, beside what every job has (jobs.py):
   transcription/notes.json, muscriptor.mid   MuScriptor over the mix (reused from an earlier job of the same audio)
   transcription/piano/piano.json, *.mid      Transkun over the piano stem and over the mix; remote.json, log.txt
-  transcription/piano/lead.wav               the lead singer without harmonies, for the tune's exact pitches
+  transcription/piano/lead.wav               the lead singer without harmonies, for the tune's octaves and syllables
+  transcription/piano/tune.npz, harmony.json the tune's note probabilities and the chords, by SheetSage2-Refined
   arrangement/piano/<solo|original>/         tab.json (piano-score-v1), check.json, MIDI files, MusicXML
 """
 import time
 
-from . import jobs, lyrics, media, piano_arrange, piano_cloud, piano_export, piano_lead, piano_voice, remote
+from . import jobs, lyrics, media, piano_arrange, piano_cloud, piano_export, piano_lead, piano_tune, piano_voice, remote
 from .analysis import analyse
 from .audio_grid import calibrate_grid
 
 STEPS = [('download', '获取视频音频'), ('model', '连接 Google Cloud'), ('transcribe', '云端转录与主唱分离'),
          ('analyse', '估计节拍与调性'), ('arrange', '编配左右手'), ('check', '可弹性检查与导出')]
 MODES = piano_arrange.MODES
-NAMES = {'muscriptor': 'MuScriptor', 'piano': 'Transkun', 'lead': '主唱分离'}
+NAMES = {'muscriptor': 'MuScriptor', 'piano': 'Transkun', 'lead': '主唱分离', 'tune': 'SheetSage2'}
 PIANO = 'transcription/piano/piano.json'
 LEAD = 'transcription/piano/lead.wav'
+TUNE = ['transcription/piano/tune.npz', 'transcription/piano/harmony.json']
 
 
 def score_folder(folder, mode):
@@ -50,7 +52,9 @@ class PianoPipeline(jobs.Pipeline):
         # An earlier transcription without singing needs no singer separated.
         sung = not have_mix or any(n['instrument'] == 'voice' for n in jobs.read_json(self.folder/'transcription'/'notes.json')['notes'])
         have_lead = not sung or (self.folder/LEAD).is_file() or bool(self.reuse(video, [LEAD], same_audio))
-        self.parts = [part for part, have in (('muscriptor', have_mix), ('piano', have_piano), ('lead', have_lead)) if not have]
+        have_tune = all((self.folder/name).is_file() for name in TUNE) or bool(self.reuse(video, TUNE, same_audio))
+        self.parts = [part for part, have in (('muscriptor', have_mix), ('piano', have_piano), ('lead', have_lead), ('tune', have_tune))
+                      if not have]
         self.remote = None
         if not self.parts:
             self.step('model', 'done', 1, '沿用这份音频之前的云端转录，不再使用 GPU')
@@ -102,9 +106,8 @@ class PianoPipeline(jobs.Pipeline):
         mix = self.folder/'transcription'
         wanted = [('log.txt', out)]
         for part in parts:
-            # Only the separated lead may be left out; everything else has to be there.
-            if part == 'lead' and piano_cloud.PARTS[part][0] not in status.get('made', ()):
-                self.log('主唱分离未完成，主旋律沿用转录的人声')
+            if part in piano_cloud.OPTIONAL and piano_cloud.PARTS[part][0] not in status.get('made', ()):
+                self.log(f'{NAMES[part]} 未完成，主旋律改用其余的转录结果')
                 continue
             wanted += [(name, mix if part == 'muscriptor' else out) for name in piano_cloud.PARTS[part]]
         for name, folder in wanted:
@@ -164,10 +167,12 @@ class PianoPipeline(jobs.Pipeline):
         except Exception as exc:
             notes = self.notes
             self.log('主唱与和声的录音核对未完成，按音高连贯性挑选主旋律：'+str(exc))
-        lead = self.lead_singing(job, notes)
+        heard, harmony = self.heard_tune()
+        lead = self.lead_singing(job, notes, heard)
+        tune = piano_tune.played(heard, [n for n in notes if n['instrument'] == 'voice']) if heard else ()
         for mode, label in MODES.items():
             try:
-                self.scores[mode] = piano_arrange.make(mode, notes, self.piano, self.analysis, title, lead)
+                self.scores[mode] = piano_arrange.make(mode, notes, self.piano, self.analysis, title, lead, tune, harmony)
             except piano_arrange.PianoError as exc:
                 self.unavailable[mode] = str(exc)
                 self.log(f'{label}：{exc}')
@@ -182,20 +187,46 @@ class PianoPipeline(jobs.Pipeline):
         else:
             self.step('arrange', 'done', 1, detail)
 
-    def lead_singing(self, job, notes):
-        """The tune measured from the separated lead, or [] to take it from the transcription."""
-        path = self.folder/LEAD
+    def heard_tune(self):
+        """(what SheetSage2-Refined heard of the tune or None, its chords)."""
+        path, chords = (self.folder/name for name in TUNE)
         if not path.is_file():
+            return None, ()
+        try:
+            return piano_tune.read(path), jobs.read_json(chords)['chords']
+        except Exception as exc:
+            self.log('主旋律与和弦识别的结果无法读取，改用其余的转录结果：'+str(exc))
+            return None, ()
+
+    def lead_singing(self, job, notes, heard=None):
+        """The sung tune as SheetSage2-Refined heard it, else measured from the separated lead, or [] to take it from the transcription."""
+        path = self.folder/LEAD
+        voice, scale = [n for n in notes if n['instrument'] == 'voice'], piano_arrange.key_scale(self.analysis)
+        lines, wave = (), None
+        try:
+            if path.is_file():
+                lines, wave = self.lyric_lines(job), piano_lead.read(path)
+        except Exception as exc:
+            self.log('主唱音轨无法读取：'+str(exc))
+        source = '参考同步歌词的字数' if lines else '没有同步歌词'
+        if heard is not None:
+            try:
+                found = piano_tune.sung(heard, voice, wave, scale, lines)
+                if found:
+                    self.log(f'SheetSage2 识别出 {len(found)} 个旋律音（{source}）')
+                    return found
+                if voice:
+                    self.log('SheetSage2 的旋律与转录的人声对不上，改用主唱音轨')
+            except Exception as exc:
+                self.log('SheetSage2 的旋律整理未完成，改用主唱音轨：'+str(exc))
+        if wave is None:
             return []
         try:
-            lines = self.lyric_lines(job)
-            found = piano_lead.lead_notes(piano_lead.read(path), [n for n in notes if n['instrument'] == 'voice'],
-                                          piano_arrange.key_scale(self.analysis), lines)
+            found = piano_lead.lead_notes(wave, voice, scale, lines)
         except Exception as exc:
             self.log('主唱音高测量未完成，主旋律沿用转录的人声：'+str(exc))
             return []
-        self.log(f'按主唱音轨切分出 {len(found)} 个旋律音（{"参考同步歌词的字数" if lines else "没有同步歌词"}）' if found
-                 else '主唱音轨与转录的人声对不上，主旋律沿用转录的人声')
+        self.log(f'按主唱音轨切分出 {len(found)} 个旋律音（{source}）' if found else '主唱音轨与转录的人声对不上，主旋律沿用转录的人声')
         return found
 
     def lyric_lines(self, job):

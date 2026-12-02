@@ -10,13 +10,16 @@ from . import cloud_run, remote
 
 RUNNER = Path(__file__).with_name('piano_runner.py')
 SEPARATOR = Path(__file__).with_name('piano_separator.py')
+SHEETSAGE = Path(__file__).with_name('piano_sheetsage.py')
 # The scripts travel through the private bucket: container arguments have a size limit.
 BOOTSTRAP = ("import os;from google.cloud import storage;"
              "b=storage.Client().bucket(os.environ['BUCKET']).blob('jobs/'+os.environ['JOB_ID']+'/runner.py');"
              "exec(compile(b.download_as_bytes(),'piano_runner.py','exec'),{'__name__':'__main__'})")
 # What one execution can make, and the files of each.
 PARTS = {'muscriptor': ('muscriptor.mid', 'notes.json'), 'piano': ('piano-stem.mid', 'piano-mix.mid', 'piano.json'),
-         'lead': ('lead.wav',)}
+         'lead': ('lead.wav',), 'tune': ('tune.npz', 'harmony.json')}
+# Scores can be made without these; the job goes on when one of them fails.
+OPTIONAL = ('lead', 'tune')
 
 
 class PianoClient(cloud_run.JobClient):
@@ -28,6 +31,8 @@ class PianoClient(cloud_run.JobClient):
         self.write(f'jobs/{job_id}/runner.py', RUNNER.read_bytes(), 'text/x-python')
         if 'lead' in parts:
             self.write(f'jobs/{job_id}/separator.py', SEPARATOR.read_bytes(), 'text/x-python')
+        if 'tune' in parts:
+            self.write(f'jobs/{job_id}/sheetsage.py', SHEETSAGE.read_bytes(), 'text/x-python')
         container = {'env': [{'name': 'JOB_ID', 'value': job_id}, {'name': 'RUN_PARTS', 'value': ','.join(parts)}],
                      'args': ['python', '-c', BOOTSTRAP]}
         operation = self.call('POST', cloud_run.RUN+self.job+':run', json={'overrides': {'containerOverrides': [container]}}).json()

@@ -12,7 +12,7 @@ import bisect
 import collections
 import math
 
-from . import arrange
+from . import arrange, piano_chords
 
 FORMAT = 'piano-score-v1'
 MODES = {'solo': '独奏改编', 'original': '原曲钢琴'}
@@ -89,8 +89,10 @@ def solo_recording(notes):
     return keyboard >= .85*len(pitched) and voice <= .05*len(pitched) and len(notes)-len(pitched) <= .03*len(notes)
 
 
-def piano_notes(notes, piano):
-    """(notes, pedals, report) of the recorded piano: Transkun checked against MuScriptor's instrument labels."""
+def piano_notes(notes, piano, fitting=lambda n: True):
+    """(notes, pedals, report) of the recorded piano: Transkun checked against MuScriptor's instrument labels.
+
+    fitting: whether a note goes with the song's key or chords, asked where nothing else says the piano plays it."""
     if solo_recording(notes):
         found = usable(piano['mix']['notes'])
         return found, piano['mix']['pedals'], {'source': 'mix', 'notes': len(found), 'removed': 0}
@@ -102,7 +104,7 @@ def piano_notes(notes, piano):
     for n in stem:
         if keyboard.near(n['pitch'], n['start']):
             kept.append(n)
-        elif n['velocity'] >= 40 and n['end']-n['start'] >= .08 and not leaking.near(n['pitch'], n['start']):
+        elif n['velocity'] >= 40 and n['end']-n['start'] >= .08 and not leaking.near(n['pitch'], n['start']) and fitting(n):
             kept.append(n)
     return kept, piano['stem']['pedals'], {'source': 'stem', 'notes': len(kept), 'removed': len(stem)-len(kept)}
 
@@ -158,8 +160,8 @@ def split_hands(notes):
     return out
 
 
-def original_events(notes, piano, g):
-    found, pedals, report = piano_notes(notes, piano)
+def original_events(notes, piano, g, fitting=lambda n: True):
+    found, pedals, report = piano_notes(notes, piano, fitting)
     if not has_piano(notes, found, report):
         raise PianoError('这首歌里没有足够的钢琴，无法生成原曲钢琴谱，可以使用独奏改编。')
     events = {}
@@ -247,12 +249,13 @@ def sung_melody(voice, g, scale=frozenset(range(12))):
         heard = n.get('heard', n['pitch'])
         return heard if heard % 12 in scale else n['pitch']
     picked = [dict(n, step=step, pitch=pitch(n)) for step, n in sorted(lead.items()) if step >= 0]
-    melody = [{'step': n['step'], 'steps': max(1, n['end_step']-n['step']), 'pitch': n['pitch'], 'source': 'voice'} for n in picked]
+    melody = [{'step': n['step'], 'steps': max(1, n['end_step']-n['step']), 'pitch': n['pitch'], 'source': 'voice',
+               'pitch_confirmed': n.get('pitch_confirmed', False)} for n in picked]
     for m in melody:
         m['end'] = m['step']+m['steps']
     arrange.fix_octaves(melody)
     for m in melody:
-        del m['end']
+        del m['end'], m['pitch_confirmed']
     def outside(shift):
         return sum(max(0, 60-m['pitch']-shift)+max(0, m['pitch']+shift-84) for m in melody)
     octave = min((0, 12, -12, 24), key=lambda s: (outside(s), abs(s)))
@@ -281,7 +284,12 @@ def chord_tones(chords, g, step):
     return g.chords.get(name.split('/')[0]) or next(iter(g.chords.values()))
 
 
-def left_hand(half, tones, bass, accompaniment, top):
+def chord_bass(chords, g, step):
+    low = piano_chords.bass_of(chords[min(len(chords)-1, step//CHORD_WINDOW)])
+    return chord_tones(chords, g, step)[0] if low is None else low
+
+
+def left_hand(half, tones, root, bass, accompaniment, top):
     """One half bar of left hand: bass where it was heard, then what the accompaniment plays, else a broken chord."""
     first = half*CHORD_WINDOW
     out = []
@@ -291,7 +299,7 @@ def left_hand(half, tones, bass, accompaniment, top):
     for step, e in sorted(low.items()):
         out.append({'step': step, 'pitch': fold_into(e['pitch'], 29, 48), 'role': 'bass', 'source': e['source'], 'steps': 2})
     if first not in low:
-        out.append({'step': first, 'pitch': fold_into(36+tones[0], 33, 47), 'role': 'bass', 'source': 'harmony', 'steps': 4})
+        out.append({'step': first, 'pitch': fold_into(36+root, 33, 47), 'role': 'bass', 'source': 'harmony', 'steps': 4})
     taken = {e['step'] for e in out}
     heard = collections.defaultdict(collections.Counter)
     for e in accompaniment:
@@ -345,19 +353,23 @@ def rests_between(line, bars):
     return out
 
 
-def solo_events(notes, piano, g, bars, chords, scale, lead=()):
+def solo_events(notes, piano, g, bars, chords, scale, lead=(), tune=(), fitting=lambda n: True):
     notes = usable(notes)
     voice = sorted(lead or (n for n in notes if n['instrument'] == 'voice'), key=lambda n: n['start'])
     zones = sung_zones(voice)
-    found, pedals, report = piano_notes(notes, piano)
+    found, pedals, report = piano_notes(notes, piano, fitting)
     if not has_piano(notes, found, report):
         found = []
     def sung(n):
         return any(a-.2 <= n['start'] <= b+.2 for a, b in zones)
-    bass = [snapped(n, g) for n in notes if arrange.is_bass(n['instrument'])]
+    bass = [snapped(n, g) for n in notes if arrange.is_bass(n['instrument']) and fitting(n)]
     others = [snapped(n, g) for n in notes if n['instrument'] not in ('drums', 'voice') and not arrange.is_bass(n['instrument'])]
     recorded = [dict(snapped(n, g), sung=sung(n)) for n in found]
     melody = sung_melody(voice, g, scale)
+    carried = collections.defaultdict(list)  # The tune instruments carry, per bar, where it is known.
+    for n in tune:
+        e = snapped(n, g)
+        carried[e['step']//16].append(e)
     played_bars = collections.Counter(e['step']//16 for e in recorded if not e['sung'])
     sung_bars = {m['step']//16 for m in melody}
     right, left, whole = [], [], []
@@ -380,18 +392,18 @@ def solo_events(notes, piano, g, bars, chords, scale, lead=()):
         here = [e for e in recorded if e['step']//16 == bar]
         if bar in led:
             # The piano's own top line only where the soloist pauses for a beat.
-            tune = skyline(led[bar])
-            at = [e['step'] for e in tune]
-            tune += [e for e in skyline([e for e in here if e['pitch'] >= 55])
+            top = skyline(led[bar])
+            at = [e['step'] for e in top]
+            top += [e for e in skyline([e for e in here if e['pitch'] >= 55])
                      if min((s for s in at if s >= e['step']), default=(bar+1)*16)-max((s for s in at if s <= e['step']), default=bar*16-4) >= 4
-                     and not any(t['step'] <= e['step'] < t['step']+t['steps'] for t in tune)]
-            right.extend(dict(e, role='melody', hand='R', pitch=fold_into(e['pitch'], 55, 91)) for e in tune)
+                     and not any(t['step'] <= e['step'] < t['step']+t['steps'] for t in top)]
+            right.extend(dict(e, role='melody', hand='R', pitch=fold_into(e['pitch'], 55, 91)) for e in top)
             continue
         if played_bars[bar] >= 6:
             # The pianist has the stage: keep what is played.
             whole.extend(here)
             continue
-        lead = skyline([e for e in others if e['step']//16 == bar and e['pitch'] >= 55] or [e for e in here if e['pitch'] >= 55])
+        lead = carried[bar] or skyline([e for e in others if e['step']//16 == bar and e['pitch'] >= 55] or [e for e in here if e['pitch'] >= 55])
         right.extend(dict(e, role='melody', hand='R', pitch=fold_into(e['pitch'], 55, 91)) for e in lead)
     right.extend(dict(m, role='melody', hand='R') for m in melody)
     filled = 0
@@ -400,7 +412,8 @@ def solo_events(notes, piano, g, bars, chords, scale, lead=()):
         def line_of(events):
             return skyline([e for e in events if first <= e['step'] < stop and e['pitch'] >= 52])
         options = [line_of(recorded or [e for e in others if is_keyboard(e['source'])]), line_of(soloist([e for e in bands if first <= e['step'] < stop]))]
-        answer = max(options, key=lambda line: len({e['pitch'] for e in line}))
+        own = [e for e in carried[first//16] if first <= e['step'] < stop and e['pitch'] >= 52]
+        answer = own if len({e['pitch'] for e in own}) >= 3 else max(options, key=lambda line: len({e['pitch'] for e in line}))
         if len({e['pitch'] for e in answer}) < 3:
             continue
         filled += len(answer)
@@ -433,8 +446,8 @@ def solo_events(notes, piano, g, bars, chords, scale, lead=()):
     for half in range(bars*2):
         if half//2 in whole_bars or not (tops[half] or half_bass[half] or half_acc[half]):
             continue
-        left.extend(dict(e, hand='L') for e in left_hand(half, chord_tones(chords, g, half*CHORD_WINDOW), half_bass[half], half_acc[half],
-                                                         min(tops[half], default=76)))
+        left.extend(dict(e, hand='L') for e in left_hand(half, chord_tones(chords, g, half*CHORD_WINDOW), chord_bass(chords, g, half*CHORD_WINDOW),
+                                                         half_bass[half], half_acc[half], min(tops[half], default=76)))
     inner = []
     heard = collections.defaultdict(set)
     for e in (recorded+others):
@@ -610,19 +623,28 @@ def key_scale(analysis):
     return {(analysis['key']['major_tonic']+i) % 12 for i in NATURAL}
 
 
-def make(mode, notes, piano, analysis, title, lead=()):
+def make(mode, notes, piano, analysis, title, lead=(), tune=(), harmony=()):
     """(score, report) for one mode, or PianoError when the song cannot be played that way.
 
-    lead: the singer's tune as piano_lead.py measured it; without it the tune is picked from the transcribed voices."""
+    lead: the singer's tune as piano_lead.py measured it; without it the tune is picked from the transcribed voices.
+    tune: what instruments carry of it, and harmony: [[seconds, chord]], as SheetSage2-Refined heard them."""
     g = grid_of(analysis)
     clean = usable(notes)
     last = max([g.to_step(n['start']) for n in clean if n['instrument'] != 'drums'], default=0)
     bars = last//16+1
     chords = arrange.estimate_chords([n for n in notes if n['end'] > n['start']], bars, g)
+    scale, fitting = key_scale(analysis), lambda n: True
+    if harmony:
+        chords, tones = piano_chords.harmony(harmony, bars, g, analysis['key'], chords)
+        g.chords = {**g.chords, **tones}
+
+        def fitting(n):
+            step, name = max(0, g.to_step(n['start'])), n['pitch'] % 12
+            return name in scale or name in chord_tones(chords, g, step) or name == chord_bass(chords, g, step)
     if mode == 'original':
-        events, pedals, source = original_events(clean, piano, g)
+        events, pedals, source = original_events(clean, piano, g, fitting)
     elif mode == 'solo':
-        events, pedals, source = solo_events(clean, piano, g, bars, chords, key_scale(analysis), lead)
+        events, pedals, source = solo_events(clean, piano, g, bars, chords, scale, lead, usable(tune), fitting)
     else:
         raise PianoError('没有这种钢琴谱。')
     events = [dict(e) for e in events if 0 <= e['step'] < bars*16 and LOWEST <= e['pitch'] <= HIGHEST]

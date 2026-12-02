@@ -13,7 +13,7 @@ def client(google):
     return piano_cloud.PianoClient(JOB, BUCKET, session=google, token=Token())
 
 
-@pytest.mark.parametrize('parts', [('muscriptor', 'piano', 'lead'), ('piano',), ('lead',)])
+@pytest.mark.parametrize('parts', [('muscriptor', 'piano', 'lead', 'tune'), ('piano',), ('lead',), ('tune',)])
 def test_the_piano_script_runs_once_on_the_existing_job(tmp_path, parts):
     google = FakeGoogle()
     wav = tmp_path/'song.wav'
@@ -23,6 +23,7 @@ def test_the_piano_script_runs_once_on_the_existing_job(tmp_path, parts):
     assert google.objects[f'jobs/{job_id}/song.wav'] == wav.read_bytes()
     assert google.objects[f'jobs/{job_id}/runner.py'] == piano_cloud.RUNNER.read_bytes()
     assert google.objects.get(f'jobs/{job_id}/separator.py') == (piano_cloud.SEPARATOR.read_bytes() if 'lead' in parts else None)
+    assert google.objects.get(f'jobs/{job_id}/sheetsage.py') == (piano_cloud.SHEETSAGE.read_bytes() if 'tune' in parts else None)
     assert google.runs == [{'overrides': {'containerOverrides': [{
         'env': [{'name': 'JOB_ID', 'value': job_id}, {'name': 'RUN_PARTS', 'value': ','.join(parts)}],
         'args': ['python', '-c', piano_cloud.BOOTSTRAP]}]}}]  # The image and the job's defaults stay as deployed.
@@ -34,7 +35,7 @@ def test_the_piano_script_runs_once_on_the_existing_job(tmp_path, parts):
 
 def test_the_scripts_are_valid_python():
     ast.parse(piano_cloud.BOOTSTRAP)
-    for script in (piano_cloud.RUNNER, piano_cloud.SEPARATOR):
+    for script in (piano_cloud.RUNNER, piano_cloud.SEPARATOR, piano_cloud.SHEETSAGE):
         ast.parse(Path(script).read_text(encoding='utf-8'))
 
 

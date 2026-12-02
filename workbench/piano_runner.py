@@ -10,12 +10,15 @@ names what is still missing:
                piano-stem.mid, piano-mix.mid
   lead         lead.wav                     the lead singer without harmonies, mono at 16 kHz (piano_separator.py);
                                             left out when it fails, since scores can be made without it
+  tune        tune.npz, harmony.json        SheetSage2-Refined: the tune's note probabilities and the chords
+                                            (piano_sheetsage.py); left out when it fails, for the same reason
 
-Transkun, its few dependencies and the weights of both separators are fetched once and kept in the bucket under
+Transkun, its few dependencies, SheetSage2-Refined and the weights of both separators are fetched once and kept in the bucket under
 models/; later runs read them from there. Standalone on purpose: the image has no copy of it.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -139,6 +142,20 @@ def lead_voice(bucket, prefix, wav, out, log):
         weights.unlink(missing_ok=True)
 
 
+def tune(bucket, prefix, wav, out, log):
+    """SheetSage2-Refined in a process of its own."""
+    script, folder = WORK/'sheetsage.py', WORK/'sheetsage2'
+    bucket.blob(prefix+'sheetsage.py').download_to_filename(str(script))
+    sys.path.insert(0, str(WORK))
+    import sheetsage
+    sheetsage.fetch(bucket, folder)
+    try:
+        log.flush()
+        subprocess.run([sys.executable, str(script), str(wav), str(folder), str(out)], check=True, stdout=log, stderr=log, timeout=600)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def muscriptor(weights, put, log):
     process = subprocess.Popen([sys.executable, '-m', 'workbench.transcribe_runner', str(weights), str(WORK/'song.wav'), str(WORK)],
                                stdout=subprocess.PIPE, stderr=log, text=True, cwd='/srv')
@@ -220,6 +237,15 @@ def main():
             except Exception:
                 traceback.print_exc(file=log)
             timings['lead'] = round(time.time()-mark, 1)
+        if 'tune' in parts:
+            put(True, stage='transcribing', load_seconds=round(time.time()-started, 1), detail='正在识别主旋律与和弦')
+            mark = time.time()
+            try:
+                tune(bucket, prefix, WORK/'song.wav', WORK, log)
+                names += ['tune.npz', 'harmony.json']
+            except Exception:
+                traceback.print_exc(file=log)
+            timings['tune'] = round(time.time()-mark, 1)
         if 'muscriptor' in parts:
             put(True, detail='正在载入 MuScriptor')
             download.join()

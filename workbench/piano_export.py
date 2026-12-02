@@ -94,12 +94,18 @@ def musicxml(score, composer=''):
     return '\n'.join(out)+'\n'
 
 
+KINDS = {'': 'major', 'm': 'minor', '7': 'dominant', 'maj7': 'major-seventh', 'm7': 'minor-seventh', 'mM7': 'major-minor', '6': 'major-sixth',
+         'm6': 'minor-sixth', 'dim': 'diminished', 'dim7': 'diminished-seventh', 'm7b5': 'half-diminished', 'aug': 'augmented',
+         'sus2': 'suspended-second', 'sus4': 'suspended-fourth', '7sus4': 'suspended-fourth', '5': 'power'}
+
+
 def harmony(name, offset=0):
     root, _, bass = name.partition('/')
-    alter = {'#': 1, 'b': -1}.get(root[1:2], 0)
-    kind = 'minor' if root[1+bool(alter):].startswith('m') else 'major'
+    alter, low = ({'#': 1, 'b': -1}.get(name[1:2], 0) for name in (root, bass))
+    kind = KINDS.get(root[1+bool(alter):], 'major')
     return (f'<harmony><root><root-step>{root[0]}</root-step>'+(f'<root-alter>{alter}</root-alter>' if alter else '')
-            + f'</root><kind>{kind}</kind>'+(f'<offset>{offset}</offset>' if offset else '')+'</harmony>')
+            + f'</root><kind>{kind}</kind>'+(f'<bass><bass-step>{bass[0]}</bass-step>'
+                                             + (f'<bass-alter>{low}</bass-alter>' if low else '')+'</bass>' if bass else '')+(f'<offset>{offset}</offset>' if offset else '')+'</harmony>')
 
 
 def export(folder, score, composer=''):
