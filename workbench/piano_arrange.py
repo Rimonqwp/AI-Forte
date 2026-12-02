@@ -345,9 +345,9 @@ def rests_between(line, bars):
     return out
 
 
-def solo_events(notes, piano, g, bars, chords, scale):
+def solo_events(notes, piano, g, bars, chords, scale, lead=()):
     notes = usable(notes)
-    voice = sorted((n for n in notes if n['instrument'] == 'voice'), key=lambda n: n['start'])
+    voice = sorted(lead or (n for n in notes if n['instrument'] == 'voice'), key=lambda n: n['start'])
     zones = sung_zones(voice)
     found, pedals, report = piano_notes(notes, piano)
     if not has_piano(notes, found, report):
@@ -606,8 +606,14 @@ def report_for(score, problems, extra=None):
                 **(extra or {}))
 
 
-def make(mode, notes, piano, analysis, title):
-    """(score, report) for one mode, or PianoError when the song cannot be played that way."""
+def key_scale(analysis):
+    return {(analysis['key']['major_tonic']+i) % 12 for i in NATURAL}
+
+
+def make(mode, notes, piano, analysis, title, lead=()):
+    """(score, report) for one mode, or PianoError when the song cannot be played that way.
+
+    lead: the singer's tune as piano_lead.py measured it; without it the tune is picked from the transcribed voices."""
     g = grid_of(analysis)
     clean = usable(notes)
     last = max([g.to_step(n['start']) for n in clean if n['instrument'] != 'drums'], default=0)
@@ -616,7 +622,7 @@ def make(mode, notes, piano, analysis, title):
     if mode == 'original':
         events, pedals, source = original_events(clean, piano, g)
     elif mode == 'solo':
-        events, pedals, source = solo_events(clean, piano, g, bars, chords, {(analysis['key']['major_tonic']+i) % 12 for i in NATURAL})
+        events, pedals, source = solo_events(clean, piano, g, bars, chords, key_scale(analysis), lead)
     else:
         raise PianoError('没有这种钢琴谱。')
     events = [dict(e) for e in events if 0 <= e['step'] < bars*16 and LOWEST <= e['pitch'] <= HIGHEST]

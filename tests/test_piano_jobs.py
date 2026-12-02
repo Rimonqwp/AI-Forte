@@ -7,7 +7,8 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tests.test_piano_arrange import band, transkun
-from workbench import audio_grid, jobs, main, media, piano_arrange, piano_cloud, piano_jobs, remote, timing
+from tests.test_piano_lead import sing
+from workbench import audio_grid, jobs, main, media, piano_arrange, piano_cloud, piano_jobs, piano_lead, remote, timing
 
 VIDEO = {'video_id': 'abc', 'title': '测试曲', 'channel': '歌手', 'duration': 32, 'thumbnail': '', 'url': 'https://youtu.be/abc',
          'allowed': True, 'reason': '', 'suggestion': {'title': '测试曲', 'artist': '歌手', 'composer': ''}}
@@ -18,11 +19,11 @@ class Cloud:
 
     def __init__(self, notes, piano=None):
         self.notes, self.piano = notes, piano or transkun(notes)
-        self.uploads, self.cancelled, self.states = [], [], [{'state': 'done'}]
+        self.uploads, self.cancelled, self.states = [], [], [{'state': 'done', 'made': ['lead.wav'], 'seconds': 30.}]
 
-    def upload(self, wav, label, progress, whole=True):
+    def upload(self, wav, label, progress, parts):
         progress(1.)
-        self.uploads.append(whole)
+        self.uploads.append(list(parts))
         return {'id': f'run{len(self.uploads)}'}
 
     def status(self, job_id):
@@ -33,6 +34,10 @@ class Cloud:
 
     def download(self, job_id, name, dest):
         dest.parent.mkdir(parents=True, exist_ok=True)
+        if name == 'lead.wav':
+            import soundfile as sf
+            sf.write(dest, sing([n for n in self.notes if n['instrument'] == 'voice']), 16000)
+            return
         body = {'notes.json': {'notes': self.notes, 'vocal_pass': {'sung_notes': 4}},
                 'piano.json': dict(self.piano, elapsed_seconds=30., timings={}, stem_share=.5)}.get(name)
         dest.write_text(json.dumps(body) if body else 'MThd', encoding='utf-8')
@@ -97,7 +102,9 @@ def test_a_song_becomes_both_scores_from_one_gpu_run(tmp_path, cloud):
     assert job['state'] == 'done', job['error']
     assert [s['id'] for s in job['steps']] == [key for key, _ in piano_jobs.STEPS]
     assert all(s['state'] == 'done' for s in job['steps'])
-    assert cloud.uploads == [True]
+    assert cloud.uploads == [['muscriptor', 'piano', 'lead']]
+    assert '按主唱音轨切分出' in (store.folder(job['id'])/'log.txt').read_text(encoding='utf-8')
+    assert jobs.read_json(store.folder(job['id'])/'transcription'/'piano'/'remote.json')['gpu_seconds'] == 30.
     out = jobs.result(store, job['id'])
     assert out['tab']['format'] == 'piano-score-v1' and out['piano_mode'] == 'solo' and out['check']['problems'] == []
     assert [m['ready'] for m in out['piano_modes']] == [True, True]
@@ -116,9 +123,56 @@ def test_a_rerun_of_the_same_audio_uses_no_gpu_and_a_guitar_jobs_notes_are_reuse
         cloud.download('', name, folder/'transcription'/name)
     store.update(guitar, lambda j: j.update(state='done'))
     assert run(store, piano_job(store))['state'] == 'done'
-    assert cloud.uploads == [False]  # Transkun only.
+    assert cloud.uploads == [['piano', 'lead']]  # No MuScriptor.
     assert run(store, piano_job(store, 'original'))['state'] == 'done'
-    assert cloud.uploads == [False]
+    assert cloud.uploads == [['piano', 'lead']]
+
+
+def finished_before(store, cloud, names):
+    """An earlier finished piano job of the same audio that has only these files."""
+    job_id = piano_job(store)
+    folder = store.folder(job_id)
+    wave(folder/'source'/'song.wav')
+    for name in names:
+        cloud.download('', name.rsplit('/', 1)[-1], folder/'transcription'/name)
+    store.update(job_id, lambda j: j.update(state='done'))
+
+
+EARLIER = ['notes.json', 'muscriptor.mid', 'piano/piano.json', 'piano/piano-stem.mid', 'piano/piano-mix.mid']
+
+
+def test_the_singer_is_measured_in_the_songs_key(tmp_path, cloud, monkeypatch):
+    real, asked = piano_lead.lead_notes, []
+    monkeypatch.setattr(piano_lead, 'lead_notes', lambda wave, voice, scale: asked.append(scale) or real(wave, voice, scale))
+    store = jobs.Store(tmp_path)
+    assert run(store, piano_job(store))['state'] == 'done'
+    assert asked == [{0, 2, 4, 5, 7, 9, 11}]
+
+
+def test_a_song_converted_before_only_needs_its_singer_separated(tmp_path, cloud):
+    store = jobs.Store(tmp_path)
+    finished_before(store, cloud, EARLIER)
+    job = run(store, piano_job(store))
+    assert job['state'] == 'done', job['error']
+    assert cloud.uploads == [['lead']]
+    assert (store.folder(job['id'])/piano_jobs.LEAD).is_file()
+
+
+def test_a_song_without_singing_needs_no_singer_separated(tmp_path, cloud):
+    cloud.notes = [n for n in band() if n['instrument'] != 'voice']
+    store = jobs.Store(tmp_path)
+    finished_before(store, cloud, EARLIER)
+    assert run(store, piano_job(store))['state'] == 'done'
+    assert cloud.uploads == []
+
+
+def test_scores_are_made_without_the_lead_when_its_separation_fails(tmp_path, cloud):
+    cloud.states = [{'state': 'done', 'made': []}]
+    store = jobs.Store(tmp_path)
+    job = run(store, piano_job(store))
+    assert job['state'] == 'done', job['error']
+    assert not (store.folder(job['id'])/piano_jobs.LEAD).exists()
+    assert jobs.result(store, job['id'])['tab']['notes']
 
 
 def test_a_song_without_a_piano_falls_back_to_the_solo_arrangement(tmp_path, cloud):
@@ -167,7 +221,7 @@ def test_a_restart_keeps_waiting_for_the_same_execution(tmp_path, cloud):
     job_id = piano_job(store)
     store.update(job_id, lambda j: j.update(state='running'))
     jobs.write_json(store.folder(job_id)/'transcription'/'piano'/'remote.json',
-                    {'state': 'running', 'worker_job': 'earlier', 'url': 'gcp:job', 'whole': True})
+                    {'state': 'running', 'worker_job': 'earlier', 'url': 'gcp:job', 'parts': ['muscriptor', 'piano', 'lead']})
     jobs.Runner(store).recover()
     assert finish(store, job_id)['state'] == 'done'
     assert cloud.uploads == []

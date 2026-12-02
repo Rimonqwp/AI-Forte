@@ -3,18 +3,21 @@
 Job folder, beside what every job has (jobs.py):
   transcription/notes.json, muscriptor.mid   MuScriptor over the mix (reused from an earlier job of the same audio)
   transcription/piano/piano.json, *.mid      Transkun over the piano stem and over the mix; remote.json, log.txt
+  transcription/piano/lead.wav               the lead singer without harmonies, for the tune's exact pitches
   arrangement/piano/<solo|original>/         tab.json (piano-score-v1), check.json, MIDI files, MusicXML
 """
 import time
 
-from . import jobs, piano_arrange, piano_cloud, piano_export, piano_voice, remote
+from . import jobs, piano_arrange, piano_cloud, piano_export, piano_lead, piano_voice, remote
 from .analysis import analyse
 from .audio_grid import calibrate_grid
 
-STEPS = [('download', '获取视频音频'), ('model', '连接 Google Cloud'), ('transcribe', 'MuScriptor + Transkun 云端转录'),
+STEPS = [('download', '获取视频音频'), ('model', '连接 Google Cloud'), ('transcribe', '云端转录与主唱分离'),
          ('analyse', '估计节拍与调性'), ('arrange', '编配左右手'), ('check', '可弹性检查与导出')]
 MODES = piano_arrange.MODES
+NAMES = {'muscriptor': 'MuScriptor', 'piano': 'Transkun', 'lead': '主唱分离'}
 PIANO = 'transcription/piano/piano.json'
+LEAD = 'transcription/piano/lead.wav'
 
 
 def score_folder(folder, mode):
@@ -38,14 +41,18 @@ class PianoPipeline(jobs.Pipeline):
             return other.is_file() and jobs.audio_digest(other) == digest
         video = job['video']['video_id']
         # A job resumed after a restart already has what it downloaded.
-        self.have_mix = (self.folder/'transcription'/'notes.json').is_file() or bool(self.reuse(
+        have_mix = (self.folder/'transcription'/'notes.json').is_file() or bool(self.reuse(
             video, ['transcription/notes.json', 'transcription/muscriptor.mid'],
             lambda folder: jobs.with_vocal_pass(folder) and same_audio(folder)))
-        self.have_piano = (self.folder/PIANO).is_file() or bool(self.reuse(
+        have_piano = (self.folder/PIANO).is_file() or bool(self.reuse(
             video, [PIANO, 'transcription/piano/piano-stem.mid', 'transcription/piano/piano-mix.mid'],
             lambda folder: same_audio(folder)))
+        # An earlier transcription without singing needs no singer separated.
+        sung = not have_mix or any(n['instrument'] == 'voice' for n in jobs.read_json(self.folder/'transcription'/'notes.json')['notes'])
+        have_lead = not sung or (self.folder/LEAD).is_file() or bool(self.reuse(video, [LEAD], same_audio))
+        self.parts = [part for part, have in (('muscriptor', have_mix), ('piano', have_piano), ('lead', have_lead)) if not have]
         self.remote = None
-        if self.have_mix and self.have_piano:
+        if not self.parts:
             self.step('model', 'done', 1, '沿用这份音频之前的云端转录，不再使用 GPU')
             return
         self.remote = piano_cloud.find()
@@ -53,12 +60,12 @@ class PianoPipeline(jobs.Pipeline):
 
     def do_transcribe(self, job):
         if not self.remote:
-            self.step('transcribe', 'done', 1, '沿用之前的 MuScriptor 和 Transkun 结果')
+            self.step('transcribe', 'done', 1, '沿用之前的云端转录和主唱音轨')
             return
         out = self.folder/'transcription'/'piano'
         out.mkdir(parents=True, exist_ok=True)
         wav, client = self.folder/'source'/'song.wav', self.remote['client']
-        whole = not self.have_mix
+        parts = self.parts
         started, shown = time.time(), [0.]
 
         def uploaded(fraction):
@@ -68,19 +75,19 @@ class PianoPipeline(jobs.Pipeline):
         self.step('transcribe', 'running', 0, f'上传音频到 Google Cloud（{wav.stat().st_size >> 20} MB）')
         worker = self.resumable(client, out)
         if worker:
-            whole = jobs.read_json(out/'remote.json', {}).get('whole', whole)
+            parts = jobs.read_json(out/'remote.json', {}).get('parts', parts)
             self.step('transcribe', detail='继续等待 Google Cloud 上的转录')
         else:
             try:
-                worker = client.upload(wav, job['video'].get('video_id', ''), uploaded, whole=whole)['id']
+                worker = client.upload(wav, job['video'].get('video_id', ''), uploaded, parts=parts)['id']
             except remote.RemoteError as exc:
                 raise RuntimeError(f'上传失败：{exc}') from None
-            self.log(f'Google Cloud 钢琴任务 {worker}：已上传，{"MuScriptor + Transkun" if whole else "Transkun"}')
+            self.log(f'Google Cloud 钢琴任务 {worker}：已上传，{" + ".join(NAMES[part] for part in parts)}')
         sent = {'device': self.remote['device'], 'host': self.remote.get('host'), 'url': self.remote.get('url'),
-                'worker_job': worker, 'whole': whole}
+                'worker_job': worker, 'parts': parts}
         jobs.write_json(out/'remote.json', dict(sent, state='running'))
         try:
-            self.follow(client, worker)
+            status = self.follow(client, worker)
         except jobs.Cancelled:
             try:
                 client.cancel(worker)
@@ -93,16 +100,21 @@ class PianoPipeline(jobs.Pipeline):
             raise
         self.step('transcribe', detail='从 Google Cloud 取回转录结果')
         mix = self.folder/'transcription'
-        wanted = [('log.txt', out), *((name, mix) for name in piano_cloud.MIX_FILES if whole), *((name, out) for name in piano_cloud.PIANO_FILES)]
+        wanted = [('log.txt', out)]
+        for part in parts:
+            # Only the separated lead may be left out; everything else has to be there.
+            if part == 'lead' and piano_cloud.PARTS[part][0] not in status.get('made', ()):
+                self.log('主唱分离未完成，主旋律沿用转录的人声')
+                continue
+            wanted += [(name, mix if part == 'muscriptor' else out) for name in piano_cloud.PARTS[part]]
         for name, folder in wanted:
             try:
                 client.download(worker, name, folder/name)
             except remote.RemoteError as exc:
                 raise RuntimeError(f'取回 {name} 失败：{exc}') from None
-        body = jobs.read_json(self.folder/PIANO)
-        jobs.write_json(out/'remote.json', dict(sent, state='done', gpu_seconds=body.get('elapsed_seconds'), timings=body.get('timings'),
+        jobs.write_json(out/'remote.json', dict(sent, state='done', gpu_seconds=status.get('seconds'), timings=status.get('timings'),
                                                 total_seconds=round(time.time()-started, 1)))
-        self.step('transcribe', 'done', 1, f"钢琴声部 {len(body['stem']['notes'])} 个音，GPU 用时 {body.get('elapsed_seconds', 0):.0f} 秒，"
+        self.step('transcribe', 'done', 1, f"完成 {'、'.join(NAMES[part] for part in parts)}，GPU 用时 {status.get('seconds') or 0:.0f} 秒，"
                   f'共 {(time.time()-started)/60:.1f} 分钟（含排队和传输）')
 
     def follow(self, client, worker):
@@ -119,7 +131,7 @@ class PianoPipeline(jobs.Pipeline):
                 self.step('transcribe', detail=f'暂时连接不到 Google Cloud，重试中（{failures}/30）')
                 continue
             if status['state'] == 'done':
-                return
+                return status
             if status['state'] in ('failed', 'cancelled'):
                 raise RuntimeError(f"Google Cloud 转录失败：{status.get('error') or status['state']}")
             if status.get('total'):
@@ -152,9 +164,10 @@ class PianoPipeline(jobs.Pipeline):
         except Exception as exc:
             notes = self.notes
             self.log('主唱与和声的录音核对未完成，按音高连贯性挑选主旋律：'+str(exc))
+        lead = self.lead_singing()
         for mode, label in MODES.items():
             try:
-                self.scores[mode] = piano_arrange.make(mode, notes, self.piano, self.analysis, title)
+                self.scores[mode] = piano_arrange.make(mode, notes, self.piano, self.analysis, title, lead)
             except piano_arrange.PianoError as exc:
                 self.unavailable[mode] = str(exc)
                 self.log(f'{label}：{exc}')
@@ -168,6 +181,20 @@ class PianoPipeline(jobs.Pipeline):
             self.step('arrange', 'warning', 1, f'{self.unavailable[wanted]}已改为{MODES[self.shown]}。{detail}')
         else:
             self.step('arrange', 'done', 1, detail)
+
+    def lead_singing(self):
+        """The tune measured from the separated lead, or [] to take it from the transcription."""
+        path = self.folder/LEAD
+        if not path.is_file():
+            return []
+        try:
+            found = piano_lead.lead_notes(piano_lead.read(path), [n for n in self.notes if n['instrument'] == 'voice'],
+                                          piano_arrange.key_scale(self.analysis))
+        except Exception as exc:
+            self.log('主唱音高测量未完成，主旋律沿用转录的人声：'+str(exc))
+            return []
+        self.log(f'按主唱音轨切分出 {len(found)} 个旋律音' if found else '主唱音轨与转录的人声对不上，主旋律沿用转录的人声')
+        return found
 
     def do_check(self, job):
         self.step('check', 'running', .2, '检查两只手并导出')

@@ -9,22 +9,26 @@ from pathlib import Path
 from . import cloud_run, remote
 
 RUNNER = Path(__file__).with_name('piano_runner.py')
-# The script travels through the private bucket: container arguments have a size limit.
+SEPARATOR = Path(__file__).with_name('piano_separator.py')
+# The scripts travel through the private bucket: container arguments have a size limit.
 BOOTSTRAP = ("import os;from google.cloud import storage;"
              "b=storage.Client().bucket(os.environ['BUCKET']).blob('jobs/'+os.environ['JOB_ID']+'/runner.py');"
              "exec(compile(b.download_as_bytes(),'piano_runner.py','exec'),{'__name__':'__main__'})")
-PIANO_FILES = ('piano-stem.mid', 'piano-mix.mid', 'piano.json')
-MIX_FILES = ('muscriptor.mid', 'notes.json')
+# What one execution can make, and the files of each.
+PARTS = {'muscriptor': ('muscriptor.mid', 'notes.json'), 'piano': ('piano-stem.mid', 'piano-mix.mid', 'piano.json'),
+         'lead': ('lead.wav',)}
 
 
 class PianoClient(cloud_run.JobClient):
-    def upload(self, wav, label, progress, whole=True):
-        """Send the song and start the GPU. whole=False skips MuScriptor when its notes are already here."""
+    def upload(self, wav, label, progress, parts=tuple(PARTS)):
+        """Send the song and start the GPU for the parts that are not already here."""
         job_id = uuid.uuid4().hex[:12]
         with wav.open('rb') as handle:
             self.write(f'jobs/{job_id}/song.wav', remote.Upload(handle, wav.stat().st_size, progress), 'audio/wav', timeout=(5, 600))
         self.write(f'jobs/{job_id}/runner.py', RUNNER.read_bytes(), 'text/x-python')
-        container = {'env': [{'name': 'JOB_ID', 'value': job_id}, {'name': 'RUN_MUSCRIPTOR', 'value': '1' if whole else '0'}],
+        if 'lead' in parts:
+            self.write(f'jobs/{job_id}/separator.py', SEPARATOR.read_bytes(), 'text/x-python')
+        container = {'env': [{'name': 'JOB_ID', 'value': job_id}, {'name': 'RUN_PARTS', 'value': ','.join(parts)}],
                      'args': ['python', '-c', BOOTSTRAP]}
         operation = self.call('POST', cloud_run.RUN+self.job+':run', json={'overrides': {'containerOverrides': [container]}}).json()
         execution = (operation.get('metadata') or {}).get('name')

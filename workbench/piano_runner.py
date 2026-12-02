@@ -1,15 +1,18 @@
 """Piano transcription on the workbench's existing Cloud Run GPU job (never on this Mac).
 
 workbench/piano_cloud.py uploads this file beside the song and starts one execution of the MuScriptor job
-whose arguments run it in the unchanged image. One GPU start makes everything a piano score needs:
+whose arguments run it in the unchanged image. One GPU start makes everything a piano score needs; RUN_PARTS
+names what is still missing:
 
-  notes.json, muscriptor.mid   MuScriptor over the whole mix with its vocal pass (RUN_MUSCRIPTOR=1)
-  piano.json                   Transkun over the htdemucs_6s piano stem and over the mix: notes with
-                               velocity, sustain pedal, and how much of the sound each stem carries
-  piano-stem.mid, piano-mix.mid
+  muscriptor   notes.json, muscriptor.mid   MuScriptor over the whole mix with its vocal pass
+  piano        piano.json                   Transkun over the htdemucs_6s piano stem and over the mix: notes with
+                                            velocity, sustain pedal, and how much of the sound each stem carries
+               piano-stem.mid, piano-mix.mid
+  lead         lead.wav                     the lead singer without harmonies, mono at 16 kHz (piano_separator.py);
+                                            left out when it fails, since scores can be made without it
 
-Transkun, its few dependencies and the htdemucs_6s weights are fetched once and kept in the bucket under
-models/piano/; later runs read them from there. Standalone on purpose: the image has no copy of it.
+Transkun, its few dependencies and the weights of both separators are fetched once and kept in the bucket under
+models/; later runs read them from there. Standalone on purpose: the image has no copy of it.
 """
 import json
 import os
@@ -18,6 +21,7 @@ import sys
 import threading
 import time
 import traceback
+import wave
 from pathlib import Path
 
 VERSION = '2.0.1'
@@ -28,6 +32,7 @@ MODEL_PREFIX = 'models/piano/'
 DEMUCS_NAME, DEMUCS_FILE = 'htdemucs_6s', '5c90dfd2-34c22ccb.th'
 WORK = Path(os.environ.get('JOB_WORK', '/tmp/work'))
 SUSTAIN = 64
+LEAD_RATE = 16000
 
 
 def install(bucket, log):
@@ -69,7 +74,7 @@ def separate(bucket, wav):
     _, stems = separator.separate_audio_file(str(wav))
     if not stored and local.exists():
         blob.upload_from_filename(str(local))
-    return {name: wave.cpu() for name, wave in stems.items()}, separator.samplerate
+    return {name: sound.cpu() for name, sound in stems.items()}, separator.samplerate
 
 
 def load_transkun():
@@ -88,12 +93,12 @@ def load_transkun():
     return model.eval()
 
 
-def transcribe(model, wave, rate, midi_path):
+def transcribe(model, sound, rate, midi_path):
     """Notes (and sustain pedal spans) in seconds, also written as MIDI."""
     import soxr
     import torch
     from transkun.Data import writeMidi
-    samples = wave.numpy().T.astype('float32')
+    samples = sound.numpy().T.astype('float32')
     if samples.shape[1] == 1:
         samples = samples.repeat(2, axis=1)
     if rate != model.fs:
@@ -109,9 +114,35 @@ def transcribe(model, wave, rate, midi_path):
 
 
 def stem_share(stems):
-    power = {name: float((wave**2).mean()) for name, wave in stems.items()}
+    power = {name: float((sound**2).mean()) for name, sound in stems.items()}
     total = sum(power.values()) or 1.
     return {name: round(value/total, 4) for name, value in power.items()}
+
+
+def lead_voice(bucket, prefix, wav, out):
+    import sphn
+    import soxr
+    import torch
+    bucket.blob(prefix+'separator.py').download_to_filename(str(WORK/'separator.py'))
+    sys.path.insert(0, str(WORK))
+    import separator
+    data, rate = sphn.read(str(wav))
+    if data.shape[0] == 1:
+        data = data.repeat(2, axis=0)
+    data = data[:2]
+    if rate != separator.RATE:
+        data = soxr.resample(data.T, rate, separator.RATE).T
+    weights = WORK/separator.FILE
+    separator.fetch(bucket, weights)
+    model = separator.load(weights)
+    weights.unlink()
+    sung = separator.lead(model, torch.from_numpy(data.copy()).float())
+    mono = soxr.resample(sung.mean(dim=0).numpy(), separator.RATE, LEAD_RATE)
+    with wave.open(str(out), 'wb') as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(LEAD_RATE)
+        handle.writeframes((mono.clip(-1, 1)*32767).astype('<i2').tobytes())
 
 
 def muscriptor(weights, put, log):
@@ -137,7 +168,7 @@ def main():
     from google.cloud.storage import transfer_manager
     bucket = storage.Client().bucket(os.environ['BUCKET'])
     prefix = f"jobs/{os.environ['JOB_ID']}/"
-    whole = os.environ.get('RUN_MUSCRIPTOR') == '1'
+    parts = os.environ['RUN_PARTS'].split(',')
     status = {'state': 'running', 'stage': 'loading', 'completed': 0, 'total': 0, 'load_seconds': None, 'detail': 'GPU 已启动，正在准备钢琴模型'}
     sent = [0.]
 
@@ -147,14 +178,14 @@ def main():
             bucket.blob(prefix+'status.json').upload_from_string(json.dumps(status), content_type='application/json')
             sent[0] = time.time()
 
-    started, timings, failure = time.time(), {}, []
+    started, timings, failure, names = time.time(), {}, [], ['log.txt']
     WORK.mkdir(parents=True, exist_ok=True)
     log = (WORK/'log.txt').open('w', encoding='utf-8')
     try:
         put(True)
         weights = WORK/'model.safetensors'
         download = None
-        if whole:
+        if 'muscriptor' in parts:
             def fetch():
                 try:
                     blob = bucket.blob(os.environ.get('WEIGHTS_OBJECT', 'models/muscriptor-large-fp16.safetensors'))
@@ -167,24 +198,36 @@ def main():
             download = threading.Thread(target=fetch, daemon=True)
             download.start()
         bucket.blob(prefix+'song.wav').download_to_filename(str(WORK/'song.wav'))
-        mark = time.time()
-        install(bucket, log)
-        timings['install'] = round(time.time()-mark, 1)
-        put(True, detail='正在分离钢琴声部')
-        mark = time.time()
-        stems, rate = separate(bucket, WORK/'song.wav')
-        timings['separate'] = round(time.time()-mark, 1)
-        put(True, stage='transcribing', load_seconds=round(time.time()-started, 1), detail='钢琴模型正在转录')
-        mark = time.time()
-        model = load_transkun()
-        body = {'model': 'transkun', 'version': VERSION, 'separator': DEMUCS_NAME, 'stem_share': stem_share(stems),
-                'stem': transcribe(model, stems['piano'], rate, WORK/'piano-stem.mid'),
-                'mix': transcribe(model, sum(stems.values()), rate, WORK/'piano-mix.mid')}
-        timings['transkun'] = round(time.time()-mark, 1)
-        del model, stems
         import torch
-        torch.cuda.empty_cache()
-        if whole:
+        body = None
+        if 'piano' in parts:
+            mark = time.time()
+            install(bucket, log)
+            timings['install'] = round(time.time()-mark, 1)
+            put(True, detail='正在分离钢琴声部')
+            mark = time.time()
+            stems, rate = separate(bucket, WORK/'song.wav')
+            timings['separate'] = round(time.time()-mark, 1)
+            put(True, stage='transcribing', load_seconds=round(time.time()-started, 1), detail='钢琴模型正在转录')
+            mark = time.time()
+            model = load_transkun()
+            body = {'model': 'transkun', 'version': VERSION, 'separator': DEMUCS_NAME, 'stem_share': stem_share(stems),
+                    'stem': transcribe(model, stems['piano'], rate, WORK/'piano-stem.mid'),
+                    'mix': transcribe(model, sum(stems.values()), rate, WORK/'piano-mix.mid')}
+            timings['transkun'] = round(time.time()-mark, 1)
+            del model, stems
+            torch.cuda.empty_cache()
+        if 'lead' in parts:
+            put(True, stage='transcribing', load_seconds=round(time.time()-started, 1), detail='正在分离主唱')
+            mark = time.time()
+            try:
+                lead_voice(bucket, prefix, WORK/'song.wav', WORK/'lead.wav')
+                names.append('lead.wav')
+            except Exception:
+                traceback.print_exc(file=log)
+            timings['lead'] = round(time.time()-mark, 1)
+            torch.cuda.empty_cache()
+        if 'muscriptor' in parts:
             put(True, detail='正在载入 MuScriptor')
             download.join()
             if failure:
@@ -192,14 +235,16 @@ def main():
             mark = time.time()
             muscriptor(weights, put, log)
             timings['muscriptor'] = round(time.time()-mark, 1)
-        body.update(timings=timings, elapsed_seconds=round(time.time()-started, 1))
-        (WORK/'piano.json').write_text(json.dumps(body), encoding='utf-8')
-        print(json.dumps({'timings': timings, 'stem': len(body['stem']['notes']), 'mix': len(body['mix']['notes'])}), file=log)
+            names += ['muscriptor.mid', 'notes.json']
+        if body:
+            body.update(timings=timings, elapsed_seconds=round(time.time()-started, 1))
+            (WORK/'piano.json').write_text(json.dumps(body), encoding='utf-8')
+            names += ['piano-stem.mid', 'piano-mix.mid', 'piano.json']
+        print(json.dumps({'parts': parts, 'timings': timings, 'made': names}), file=log)
         log.close()
-        names = ['log.txt', 'piano-stem.mid', 'piano-mix.mid', *(['muscriptor.mid', 'notes.json'] if whole else []), 'piano.json']
-        for name in names:  # piano.json last: its presence means complete.
+        for name in names:
             bucket.blob(prefix+name).upload_from_filename(str(WORK/name))
-        put(True, state='done', detail=None, seconds=round(time.time()-started, 1))
+        put(True, state='done', detail=None, made=names, timings=timings, seconds=round(time.time()-started, 1))
     except BaseException as exc:
         if not log.closed:
             traceback.print_exc(file=log)

@@ -13,17 +13,18 @@ def client(google):
     return piano_cloud.PianoClient(JOB, BUCKET, session=google, token=Token())
 
 
-@pytest.mark.parametrize('whole', [True, False])
-def test_the_piano_script_runs_once_on_the_existing_job(tmp_path, whole):
+@pytest.mark.parametrize('parts', [('muscriptor', 'piano', 'lead'), ('piano',), ('lead',)])
+def test_the_piano_script_runs_once_on_the_existing_job(tmp_path, parts):
     google = FakeGoogle()
     wav = tmp_path/'song.wav'
     wav.write_bytes(b'RIFF'+b'\0'*5000)
     c = client(google)
-    job_id = c.upload(wav, 'abc', lambda fraction: None, whole=whole)['id']
+    job_id = c.upload(wav, 'abc', lambda fraction: None, parts=parts)['id']
     assert google.objects[f'jobs/{job_id}/song.wav'] == wav.read_bytes()
     assert google.objects[f'jobs/{job_id}/runner.py'] == piano_cloud.RUNNER.read_bytes()
+    assert google.objects.get(f'jobs/{job_id}/separator.py') == (piano_cloud.SEPARATOR.read_bytes() if 'lead' in parts else None)
     assert google.runs == [{'overrides': {'containerOverrides': [{
-        'env': [{'name': 'JOB_ID', 'value': job_id}, {'name': 'RUN_MUSCRIPTOR', 'value': '1' if whole else '0'}],
+        'env': [{'name': 'JOB_ID', 'value': job_id}, {'name': 'RUN_PARTS', 'value': ','.join(parts)}],
         'args': ['python', '-c', piano_cloud.BOOTSTRAP]}]}}]  # The image and the job's defaults stay as deployed.
     google.objects[f'jobs/{job_id}/status.json'] = json.dumps({'state': 'running', 'stage': 'transcribing', 'completed': 2, 'total': 9}).encode()
     assert client(google).status(job_id)['completed'] == 2
@@ -33,7 +34,8 @@ def test_the_piano_script_runs_once_on_the_existing_job(tmp_path, whole):
 
 def test_the_scripts_are_valid_python():
     ast.parse(piano_cloud.BOOTSTRAP)
-    ast.parse(Path(piano_cloud.RUNNER).read_text(encoding='utf-8'))
+    for script in (piano_cloud.RUNNER, piano_cloud.SEPARATOR):
+        ast.parse(Path(script).read_text(encoding='utf-8'))
 
 
 def test_there_is_no_other_device_to_fall_back_to(monkeypatch):
