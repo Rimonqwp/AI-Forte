@@ -10,11 +10,12 @@ export function VersionKeys({songId, version}) {
   const {score} = usePublishedTab(songId, version.id);
   const keys = tabKeys(version.key, score?.body);
   if (keys.length < 2) return <span className="detail-key-original">{version.key} 调</span>;
+  const previewKeys = keys.slice(0, 3).map(option => option.key);
+  if (keys.length > previewKeys.length) previewKeys.push('…');
   return <details className="detail-key-options">
     <summary>
       <span>可转 {keys.length} 调</span>
-      <span className="detail-key-examples">{keys.slice(0, 3).map(option => option.key).join(' / ')}</span>
-      {keys.length > 3 && <strong>+{keys.length - 3}</strong>}
+      <span className="detail-key-examples">{previewKeys.join(' / ')}</span>
       <CaretDown size={12} aria-hidden="true"/>
     </summary>
     <div className="detail-key-popover">
