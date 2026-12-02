@@ -14,7 +14,7 @@ import concurrent.futures
 import threading
 import time
 
-from . import jobs, lyrics, media, piano_arrange, piano_beats, piano_cloud, piano_export, piano_lead, piano_levels, piano_polish, piano_tune, piano_voice, remote
+from . import jobs, lyrics, media, piano_arrange, piano_beats, piano_cloud, piano_export, piano_lead, piano_levels, piano_polish, piano_ring, piano_tune, piano_voice, remote
 from .analysis import analyse
 from .audio_grid import calibrate_grid
 
@@ -190,12 +190,13 @@ class PianoPipeline(jobs.Pipeline):
         except Exception as exc:
             notes = self.notes
             self.log('主唱与和声的录音核对未完成，按音高连贯性挑选主旋律：'+str(exc))
+        piano = self.ringing()
         heard, harmony = self.heard_tune()
         lead = self.lead_singing(job, notes, heard)
         tune = piano_tune.played(heard, [n for n in notes if n['instrument'] == 'voice']) if heard else ()
         for mode, label in MODES.items():
             try:
-                self.scores[mode] = piano_arrange.make(mode, notes, self.piano, self.analysis, title, lead, tune, harmony)
+                self.scores[mode] = piano_arrange.make(mode, notes, piano, self.analysis, title, lead, tune, harmony)
             except piano_arrange.PianoError as exc:
                 self.unavailable[mode] = str(exc)
                 self.log(f'{label}：{exc}')
@@ -209,6 +210,15 @@ class PianoPipeline(jobs.Pipeline):
             self.step('arrange', 'warning', 1, f'{self.unavailable[wanted]}已改为{MODES[self.shown]}。{detail}')
         else:
             self.step('arrange', 'done', 1, detail)
+
+    def ringing(self):
+        """Transkun's notes with how they fade in the recording, which tells of pedal it did not hear."""
+        try:
+            path = self.folder/'source'/'song.wav'
+            return dict(self.piano, **{name: dict(self.piano[name], notes=piano_ring.measure(path, self.piano[name]['notes'])) for name in ('stem', 'mix')})
+        except Exception as exc:
+            self.log('钢琴余音的录音核对未完成，踏板沿用转录：'+str(exc))
+            return self.piano
 
     def heard_tune(self):
         """(what SheetSage2-Refined heard of the tune or None, its chords)."""

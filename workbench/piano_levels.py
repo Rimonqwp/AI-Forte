@@ -169,8 +169,16 @@ def candidates(score):
         if bar and (final or after//BAR > bar):
             found['ritardando'].append({'step': bar*BAR, 'weight': (100 if final else 0)+min(BAR, after-n['step']),
                                         'detail': '结尾渐慢' if final else '乐句收尾渐慢，下一句回原速'})
+    # What is kept as played has the pianist's own timing already, and nobody stopped where the recording rings on.
+    kept = recorded_bars(score) if score['mode'] != 'original' else set()
+
+    def holds(kind, c):
+        if kind == 'stop' and score['mode'] == 'original':
+            return not any(p['step'] < c['step']+c['steps'] and p['step']+p['steps'] > c['step'] for p in score['pedals'])
+        return kind not in ('stop', 'fermata', 'ritardando') or c['weight'] >= 100 or c['step']//BAR not in kept
     out = []
     for kind, items in found.items():
+        items = [c for c in items if holds(kind, c)]
         levels, most, _ = TOUCHES[kind]
         unique = {c['step']: c for c in items}
         out += [dict(c, kind=kind, levels=list(levels)) for c in even(sorted(unique.values(), key=lambda c: c['step']), most)]

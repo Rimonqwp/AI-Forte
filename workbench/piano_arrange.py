@@ -12,7 +12,7 @@ import bisect
 import collections
 import math
 
-from . import arrange, piano_chords
+from . import arrange, piano_chords, piano_ring
 
 FORMAT = 'piano-score-v1'
 MODES = {'solo': '独奏改编', 'original': '原曲钢琴'}
@@ -23,8 +23,12 @@ JUMP = 22              # Semitones a hand may move between neighbouring attacks.
 JUMP_SECONDS = .16     # ...that are closer together than this.
 VELOCITY = {'melody': 86, 'bass': 68, 'inner': 54, 'accompaniment': 56}
 KEYBOARDS = ('piano', 'organ', 'harpsichord', 'clavinet', 'celesta', 'keyboard')
+STRUCK, ROLLED = .06, .08  # Seconds between notes struck together, and between those of a rolled chord...
+ROLL, HELD = .3, .4    # ...which takes this long at most, and whose notes are all held this long after it.
 MATCH = .08            # Seconds between two transcriptions of one attack.
 NOTE_FIELDS = ('step', 'steps', 'pitch', 'hand', 'role', 'velocity', 'source')
+PEDALLED = .6          # Of a passage kept as played: that much pedal was heard, so it was heard well.
+LEVEL, RANGE = 74, .6  # The velocity of the tune in passages kept as played, and how much of their own range they keep.
 ALONE, STRAY = 3, .1   # Notes a bar the piano plays on its own, and the share of them another instrument may seem to play.
 CHORD_WINDOW = 8       # Chords are estimated per half bar.
 
@@ -70,6 +74,32 @@ def snapped(note, g, **extra):
     step = g.to_step(note['start'])
     return dict({'step': step, 'steps': max(1, g.to_step(note['end'])-step), 'pitch': note['pitch'],
                  'velocity': note.get('velocity'), 'source': note['instrument']}, **extra)
+
+
+def together(notes, g):
+    """[the notes on the grid], those of one chord on one step: hands are never exactly together, and a chord rolled
+    upwards is written as a chord instead of a run of sixteenths."""
+    groups = []
+    for n in sorted(notes, key=lambda n: (n['start'], n['pitch'])):
+        group = groups[-1] if groups else []
+        last = group[-1] if group else None
+        if last and n['start']-group[0]['start'] <= ROLL and n['pitch'] not in {m['pitch'] for m in group} and \
+                (n['start']-last['start'] <= STRUCK or n['start']-last['start'] <= ROLLED and n['pitch'] > last['pitch'] and
+                 all(m['end']-n['start'] >= HELD for m in group+[n])):
+            group.append(n)
+        else:
+            groups.append([n])
+    out = []
+    for group in groups:
+        # Two notes one after the other are a figure; three held ones are a chord.
+        rolled = any(b['start']-a['start'] > STRUCK for a, b in zip(group, group[1:]))
+        steps = [g.to_step(n['start']) for n in group]
+        if len(group) > 1 and not (rolled and len(group) < 3):
+            # The strongest beat among those its notes fall on.
+            steps = [max(set(steps), key=lambda s: (next(k for k in (16, 8, 4, 2, 1) if s % k == 0), s))]*len(group)
+        for n, step in zip(group, steps):
+            out.append(dict(snapped(n, g), start=n['start'], step=step, steps=max(1, g.to_step(n['end'])-step)))
+    return out
 
 
 def fold_into(pitch, low, high):
@@ -181,13 +211,12 @@ def split_hands(notes):
     return out
 
 
-def original_events(notes, piano, g, fitting=lambda n: True):
+def original_events(notes, piano, g, bars, chords, fitting=lambda n: True):
     found, pedals, report = piano_notes(notes, piano, fitting)
     if not has_piano(notes, found, report):
         raise PianoError('这首歌里没有足够的钢琴，无法生成原曲钢琴谱，可以使用独奏改编。')
     events = {}
-    for n in found:
-        e = snapped(n, g)
+    for e in together(found, g):
         if e['step'] < 0:
             continue
         key = e['step'], e['pitch']
@@ -203,7 +232,12 @@ def original_events(notes, piano, g, fitting=lambda n: True):
                      'bass' if e['hand'] == 'L' and e['pitch'] == bottoms[e['step']] else
                      'inner' if e['hand'] == 'R' else 'accompaniment')
     spans = [(max(0, g.to_step(p['start'])), g.to_step(p['end'])) for p in pedals]
-    return placed, [{'step': a, 'steps': b-a} for a, b in spans if b > a], report
+    spans = [{'step': a, 'steps': b-a} for a, b in spans if b > a]
+    others = [snapped(n, g) for n in notes if n['instrument'] not in ('drums', 'voice')]
+    sung = {step//16 for n in notes if n['instrument'] == 'voice' for step in (g.to_step(n['start']), g.to_step(n['end']))}
+    alone = piano_alone(list(events.values()), others, [bar for bar in range(bars) if bar not in sung])
+    spans = outside(spans, alone)+kept_pedals(spans, alone, found, chords, g)
+    return placed, sorted(spans, key=lambda s: s['step']), report
 
 
 # ---- The whole song for one pianist.
@@ -226,6 +260,62 @@ def piano_alone(recorded, others, free):
         if bar is not None and band[bar] <= STRAY*piano[bar]:
             run.append(bar)
     return out
+
+
+def outside(spans, bars):
+    """What of the spans lies in other bars."""
+    out = []
+    for s in spans:
+        end, piece = s['step']+s['steps'], None
+        for bar in range(s['step']//16, (end-1)//16+1):
+            a, b = max(s['step'], bar*16), min(end, (bar+1)*16)
+            if bar in bars:
+                piece = None
+            elif piece:
+                piece['steps'] = b-piece['step']
+            else:
+                piece = {'step': a, 'steps': b-a}
+                out.append(piece)
+    return out
+
+
+def kept_pedals(spans, kept, found, chords, g):
+    """The pedalling of the bars kept as played. Where the recording rings on although hardly any pedal was heard in it,
+    the pedal follows the harmony, as a pianist would have it."""
+    out, runs = [], []
+    for bar in sorted(kept):
+        if runs and runs[-1][-1] == bar-1:
+            runs[-1].append(bar)
+        else:
+            runs.append([bar])
+    for run in runs:
+        first, stop = run[0]*16, (run[-1]+1)*16
+        own = [{'step': a, 'steps': b-a} for a, b in ((max(first, s['step']), min(stop, s['step']+s['steps'])) for s in spans) if b > a]
+        notes = [n for n in found if first <= g.position(n['start']) < stop]
+        if sum(s['steps'] for s in own) >= PEDALLED*(stop-first) or piano_ring.rings(notes) is False:
+            out += own
+            continue
+        struck = {g.to_step(n['start'])//CHORD_WINDOW for n in notes}
+        new = []
+        for half in range(first//CHORD_WINDOW, stop//CHORD_WINDOW):
+            if half % 2 and chords[half] == chords[half-1] and new and new[-1]['step']+new[-1]['steps'] == half*CHORD_WINDOW:
+                new[-1]['steps'] += CHORD_WINDOW
+            elif half in struck:
+                new.append({'step': half*CHORD_WINDOW, 'steps': CHORD_WINDOW})
+        out += new
+    return out
+
+
+def levelled(events):
+    """The kept passages as loud as the arranged ones around them. A soft introduction would be lost beside these."""
+    tops = {}
+    for e in events:
+        if e.get('velocity') and e['pitch'] > tops.get(e['step'], {'pitch': 0})['pitch']:
+            tops[e['step']] = e
+    if not tops:
+        return events
+    middle = sorted(e['velocity'] for e in tops.values())[len(tops)//2]
+    return [dict(e, velocity=max(1, min(110, round(LEVEL+RANGE*(e['velocity']-middle))))) if e.get('velocity') else e for e in events]
 
 
 def sung_zones(voice):
@@ -405,7 +495,7 @@ def solo_events(notes, piano, g, bars, chords, scale, lead=(), tune=(), fitting=
         return any(a-.2 <= n['start'] <= b+.2 for a, b in zones)
     bass = [snapped(n, g) for n in notes if arrange.is_bass(n['instrument']) and fitting(n)]
     others = [snapped(n, g) for n in notes if n['instrument'] not in ('drums', 'voice') and not arrange.is_bass(n['instrument'])]
-    recorded = [dict(snapped(n, g), sung=sung(n)) for n in found]
+    recorded = [dict(e, sung=sung(e)) for e in together(found, g)]
     melody = sung_melody(voice, g, scale)
     carried = collections.defaultdict(list)  # The tune instruments carry, per bar, where it is known.
     for n in tune:
@@ -515,7 +605,7 @@ def solo_events(notes, piano, g, bars, chords, scale, lead=(), tune=(), fitting=
         limit = 2 if e['step'] % 16 == 0 and e['steps'] >= 4 else 1
         inner.extend({'step': e['step'], 'steps': e['steps'], 'pitch': p, 'role': 'inner', 'hand': 'R', 'source': 'harmony'} for p in options[:limit])
     events = line+inner+left
-    for e in split_hands(whole):
+    for e in split_hands(levelled(whole)):
         events.append(dict(e, role='melody' if e['hand'] == 'R' else 'accompaniment'))
     # The sustain pedal follows the harmony where the recording's own pedalling is not used.
     spans = []
@@ -524,10 +614,8 @@ def solo_events(notes, piano, g, bars, chords, scale, lead=(), tune=(), fitting=
             spans[-1]['steps'] += CHORD_WINDOW
         elif half//2 not in whole_bars:
             spans.append({'step': half*CHORD_WINDOW, 'steps': CHORD_WINDOW})
-    for p in pedals if whole_bars else ():
-        a, b = g.to_step(p['start']), g.to_step(p['end'])
-        if a >= 0 and b > a and a//16 in whole_bars:
-            spans.append({'step': a, 'steps': min(b, (a//16+1)*16)-a})
+    own = [{'step': a, 'steps': b-a} for a, b in ((g.to_step(p['start']), g.to_step(p['end'])) for p in pedals) if b > a]
+    spans += kept_pedals(own, whole_bars, found, chords, g)
     report = dict(report, sung_notes=len(melody), recorded_bars=len(whole_bars), answers=filled)
     return events, sorted((s for s in spans if s['steps'] > 0), key=lambda s: s['step']), report
 
@@ -696,7 +784,7 @@ def make(mode, notes, piano, analysis, title, lead=(), tune=(), harmony=()):
             step, name = max(0, g.to_step(n['start'])), n['pitch'] % 12
             return name in scale or name in chord_tones(chords, g, step) or name == chord_bass(chords, g, step)
     if mode == 'original':
-        events, pedals, source = original_events(clean, piano, g, fitting)
+        events, pedals, source = original_events(clean, piano, g, bars, chords, fitting)
     elif mode == 'solo':
         events, pedals, source = solo_events(clean, piano, g, bars, chords, scale, lead, usable(tune), fitting)
     else:
