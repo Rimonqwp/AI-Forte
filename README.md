@@ -2,7 +2,7 @@
 
 ## 谱芽岛转谱工作台（本机 MuScriptor + Claude Opus 5.5）
 
-在网站首页或曲库搜索框粘贴 YouTube 链接，会打开 `#workbench` 工作台：先显示视频信息，选择乐器（目前只有吉他指弹六线谱）和加花模型（默认 Claude Opus 5.5），然后在本机运行：
+在网站首页或曲库搜索框粘贴 YouTube 链接，会打开 `#workbench` 工作台：先显示视频信息，选择乐器（吉他指弹六线谱，或[双手钢琴谱](#双手钢琴谱)）。选吉他时再选加花模型（默认 Claude Opus 5.5），然后在本机运行：
 
 1. yt-dlp 下载音频，转成 44.1 kHz WAV；
 2. MuScriptor large 在本机转录全部乐器（Apple MPS，约 3–10 分钟一首；首次会把 `models/muscriptor-large` 权重复制到本机硬盘缓存）；
@@ -26,6 +26,23 @@ cd classroom && npm run dev            # Vite 把 /api/workbench 转到 127.0.0.
 - 全部中间文件保存在 `.runtime/workbench/<任务ID>/`：原始音频、WAV、封面、MuScriptor 音符和 MIDI、节拍调性分析、规则全加花版、不加花版、最终版、模型请求与选择结果。同一视频再次转换会沿用已下载的音频和转录。
 - 曲库新表 `catalog_song_sources`、`catalog_scores` 需在部署数据服务前由管理员执行 `scripts/prepare_content_database.py --grant-role <服务账号角色>` 建立。本机试发布可运行 `scripts/dev_content_service.py`（SQLite，测试账号），再用 `PUYADAO_CONTENT_PROXY=http://127.0.0.1:8020 npm run dev`。
 - MuScriptor 权重为 CC BY-NC 4.0，仅限非商业用途；只转换你有权使用的音乐。速度、调性、和弦和旋律都是自动估计，可弹性检查是经验规则，未经真人试弹。
+
+### 双手钢琴谱
+
+乐器选“钢琴”后，一次转换同时得到两种谱，可随时切换，不再花 GPU 费用：
+
+- **独奏改编**：右手弹主旋律（有人声就用人声）和旋律下方有依据的和音，左手弹转录到的低音与伴奏音型，缺依据时才按和弦补分解和弦。
+- **原曲钢琴**：只还原录音里的钢琴，用动态规划分给左右手。录音里钢琴太少时会注明，只给独奏改编。
+
+所有模型都在 Google Cloud 上运行，本机只做节拍调性、编配、检查和导出；Google Cloud 不可用时任务直接报错，不会改用本机，后端也拒绝其它设备。沿用上面的 Cloud Run 任务 `muscriptor-gpu`，不新建任务、不重建镜像：每次执行用启动参数换成 `workbench/piano_runner.py`，一次开机跑完 MuScriptor（含人声第二遍）、htdemucs_6s 分离钢琴和 [Transkun](https://github.com/Yujia-Yan/Transkun)（MIT，给出力度和踏板）。第一次执行会把 Transkun 的依赖和 htdemucs_6s 存进桶里的 `models/piano/`。同一音频已有 MuScriptor 结果（包括以前的吉他任务）时只补跑 Transkun；两者都有时完全不启动 GPU。钢琴任务有自己的队列，不经中转站，也不用加花模型。
+
+《至少還有你》实测（4 分 39 秒，只补跑 Transkun）：GPU 运行 50 秒，连排队和传输 1.1 分钟；独奏改编 1,117 个音，原曲钢琴 781 个音，可弹性检查都是 0 处问题。
+
+- 代码：`piano_cloud.py`（云端客户端）、`piano_arrange.py`（编配和检查）、`piano_export.py`（MIDI、MusicXML）、`piano_jobs.py`（任务流程），都在 `workbench/`；前端是 `classroom/src/` 里的 `PianoSheet.jsx`、`piano-abc.js`、`piano-player.js`。
+- 下载：双手 MIDI、左右手 MIDI、MusicXML；PDF 用谱面上的打印按钮存。
+- 试听用 Salamander Grand Piano 采样（Alexander Holm，CC BY 3.0，文件和许可在 `classroom/public/assets/piano/`）。
+- 发布写入曲库的 `instrument='钢琴'`、`sheet='workbench-piano'`，不改数据库结构；线上 `sql_service` 部署新版之前只能在本机试发布。
+- 目前的限制：4/4 拍、最细十六分音符、不写三连音；每只手一个声部，长音在下一个音处截断（MIDI 和试听保留真实时值）；不支持逐音手改；乐队歌曲的钢琴分轨有串音，原曲钢琴不如纯钢琴录音准。
 
 ## 整曲分轨与指弹工作台（v2 试用）
 
