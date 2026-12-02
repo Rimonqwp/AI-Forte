@@ -434,7 +434,9 @@ function PianoModes({modes, value, busy, error, onChange}) {
 
 // Who planned the levels, beside the way to have them planned again.
 function PianoLevels({levels, value, busy, onRemake}) {
-  if (!levels?.status) return null;
+  // A service started before this feature sends no levels; saying so beats a selector that is simply not there.
+  if (!levels) return <div className="piano-levels-note"><p className="wb-note"><b>难易度</b>转谱服务需要重启后才能选择难易度。请重新打开「启动网站.command」，再刷新本页。</p></div>;
+  if (!levels.status) return null;
   const by = levels.status === 'model' ? `三档难易度的力度、织体和表情由 ${MODEL_NAMES[levels.model] || levels.model} 设计。`
     : levels.error || '三档难易度的力度、织体和表情按规则编排。';
   return <div className="piano-levels-note">
