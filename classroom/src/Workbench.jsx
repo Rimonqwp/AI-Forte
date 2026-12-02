@@ -230,9 +230,11 @@ function OptionsCard({health, instrument, setInstrument, device, setDevice, tran
         <dl>{facts.map(([term, value]) => <div key={term}><dt>{term}</dt><dd>{value}</dd></div>)}</dl>
         <div className="wb-ticket-notes">
           {chosen.id === 'gpu' && chosen.available && <p><CloudArrowUp size={15}/>音频会经局域网传到那台电脑转录，转好的音符和 MIDI 自动传回本机的任务文件夹。</p>}
-          {chosen.id === 'gcp' && chosen.available && <p><CloudArrowUp size={15}/>Google Cloud 按实际运行时间计费。双模型分别转录，已有相同音频的转录时会复用。</p>}
           {chosen.id === 'cloud' && chosen.available && <p><CloudArrowUp size={15}/>音频会经加密的 SSH 隧道上传到云服务器转录，转好的音符和 MIDI 自动传回本机的任务文件夹；云服务器按开机时间计费，用完记得关机。</p>}
-          <p><Info size={15}/>加花模型只接收音符、和弦和加花候选。{transcriber !== 'dettato' && 'MuScriptor 权重为 CC BY-NC 4.0，仅限非商业用途。'}请只转换你有权使用的音乐。</p>
+          <p><ListChecks size={15} aria-hidden="true"/>点击「开始转换」，在「处理进度」查看当前步骤。</p>
+          <p><Headphones size={15} aria-hidden="true"/>{transcriber === 'both'
+            ? '完成后可切换版本比较，点击小节对照原曲试听。检查乐谱，按需修改后再发布。'
+            : '完成后可点击小节对照原曲试听。检查乐谱，按需修改后再发布。'}</p>
         </div>
         <button type="button" className="coral-button wb-ticket-start" onClick={onStart} disabled={!canStart}>
           {starting ? <CircleNotch size={18} className="wb-spin"/> : <Sparkle size={18} weight="fill"/>}开始转换</button>
