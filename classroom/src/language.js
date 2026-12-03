@@ -498,7 +498,7 @@ const messages = {
   "打开整曲转谱工作台":["Open transcription workspace", "開啟整曲轉譜工作台"],
   "工作台需要项目的本地 Python 服务运行在 8000 端口。":["The workspace requires the local Python service on port 8000.", "工作台需要專案的本機 Python 服務執行於 8000 連接埠。"],
   "已识别音乐链接":["Music link detected", "已識別音樂連結"],
-  "继续前往旋律转谱工作台":["Continue to transcription", "繼續前往旋律轉譜工作台"],
+  "查找已发布的乐谱或打开转谱工作台":["Find published scores or open the transcription workbench", "查找已發布的樂譜或開啟轉譜工作台"],
   "没有找到相关乐谱，试试其他歌曲名、歌手或乐器":["No matches. Try another song, artist or instrument.", "沒有找到相關樂譜，試試其他歌曲名、歌手或樂器"],
   "推荐乐谱":["Suggested scores", "推薦樂譜"],
   "音乐链接":["Music link", "音樂連結"],

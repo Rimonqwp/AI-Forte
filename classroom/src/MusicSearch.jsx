@@ -167,7 +167,7 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
               <CaretRight size={14}/>
             </button>)}
           </div>
-          {isLink ? <button className="search-link-action" onClick={() => submit(term)}><Link size={19}/><span>{tr("已识别音乐链接")}<small>{tr("继续前往旋律转谱工作台")}</small></span><CaretRight size={16}/></button> : !search.loading && !search.error && !results.length && <p className="search-no-results" role="status">{tr("没有找到相关乐谱，试试其他歌曲名、歌手或乐器")}</p>}
+          {isLink ? <button className="search-link-action" onClick={() => submit(term)}><Link size={19}/><span>{tr("已识别音乐链接")}<small>{tr("查找已发布的乐谱或打开转谱工作台")}</small></span><CaretRight size={16}/></button> : !search.loading && !search.error && !results.length && <p className="search-no-results" role="status">{tr("没有找到相关乐谱，试试其他歌曲名、歌手或乐器")}</p>}
           {search.error && <p role="alert">{search.error}<button type="button" onClick={search.retry}>重试</button></p>}
         </section>}
       </div>}</MotionPresence>
