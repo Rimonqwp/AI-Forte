@@ -367,3 +367,7 @@ In song details, activating a YouTube song cover plays the original video within
 Opening a song or arrangement keeps it in the shared detail dialog. Refresh restores the selected song and version on the originating page; closing returns to that page.
 
 Vertically center the song cover and the arrangement advice panel in their grid row alongside the song information.
+
+## Hover submenu prediction cone
+
+Any hover-triggered submenu added in `classroom/src/` must reuse `src/submenu-aim.js` and `src/useSubmenuAim.js` instead of switching immediately on raw hover events. When a submenu is open, form a triangle from the mouse's recent previous position and the two corners of the submenu's near edge: keep the open submenu alive while the mouse moves inside the triangle without switching on sibling items along the way, switch immediately when the mouse exits the triangle, and switch after 300ms (`DEFAULT_HOLD_DELAY_MS`) if the mouse stops inside the triangle. Restrict prediction-cone gating to `pointerType === 'mouse'` and keep keyboard and touch interactions unchanged (calling `activateImmediately` on keyboard/click/touch activation to cancel any pending hover timer).

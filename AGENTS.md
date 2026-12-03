@@ -16,3 +16,9 @@ This file is for AI assistants working in this repository and applies to the rep
 
 - The site is intended for official launch. Do not add any user-facing notices or disclaimers such as "示例", "演示", "示意", "原型", "测试数据", "UI example", "demo" or "sample" to page copy, footers, badges, card labels, dialog footnotes, tooltips, `aria-label`s, terms of service or translation tables.
 - Write all new features, interface descriptions and terms directly as a production product, without adding demo or example labels.
+
+## Hover submenu prediction cone
+
+- Any menu or submenu that opens or switches on hover must use the shared prediction cone implementation in `classroom/src/submenu-aim.js` (pure geometry/controller) and `classroom/src/useSubmenuAim.js` (React hook) rather than switching immediately on raw `mouseenter`/`pointerenter`.
+- While a submenu is open, form a triangle from the mouse's recent previous position and the two corners of the submenu's near edge. If the current mouse position is inside the triangle, keep the current submenu open and do not switch on hovered sibling items along the path; if the mouse leaves the triangle, switch immediately; if the mouse stops inside the triangle, switch after 300 ms (`DEFAULT_HOLD_DELAY_MS`).
+- Apply the prediction cone only to mouse pointer input (`pointerType === 'mouse'`). Keep keyboard navigation and touch/click interactions unchanged (use `activateImmediately` / `activateNow` to cancel pending hover timers and switch immediately).
