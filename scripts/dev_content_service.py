@@ -1,9 +1,12 @@
 """Local catalogue service for trying workbench publishing without touching the real database.
 
-Never deployed: it uses SQLite and treats every request as one signed-in test member.
+Never deployed: it uses SQLite and treats every request as one signed-in test member, or as the member named by
+a "Bearer dev-<name>" token, so publishing from several accounts can be tried.
 Run: python scripts/dev_content_service.py [PORT]   then start Vite with
      PUYADAO_CONTENT_PROXY=http://127.0.0.1:8020
+DEV_CONTENT_DATABASE names another SQLite file.
 """
+import os
 import sys
 from pathlib import Path
 
@@ -16,10 +19,13 @@ sys.path.insert(0, str(ROOT))
 from sql_service import content_schema  # noqa: E402
 from sql_service.content import create_router, seed_catalog  # noqa: E402
 
-DATABASE = ROOT/'.runtime'/'dev-content.sqlite3'
+DATABASE = Path(os.environ.get('DEV_CONTENT_DATABASE') or ROOT/'.runtime'/'dev-content.sqlite3')
 
 
 def tester(request: Request):
+    name = request.headers.get('authorization', '').removeprefix('Bearer ')
+    if name.startswith('dev-') and len(name) < 40:
+        return {'uid': name, 'name': name.removeprefix('dev-'), 'firebase': {'sign_in_provider': 'password'}}
     return {'uid': 'local-tester', 'name': '本机测试', 'firebase': {'sign_in_provider': 'password'}}
 
 
