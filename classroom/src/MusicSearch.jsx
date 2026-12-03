@@ -1,24 +1,22 @@
 import { MotionPresence } from './Motion.jsx';
 import { useContentSearch } from './useContentSearch.js';
 import { tr, useLanguage } from './language.js';
+import {
+  SEARCH_HISTORY_EVENT,
+  SEARCH_HISTORY_KEY,
+  clearSearchHistory,
+  normalizeSearchTerm,
+  readSearchHistory,
+  recordSearchHistory,
+  removeSearchHistory,
+} from './search-history.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { MagnifyingGlass, Fire, ClockCounterClockwise, MusicNotes, CaretRight, Trash, X, Link } from '@phosphor-icons/react';
 
 const popularSearches = ['小星星', '晴天', '稻香', '告白气球', '夜空中最亮的星'];
-const historyKey = 'little-score.search-history.v1';
-const normalize = value => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, '');
 
 export function matchesSong(song, query) {
-  return normalize(`${song.title} ${song.artist} ${song.instrument} ${song.instrument}谱 五线谱 简谱 和弦谱 乐谱`).includes(normalize(query));
-}
-
-function readHistory() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(historyKey) || '[]');
-    return Array.isArray(saved) ? [...new Set(saved.filter(term => typeof term === 'string' && term.trim() && term.length <= 120))].slice(0, 8) : [];
-  } catch {
-    return [];
-  }
+  return normalizeSearchTerm(`${song.title} ${song.artist} ${song.instrument} ${song.instrument}谱 五线谱 简谱 和弦谱 乐谱`).includes(normalizeSearchTerm(query));
 }
 
 function Highlight({ text, query }) {
@@ -31,7 +29,7 @@ function Highlight({ text, query }) {
 export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
   useLanguage();
   const [expanded, setExpanded] = useState(false);
-  const [history, setHistory] = useState(readHistory);
+  const [history, setHistory] = useState(readSearchHistory);
   const [activeIndex, setActiveIndex] = useState(-1);
   const panel = useRef(null);
   const input = useRef(null);
@@ -42,8 +40,19 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
   const results = !term || isLink ? [] : search.items;
 
   useEffect(() => {
-    try { localStorage.setItem(historyKey, JSON.stringify(history)); } catch { /* Search still works when browser storage is unavailable. */ }
-  }, [history]);
+    const sync = event => {
+      setHistory(Array.isArray(event?.detail) ? event.detail : readSearchHistory());
+    };
+    const onStorage = event => {
+      if (!event.key || event.key === SEARCH_HISTORY_KEY) sync();
+    };
+    window.addEventListener(SEARCH_HISTORY_EVENT, sync);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      window.removeEventListener(SEARCH_HISTORY_EVENT, sync);
+      window.removeEventListener('storage', onStorage);
+    };
+  }, []);
 
   useEffect(() => {
     if (!expanded) return;
@@ -98,7 +107,7 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
       onLink(next);
       return;
     }
-    setHistory(previous => [next, ...previous.filter(item => normalize(item) !== normalize(next))].slice(0, 8));
+    setHistory(recordSearchHistory(next));
     onSearch(next);
   };
 
@@ -152,11 +161,11 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
         </section>
         <section className="suggestion-section" aria-labelledby="search-history-heading">
           <div className="suggestion-heading"><h3 id="search-history-heading"><ClockCounterClockwise size={17}/>{tr("搜索历史")}</h3>{history.length > 0 && <button className="clear-history" onClick={() => {
-            setHistory([]);
+            setHistory(clearSearchHistory());
             input.current?.focus();
           }}><Trash size={14}/>{tr("清空")}</button>}</div>
           {history.length ? <div className="suggestion-chips history-chips">{history.map(text => <span className="history-chip" key={text}><button className="history-term" onClick={() => submit(text)} title={text}>{text}</button><button className="remove-history" aria-label={`删除搜索记录：${text}`} onClick={() => {
-            setHistory(previous => previous.filter(item => item !== text));
+            setHistory(removeSearchHistory(text));
             input.current?.focus();
           }}><X size={12}/></button></span>)}</div> : <p className="search-history-empty">{tr("还没有搜索记录，搜一首喜欢的歌吧")}</p>}
         </section>

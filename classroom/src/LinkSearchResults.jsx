@@ -4,6 +4,7 @@ import { SearchScoreCard } from './SearchScoreCard.jsx';
 import { linkDestination } from './score-versions.js';
 import { readPublications } from './useScoreVersions.js';
 import { openWorkbench, workbenchRequest, youtubeId } from './workbench-api.js';
+import { recordSearchHistory } from './search-history.js';
 import { useAccount } from './account-context.js';
 import './link-search.css';
 
@@ -26,6 +27,7 @@ export function LinkSearchResults({link, saved, onSave, onOpen}) {
       catch (error) { if (!signal.aborted) setState({loading: false, error: error.message, found: null}); return; }
       if (signal.aborted) return;
       if (linkDestination(found, null).kind === 'published') {
+        recordSearchHistory(found.song?.title);
         setState({loading: false, error: '', found});
         return;
       }
