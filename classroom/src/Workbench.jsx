@@ -387,7 +387,7 @@ function Summary({result}) {
   </section>;
 }
 
-function PianoSummary({result}) {
+function PianoSummary({result, levels, level, busy, onRemake}) {
   const {analysis, tab, check, job} = result;
   const source = check.source || {};
   const logs = [
@@ -417,6 +417,7 @@ function PianoSummary({result}) {
     <ul className="wb-sum-logs" aria-label="处理记录">
       {logs.map(item => <li key={item.label} title={item.full}><CheckCircle size={13} weight="fill"/><small>{item.label}</small>{item.value}<span className="wb-visually-hidden">{item.full}</span></li>)}
     </ul>
+    <PianoLevels jobId={job.id} mode={tab.mode} levels={levels} value={level} busy={busy} onRemake={onRemake}/>
     {job.options?.piano_mode && job.options.piano_mode !== tab.mode && !result.piano_modes.find(mode => mode.id === job.options.piano_mode)?.ready
       && <p className="wb-note">{result.piano_modes.find(mode => mode.id === job.options.piano_mode)?.reason}</p>}
   </section>;
@@ -433,16 +434,27 @@ function PianoModes({modes, value, busy, error, onChange}) {
 }
 
 // Who planned the levels, beside the way to have them planned again.
-function PianoLevels({levels, value, busy, onRemake}) {
+function PianoLevels({jobId, mode, levels, value, busy, onRemake}) {
   // A service started before this feature sends no levels; saying so beats a selector that is simply not there.
-  if (!levels) return <div className="piano-levels-note"><p className="wb-note"><b>难易度</b>转谱服务需要重启后才能选择难易度。请重新打开「启动网站.command」，再刷新本页。</p></div>;
+  if (!levels) return <details key={`${jobId}-${mode}-missing`} className="wb-sum-ai is-fallback">
+    <summary><Robot size={17} weight="duotone"/><strong>难易度说明</strong><CaretRight size={13} weight="bold" className="wb-sum-ai-caret" aria-hidden="true"/></summary>
+    <div className="wb-sum-ai-body"><p><b>难易度</b>转谱服务需要重启后才能选择难易度。请重新打开「启动网站.command」，再刷新本页。</p></div>
+  </details>;
   if (!levels.status) return null;
-  const by = levels.status === 'model' ? `三档难易度的力度、织体和表情由 ${MODEL_NAMES[levels.model] || levels.model} 设计。`
+  const model = levels.status === 'model';
+  const title = model ? `${MODEL_NAMES[levels.model] || levels.model} 编排思路` : '难易度与流畅度说明';
+  const by = model ? `三档难易度的力度、织体和表情由 ${MODEL_NAMES[levels.model] || levels.model} 设计。`
     : levels.error || '三档难易度的力度、织体和表情按规则编排。';
-  return <div className="piano-levels-note">
-    <p className="wb-note">{value === 'none' && levels.flow && <><b>流畅度</b>{levels.flow.text}{levels.flow.model && `，由 ${MODEL_NAMES[levels.flow.model] || levels.flow.model} 检查`}。{levels.flow.summary}<br/></>}
-      <b>{value === 'none' ? '难易度' : `难易度 ${LEVEL_LABEL[value]}`}</b>{by}{levels.status === 'model' && levels.summary}</p>
-    <button type="button" className="outline-button" disabled={busy} onClick={onRemake}>{busy ? <CircleNotch size={14} className="wb-spin"/> : <Sparkle size={14}/>}重新设计</button></div>;
+  return <details key={`${jobId}-${mode}`} className={`wb-sum-ai${model ? '' : ' is-fallback'}`}>
+    <summary><Robot size={17} weight="duotone"/><strong>{title}</strong><CaretRight size={13} weight="bold" className="wb-sum-ai-caret" aria-hidden="true"/></summary>
+    <div className="wb-sum-ai-body">
+      {value === 'none' && levels.flow && <p><b>流畅度</b>{levels.flow.text}{levels.flow.model && `，由 ${MODEL_NAMES[levels.flow.model] || levels.flow.model} 检查`}。{levels.flow.summary}</p>}
+      <p><b>{value === 'none' ? '难易度' : `难易度 ${LEVEL_LABEL[value]}`}</b>{by}{model && levels.summary}</p>
+      <div className="wb-sum-ai-actions">
+        <button type="button" className="outline-button" disabled={busy} onClick={onRemake}>{busy ? <CircleNotch size={14} className="wb-spin"/> : <Sparkle size={14}/>}重新设计</button>
+      </div>
+    </div>
+  </details>;
 }
 
 function Downloads({job, files, level = 'none'}) {
@@ -1326,7 +1338,7 @@ export default function Workbench({hash, onUnavailable}) {
             {video && !jobId && <OptionsCard health={health} instrument={instrument} setInstrument={setInstrument} pianoMode={pianoMode} setPianoMode={setPianoMode} device={device} setDevice={pickDevice} transcriber={transcriber} setTranscriber={setTranscriber} dettatoInput={dettatoInput} setDettatoInput={setDettatoInput} arranger={arranger} setArranger={pickArranger}
               relayKey={relayKey} setRelayKey={setRelayKey} onStart={start} starting={starting} disabled={!video.allowed || !!offline}/>}
             {!result && job && <Progress job={job} onCancel={cancel}/>}
-            {result && (piano ? <PianoSummary result={{...result, ...shown}}/> : <Summary key={`summary-${result.job.id}`} result={{...result, ...shown, tab: editedTab}}/>)}
+            {result && (piano ? <PianoSummary result={{...result, ...shown}} levels={pianoLevels} level={levelOf(shown.tab)} busy={!!picked?.busy} onRemake={() => makeLevels(shown.tab.mode, levelOf(shown.tab))}/> : <Summary key={`summary-${result.job.id}`} result={{...result, ...shown, tab: editedTab}}/>)}
             {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { activeId.current = null; listening.current = {}; readyScores.current.clear(); setGroup(null); setJob(null); setJobId(null); setHashQuietly(isUpload(video) ? 'upload=' + video.upload_id : 'url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
             {!video && !jobId && !videoState.busy && <section className="wb-start-panel glass-panel" aria-labelledby="wb-start-title">
               <div className="section-heading wb-start-head"><h2 id="wb-start-title"><Guitar size={28} weight="duotone"/>从一首喜欢的歌开始</h2>
@@ -1349,8 +1361,7 @@ export default function Workbench({hash, onUnavailable}) {
         {result && <div className={`wb-result${switching ? ' is-switching' : ''}`} aria-busy={switching || undefined}>
           <section ref={scoreRef} className="wb-tab glass-panel" aria-labelledby="wb-tab-heading">
             <h2 id="wb-tab-heading">{piano ? <PianoKeys size={24}/> : <Guitar size={24}/>}{piano ? '双手钢琴谱' : '吉他谱对比'} <small>点击小节跳播，按住拖动可选段试听</small></h2>
-            {piano ? <><PianoModes modes={result.piano_modes} value={shown.tab.mode} busy={picked?.busy} error={picked?.error} onChange={mode => choosePiano(mode, levelOf(shown.tab))}/>
-              <PianoLevels levels={pianoLevels} value={levelOf(shown.tab)} busy={!!picked?.busy} onRemake={() => makeLevels(shown.tab.mode, levelOf(shown.tab))}/></> : comparison}
+            {piano ? <PianoModes modes={result.piano_modes} value={shown.tab.mode} busy={picked?.busy} error={picked?.error} onChange={mode => choosePiano(mode, levelOf(shown.tab))}/> : comparison}
             {result.analysis.dettato_vocal_pass && <p className="wb-comparison-note">
               {result.analysis.dettato_vocal_pass.lead_notes ? `人声主旋律 ${result.analysis.dettato_vocal_pass.lead_notes} 个音，含原曲混音核实补回的 ${result.analysis.dettato_vocal_pass.added_from_mix} 个音。` : '这段录音没有检测到可靠的主唱音符，谱面沿用原曲的器乐旋律。'}
             </p>}

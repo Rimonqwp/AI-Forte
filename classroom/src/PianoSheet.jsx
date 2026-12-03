@@ -93,8 +93,12 @@ const PianoRow = memo(function PianoRow({score, hands, chords, first, count, act
         <span className="tab-bar-number">{bar + 1}</span>
       </button>;
     })}
-    {layout && layout.map((box, i) => chords[first + i].map(chord =>
-      <span key={`${i}-${chord.offset}`} className="piano-chord" style={{left: `${positionIn(box, chord.offset)}%`}}>{chord.name}</span>))}
+    {layout && layout.map((box, i) => {
+      const bar = first + i;
+      const numClear = bar >= 99 ? 34 : bar >= 9 ? 28 : 24;
+      return chords[bar].map(chord =>
+        <span key={`${i}-${chord.offset}`} className="piano-chord" style={{left: `max(${positionIn(box, chord.offset)}%, calc(${box.left}% + ${numClear}px))`}}>{chord.name}</span>);
+    })}
     {layout && cursor !== null && active >= first && active < first + count &&
       <span className="tab-cursor piano-cursor" style={{left: `${positionIn(layout[active - first], cursor - active * 16)}%`}}/>}
   </div>;
