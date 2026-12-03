@@ -72,16 +72,6 @@
     --player-shadow: #0004;
   }
 
-  .detail-overlay-frame.has-practice::after {
-    content: "";
-    position: absolute;
-    inset: 4px;
-    z-index: 6;
-    border: 1px solid var(--frame-trim);
-    border-radius: inherit;
-    pointer-events: none;
-  }
-
   .score-practice.practice-embedded {
     padding-inline: clamp(12px, 1.7vw, 28px);
     padding-bottom: clamp(12px, 1.5vh, 18px);

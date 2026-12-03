@@ -366,4 +366,4 @@ Opening a song or arrangement keeps it in the shared detail dialog. Refresh rest
 
 Vertically center the song cover and the arrangement advice panel in their grid row alongside the song information.
 
-In the embedded practice workspace, use a fine double-line frame and a centered transport bar with space between the bar, the score, and the dialog edges. Keep the controls accessible as the bar wraps on narrow screens.
+In the embedded practice workspace, use a single fine border and a centered transport bar with space between the bar, the score, and the dialog edges. Keep the controls accessible as the bar wraps on narrow screens.
