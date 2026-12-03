@@ -12,21 +12,12 @@
 .wb-existing{display:flex;align-items:center;flex-wrap:wrap;gap:10px 14px;margin-bottom:14px;padding:12px 16px}
 .wb-existing p{flex:1 1 260px;margin:0;font-size:13px;line-height:1.6}
 .wb-existing label{display:inline-flex;align-items:center;gap:6px;font-size:12px}
-.link-search{display:grid;gap:14px;margin-bottom:18px}
-.link-search-versions{display:grid;gap:6px;margin:0;padding:0;list-style:none}
-.link-search-versions button{display:flex;align-items:center;flex-wrap:wrap;gap:6px 14px;width:100%;min-height:48px;padding:8px 14px;border:1px solid #ecd6c6;border-radius:14px;background:#fffaf3;color:inherit;font:inherit;text-align:left;cursor:pointer}
-.link-search-versions button:hover{border-color:#c48e70;background:#fff4e8}
-.link-search-versions button:focus-visible{outline:2px solid #b57d63;outline-offset:2px}
-.link-search-versions strong{flex:1 1 220px;min-width:0;font-size:14px}
-.link-search-versions small{font-size:12px;color:#7a5a49}
-.score-search-page .link-search .link-search-song{grid-template-columns:minmax(0,280px)}
 :root[data-theme=dark] .score-status.is-published{border-color:#567a41;background:#263320;color:#a7d484}
 :root[data-theme=dark] .score-status.is-unpublished{border-color:#7d6151;background:#342b29;color:#e6c3aa}
 :root[data-theme=dark] .score-status.is-missing{border-color:#6d5a4f;color:#c9b3a5}
 :root[data-theme=dark] .score-status.is-active{border-color:#7d6a34;background:#3a3222;color:#f0d594}
 :root[data-theme=dark] .score-status.is-failed{border-color:#854f43;background:#3c2723;color:#f0ac9c}
-:root[data-theme=dark] .score-invite-list button:hover,:root[data-theme=dark] .link-search-versions button:hover{background:#463630}
-:root[data-theme=dark] .score-invite-list button,:root[data-theme=dark] .link-search-versions button{border-color:#6d5547;background:#342b29}
-:root[data-theme=dark] .link-search-versions small{color:#d9bfae}
+:root[data-theme=dark] .score-invite-list button:hover{background:#463630}
+:root[data-theme=dark] .score-invite-list button{border-color:#6d5547;background:#342b29}
 @media(max-width:600px){.score-invite-foot>button{flex:1 1 100%}}
 .wb-tab:focus{outline:none}
