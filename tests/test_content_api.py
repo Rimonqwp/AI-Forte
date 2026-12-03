@@ -194,3 +194,20 @@ def test_song_and_version_ratings_use_separate_targets_and_one_vote_per_account(
     assert summary['song']['rating'] == 3.5
     assert next(item for item in summary['versions'] if item['id'] == 'piano-easy')['ratingCount'] == 1
     assert client.put(version, headers=ALICE, json={'value': None}).json() == {'rating': None, 'ratingCount': 0, 'myRating': None}
+
+
+def test_favorites_are_counted_once_per_account(client, content_database):
+    from sqlalchemy import text
+    rows = [('alice', 'favorites', 0, 'sunny', None), ('alice', 'practice-favorites', 0, 'sunny', 'v1'), ('alice', 'practice-favorites', 1, 'sunny', 'v2'),
+            ('bob', 'favorites', 0, 'sunny', None), ('bob', 'likes', 0, 'star', None), ('bob', 'practice-favorites', 0, 'rice', 'v1')]
+    with content_database.begin() as db:
+        if db.dialect.name == 'sqlite':
+            db.execute(text('CREATE TABLE account_items (uid TEXT, state_key TEXT, position INTEGER, target_id TEXT, related_id TEXT)'))
+        else:
+            for uid, key in {row[:2] for row in rows}:
+                db.execute(text('INSERT INTO account_state_versions (uid, key, version) VALUES (:u, :k, 1)'), {'u': uid, 'k': key})
+        for uid, key, position, target, related in rows:
+            db.execute(text('INSERT INTO account_items (uid, state_key, position, target_id, related_id) VALUES (:u, :k, :p, :t, :r)'),
+                       {'u': uid, 'k': key, 'p': position, 't': target, 'r': related})
+    counts = {song['id']: song['favoriteCount'] for song in client.get(BASE+'/catalog').json()['songs']}
+    assert (counts['sunny'], counts['rice'], counts['star']) == (2, 1, 0)

@@ -1,5 +1,7 @@
 import { MotionPresence } from './Motion.jsx';
 import { useContentSearch } from './useContentSearch.js';
+import { useCatalog } from './useCatalog.js';
+import { hotSearches } from './home-scores.js';
 import { tr, useLanguage } from './language.js';
 import {
   SEARCH_HISTORY_EVENT,
@@ -12,8 +14,6 @@ import {
 } from './search-history.js';
 import React, { useEffect, useRef, useState } from 'react';
 import { MagnifyingGlass, Fire, ClockCounterClockwise, MusicNotes, CaretRight, Trash, X, Link } from '@phosphor-icons/react';
-
-const popularSearches = ['小星星', '晴天', '稻香', '告白气球', '夜空中最亮的星'];
 
 export function matchesSong(song, query) {
   return normalizeSearchTerm(`${song.title} ${song.artist} ${song.instrument} ${song.instrument}谱 五线谱 简谱 和弦谱 乐谱`).includes(normalizeSearchTerm(query));
@@ -28,6 +28,7 @@ function Highlight({ text, query }) {
 
 export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
   useLanguage();
+  const popularSearches = hotSearches(useCatalog().songs);
   const [expanded, setExpanded] = useState(false);
   const [history, setHistory] = useState(readSearchHistory);
   const [activeIndex, setActiveIndex] = useState(-1);
@@ -129,7 +130,7 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
     if (!event.currentTarget.contains(event.relatedTarget)) setExpanded(false);
   }}>
     <h2><MagnifyingGlass size={32}/>{tr("搜索你想学习的歌曲或乐谱")}</h2>
-    <div className="hot-search"><b><Fire size={18} weight="duotone"/>{tr("热门搜索：")}</b>{popularSearches.map(text => <button key={text} onClick={() => submit(text)}>{text}</button>)}</div>
+    {popularSearches.length > 0 && <div className="hot-search"><b><Fire size={18} weight="duotone"/>{tr("热门搜索：")}</b>{popularSearches.map(text => <button key={text} onClick={() => submit(text)}>{text}</button>)}</div>}
     <div className="search-control">
       <form className={`search-form${expanded ? ' is-expanded' : ''}`} onClick={event => {
         // Submitting closes the suggestions; its click (Enter makes one too) must not open them first.
@@ -155,15 +156,15 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
         <button className="coral-button" type="submit">{tr("搜索")}</button>
       </form>
       <MotionPresence show={expanded}>{expanded && <div className="search-suggestions" aria-label={tr("搜索建议")}>
-        <section className="suggestion-section" aria-labelledby="popular-search-heading">
+        {popularSearches.length > 0 && <section className="suggestion-section" aria-labelledby="popular-search-heading">
           <div className="suggestion-heading"><h3 id="popular-search-heading"><Fire size={17} weight="duotone"/>{tr("热门搜索")}</h3><button className="suggestion-close" aria-label={tr("关闭搜索建议")} onClick={() => setExpanded(false)}><X size={17}/></button></div>
           <div className="suggestion-chips popular-chips">{popularSearches.map((text, index) => <button key={text} onClick={() => submit(text)}><span>{index + 1}</span>{text}</button>)}</div>
-        </section>
+        </section>}
         <section className="suggestion-section" aria-labelledby="search-history-heading">
           <div className="suggestion-heading"><h3 id="search-history-heading"><ClockCounterClockwise size={17}/>{tr("搜索历史")}</h3>{history.length > 0 && <button className="clear-history" onClick={() => {
             setHistory(clearSearchHistory());
             input.current?.focus();
-          }}><Trash size={14}/>{tr("清空")}</button>}</div>
+          }}><Trash size={14}/>{tr("清空")}</button>}{!popularSearches.length && <button className="suggestion-close" aria-label={tr("关闭搜索建议")} onClick={() => setExpanded(false)}><X size={17}/></button>}</div>
           {history.length ? <div className="suggestion-chips history-chips">{history.map(text => <span className="history-chip" key={text}><button className="history-term" onClick={() => submit(text)} title={text}>{text}</button><button className="remove-history" aria-label={`删除搜索记录：${text}`} onClick={() => {
             setHistory(removeSearchHistory(text));
             input.current?.focus();

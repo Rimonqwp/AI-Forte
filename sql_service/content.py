@@ -475,6 +475,15 @@ def rating_fields(rating, count):
     return {'rating': round(float(rating), 2) if count else None, 'ratingCount': count}
 
 
+def favorite_counts(db, ids):
+    """How many accounts saved each song or any of its versions, or None where accounts are not stored."""
+    items = relational.account_items
+    if not inspect(db).has_table(items.name):
+        return None
+    return dict(db.execute(select(items.c.target_id, func.count(items.c.uid.distinct()))
+        .where(items.c.state_key.in_(('favorites', 'practice-favorites')), items.c.target_id.in_(ids)).group_by(items.c.target_id)).all())
+
+
 def attach_metrics(db, songs, versions=None):
     if not songs:
         return
@@ -487,8 +496,11 @@ def attach_metrics(db, songs, versions=None):
     song_ratings = s.song_ratings
     averages = {song_id: (rating, count) for rating, count, song_id in db.execute(
         rating_query(song_ratings).add_columns(song_ratings.c.song_id).where(song_ratings.c.song_id.in_(ids)).group_by(song_ratings.c.song_id))}
+    favorites = favorite_counts(db, ids)
     for song in songs:
         song['totalPracticeCount'] = totals.get(song['id'], 0)
+        if favorites is not None:
+            song['favoriteCount'] = favorites.get(song['id'], 0)
         song.update(rating_fields(*averages.get(song['id'], (None, 0))))
     if versions is None:
         return
