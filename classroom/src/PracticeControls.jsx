@@ -82,6 +82,8 @@ export function PracticeSettings({
   instrumentMuted, onInstrumentMuteToggle,
   metroVolume, onMetroVolumeChange,
   metroMuted, onMetroMuteToggle,
+  bpm, onBpmChange,
+  metroEnabled, onMetroToggle,
   onPrint,
   openControl, setOpenControl,
 }) {
@@ -160,6 +162,19 @@ export function PracticeSettings({
             <input type="range" className="practice-track-slider" aria-label="节拍器音量" min="0" max="100" step="1" value={muteAll||metroMuted?0:metroVolume} onChange={event=>onMetroVolumeChange(Number(event.target.value))}/>
             <button type="button" className="practice-track-mute-btn" aria-label={muteAll||metroMuted?'取消静音节拍器':'静音节拍器'} aria-pressed={muteAll||metroMuted} onClick={onMetroMuteToggle}>
               {muteAll||metroMuted||metroVolume===0?<SpeakerSlash size={17}/>:<SpeakerHigh size={17}/>}
+            </button>
+          </div>
+        </div>
+        <div className="practice-settings-row practice-settings-metro-row">
+          <span className="practice-settings-label"><Metronome size={15}/>节拍器</span>
+          <div className="practice-settings-metro-controls">
+            <div className="practice-settings-zoom practice-settings-bpm">
+              <button type="button" aria-label="降低节拍速度" disabled={bpm<=40} onClick={()=>onBpmChange(Math.max(40,bpm-1))}><Minus size={13}/></button>
+              <output aria-live="polite">♩ {bpm}</output>
+              <button type="button" aria-label="提高节拍速度" disabled={bpm>=180} onClick={()=>onBpmChange(Math.min(180,bpm+1))}><Plus size={13}/></button>
+            </div>
+            <button type="button" className="practice-settings-metro-switch" role="switch" aria-label="节拍器开关" aria-checked={metroEnabled} onClick={onMetroToggle}>
+              <span className={`practice-switch ${metroEnabled?'on':''}`}/>
             </button>
           </div>
         </div>

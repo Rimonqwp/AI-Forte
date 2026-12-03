@@ -5,7 +5,7 @@ import { useCloudState } from './useCloudState.js';
 import { TabSheet } from './TabSheet.jsx';
 import { PianoSheet, printPiano } from './PianoSheet.jsx';
 import { MODE_LABEL } from './piano-abc.js';
-import { PracticeMetronome, PracticeSelect, PracticeSettings } from './PracticeControls.jsx';
+import { PracticeSelect, PracticeSettings } from './PracticeControls.jsx';
 import { archiveVersionTitle, isPublishedPiano, tabKeys, transposePublishedTab, usePublishedTab } from './published-tab.js';
 import { useAccount } from './account-context.js';
 import { useTrackPracticeTime } from './favorites-store.js';
@@ -182,7 +182,6 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
       </div>
       <PracticeSelect id="speed" label="播放速度" value={speedLabel} dark={dark} openControl={openControl} setOpenControl={setOpenControl} side="top"
         options={[.5, .75, 1, 1.25].map(value => ({value: `${value.toFixed(value % 1 ? 2 : 1)}x`, onSelect: () => tabControl.current?.setRate(value)}))}/>
-      <PracticeMetronome bpm={bpm} onChange={setBpm} enabled={metro} onToggle={toggleMetronome} dark={dark} openControl={openControl} setOpenControl={setOpenControl}/>
       <button className="practice-record" onClick={() => tell('录音评分尚未接入，当前可使用谱面和' + (piano ? '钢琴' : '尼龙弦吉他') + '音色试听。')}>
         <Microphone size={24}/><span>录音评分</span><small>NEW</small>
       </button>
@@ -231,6 +230,10 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
         onMetroVolumeChange={value => { setMetroVolume(value); if (value > 0 && metroMuted) setMetroMuted(false); }}
         metroMuted={metroMuted}
         onMetroMuteToggle={() => setMetroMuted(value => !value)}
+        bpm={bpm}
+        onBpmChange={setBpm}
+        metroEnabled={metro}
+        onMetroToggle={toggleMetronome}
         onPrint={() => { if (!piano) window.print(); else if (tab && !printPiano(tab, song.title, song.artist)) tell('浏览器拦截了打印窗口，请允许弹出窗口后重试。'); }}
         openControl={openControl}
         setOpenControl={setOpenControl}

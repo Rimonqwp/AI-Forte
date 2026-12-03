@@ -9,10 +9,10 @@
 .practice-settings-btn { padding: 6px 12px; gap: 6px; }
 .practice-settings-btn > svg { color: var(--practice-accent); }
 .practice-settings-btn.active { border-color: var(--practice-accent); box-shadow: 0 0 0 3px #ffbca32b; }
-.practice-settings-popover { width: 296px; max-height: calc(100vh - 24px); overflow-y: auto; }
+.practice-popover.practice-settings-popover { width: 288px; max-height: calc(100vh - 24px); overflow-y: auto; }
 .practice-settings-panel { display: flex; flex-direction: column; gap: 8px; padding: 4px; }
 .practice-settings-group { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border-radius: 12px; background: #fff4e8; }
-.practice-settings-label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--popup-ink); }
+.practice-settings-label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--popup-ink); white-space: nowrap; flex-shrink: 0; }
 .practice-settings-label > svg { color: var(--popup-accent); }
 .practice-settings-label small { margin-left: auto; font-size: 10px; font-weight: 500; color: #a3816b; }
 .practice-settings-pills { display: flex; gap: 6px; }
@@ -45,6 +45,9 @@
 .practice-track-slider::-moz-range-thumb { width: 12px; height: 12px; border: 2px solid var(--popup-paper); border-radius: 50%; background: var(--popup-accent); }
 .practice-popover .practice-track-mute-btn { padding: 4px; border-radius: 8px; color: var(--popup-ink); }
 .practice-popover .practice-track-mute-btn[aria-pressed=true] { color: #b79482; }
+.practice-settings-metro-controls { display: inline-flex; align-items: center; gap: 8px; }
+.practice-settings-bpm output { min-width: 44px; font-variant-numeric: tabular-nums; }
+.practice-popover .practice-settings-metro-switch { padding: 2px; border-radius: 14px; }
 .practice-popover-dark .practice-tracks-mute-all { color: #c6a58a; }
 .practice-popover-dark .practice-track-slider { background: #5a493e; }
 .practice-popover-dark .practice-settings-group { background: #2c2722; }
