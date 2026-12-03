@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { contentRequest } from './content-api.js';
 import { workbenchRequest } from './workbench-api.js';
-import { publicationMap } from './score-versions.js';
+import { confirmedPublications, publicationsFrom } from './score-versions.js';
 
-export const readPublications = (platform, videoId, options = {}) =>
-  contentRequest(`/workbench/publications?platform=${platform}&video_id=${encodeURIComponent(videoId)}`, options);
+const publicSong = async (videoId, options) => {
+  try { return await contentRequest('/songs/yt-' + encodeURIComponent(videoId), options); }
+  catch (error) { if (error.status === 404) return null; throw error; }
+};
+export const readPublications = (platform, videoId, options = {}) => publicationsFrom(
+  () => contentRequest(`/workbench/publications?platform=${platform}&video_id=${encodeURIComponent(videoId)}`, options),
+  platform === 'youtube' ? () => publicSong(videoId, options) : null);
 export const readVersions = (jobId, options = {}) => workbenchRequest(`/jobs/${encodeURIComponent(jobId)}/versions`, options);
 
 // Every version of the song on show and which of them are public, read again for another account,
@@ -21,7 +26,7 @@ export function useScoreVersions(jobId, uid, revision) {
       const list = await readVersions(jobId, {signal});
       items = list.items;
       source = list.video_id ? {platform: list.platform, videoId: list.video_id} : null;
-      const published = source ? publicationMap((await readPublications(source.platform, source.videoId, {signal})).versions) : new Map();
+      const published = source ? confirmedPublications(await readPublications(source.platform, source.videoId, {signal})) : new Map();
       if (current()) setState({job: jobId, uid, source, items, published, error: ''});
       return {items, published};
     } catch (error) {

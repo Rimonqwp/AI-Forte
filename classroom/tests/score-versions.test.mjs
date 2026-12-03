@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { findVersion, groupStatus, linkDestination, publicationMap, publishedScore, reviewable, statusOf } from '../src/score-versions.js';
+import { confirmedPublications, findVersion, groupStatus, linkDestination, publicationMap, publicationsFrom, publishedScore, reviewable, statusOf } from '../src/score-versions.js';
 
 const items = [
   {label: 'A', state: 'ready', version_id: 'piano-a', places: [{job_id: 'j', mode: 'solo', level: 'easy'}, {job_id: 'k', mode: 'solo', level: 'easy'}]},
@@ -47,4 +47,22 @@ test('a link goes to published scores, then a finished job, then one under way, 
 test('the published score keeps the notes and drops page-only fields', () => {
   const tab = {capo: 2, events: [{step: 0, string: 1, fret: 2, pitch: 68, gain: .9, marker: 'x'}]};
   assert.deepEqual(publishedScore(tab).events, [{step: 0, string: 1, fret: 2, pitch: 68, gain: .9}]);
+});
+
+test('a content service without version records still says whether the song is public', async () => {
+  const gone = async () => { throw Object.assign(new Error('Not Found'), {status: 404}); };
+  const none = await publicationsFrom(gone, async () => null);
+  assert.equal(linkDestination(none, {done: 'j1'}).hash, 'workbench?job=j1');
+  assert.equal(linkDestination(none, {active: 'j2'}).hash, 'workbench?job=j2');
+  assert.equal(linkDestination(none, null).kind, 'new');
+  assert.equal(confirmedPublications(none).size, 0);
+
+  const some = await publicationsFrom(gone, async () => ({song: {id: 'yt-x'}, versions: [{id: 'ws-1'}]}));
+  assert.equal(linkDestination(some, {done: 'j1'}).kind, 'published');
+  assert.throws(() => confirmedPublications(some), /无法核对是哪一版/);
+
+  const down = async () => { throw Object.assign(new Error('down'), {status: 503}); };
+  await assert.rejects(publicationsFrom(down, async () => null), /down/);
+  await assert.rejects(publicationsFrom(gone, down), /down/);
+  await assert.rejects(publicationsFrom(gone, null), /Not Found/);
 });
