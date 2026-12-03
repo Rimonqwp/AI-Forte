@@ -87,10 +87,19 @@ function parseSongHash(value) {
   return { id, versionId: params.get('version') || undefined };
 }
 
+function buildSongHash(id, versionId) {
+  const params = new URLSearchParams({ id });
+  if (versionId) params.set('version', versionId);
+  return `#song?${params.toString()}`;
+}
+
 // Keep the dialog on the page that launched it, including across a reload.
 function currentSongOverlay() {
   const overlay = window.history.state?.songOverlay;
-  return overlay?.backgroundHash === window.location.hash ? overlay : null;
+  if (!overlay) return null;
+  const parsed = parseSongHash(window.location.hash);
+  if (parsed && parsed.id === overlay.id) return overlay;
+  return overlay.backgroundHash === window.location.hash ? overlay : null;
 }
 
 function writeSongOverlay(overlay, backgroundHash, push = false) {
@@ -102,7 +111,7 @@ function writeSongOverlay(overlay, backgroundHash, push = false) {
     delete state.songOverlay;
   }
   const url = new URL(window.location.href);
-  url.hash = backgroundHash;
+  url.hash = overlay ? buildSongHash(overlay.id, overlay.versionId) : backgroundHash;
   if (push) window.history.pushState(state, '', url);
   else window.history.replaceState(state, '', url);
   return state.songOverlay || null;
@@ -112,24 +121,32 @@ export function ClassroomApp() {
   const catalog = useCatalog();
   const songCatalog = catalog.songs;
   const initialSong = parseSongHash(window.location.hash);
-  const [hash,setHash]=useState(()=>(initialSong ? '' : window.location.hash));
+  const initialBackground = initialSong ? (window.history.state?.songOverlay?.backgroundHash || '') : window.location.hash;
+  const [hash,setHash]=useState(initialBackground);
   const [overlayId,setOverlayId]=useState(() => initialSong || currentSongOverlay());
   const [toast,setToast]=useState(null);
   const toastTimer=useRef(null);
-  const lastNonSongHash=useRef(initialSong ? '' : window.location.hash);
+  const lastNonSongHash=useRef(initialBackground);
 
   const closeOverlay = useCallback(() => {
-    if (currentSongOverlay()?.canGoBack) {
+    const active = currentSongOverlay();
+    if (active?.canGoBack) {
       window.history.back();
     } else {
-      writeSongOverlay(null, window.location.hash);
+      writeSongOverlay(null, active?.backgroundHash ?? lastNonSongHash.current);
       setOverlayId(null);
     }
   }, []);
 
   const changeVersion = useCallback(versionId => {
     const overlay = currentSongOverlay();
-    if (overlay) setOverlayId(writeSongOverlay({...overlay, versionId, practiceEventId: undefined}, overlay.backgroundHash));
+    if (overlay) {
+      setOverlayId(writeSongOverlay({
+        ...overlay,
+        versionId: versionId || undefined,
+        practiceEventId: undefined,
+      }, overlay.backgroundHash));
+    }
   }, []);
 
   const showToastMessage=useCallback((message,tone='info')=>{
@@ -155,8 +172,10 @@ export function ClassroomApp() {
       const next = window.location.hash;
       const song = parseSongHash(next);
       if (song) {
-        const background = lastNonSongHash.current;
-        setOverlayId(writeSongOverlay({...song, canGoBack: true}, background));
+        const stateOverlay = window.history.state?.songOverlay;
+        const background = stateOverlay?.backgroundHash ?? lastNonSongHash.current;
+        const canGoBack = stateOverlay ? Boolean(stateOverlay.canGoBack) : true;
+        setOverlayId(writeSongOverlay({...song, canGoBack}, background));
         setHash(background);
       } else {
         lastNonSongHash.current = next;
@@ -167,12 +186,14 @@ export function ClassroomApp() {
     const open = event => {
       if (!event.detail?.id) return;
       const existing = currentSongOverlay();
+      const background = existing ? existing.backgroundHash : lastNonSongHash.current;
       const overlay = {id: event.detail.id, versionId: event.detail.versionId, canGoBack: existing ? Boolean(existing.canGoBack) : true};
-      setOverlayId(writeSongOverlay(overlay, window.location.hash, !existing));
+      setOverlayId(writeSongOverlay(overlay, background, !existing));
     };
     const directSong = parseSongHash(window.location.hash);
     if (directSong) {
-      setOverlayId(writeSongOverlay(directSong, lastNonSongHash.current));
+      const existing = window.history.state?.songOverlay;
+      setOverlayId(writeSongOverlay({...directSong, canGoBack: Boolean(existing?.canGoBack)}, lastNonSongHash.current));
     }
     const showToast=event=>showToastMessage(event.detail?.message,event.detail?.tone||'info');
     window.addEventListener('hashchange',update);
@@ -201,7 +222,7 @@ export function ClassroomApp() {
       return;
     }
     retriedOverlayId.current='';
-    writeSongOverlay(null, window.location.hash);
+    writeSongOverlay(null, lastNonSongHash.current);
     setOverlayId(null);
     setToast({message:'歌曲不存在或已下架。',tone:'warning'});
     clearTimeout(toastTimer.current);

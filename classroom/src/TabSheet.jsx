@@ -88,15 +88,16 @@ const rowTops = pane => {
   return rows.map(row => ({row, top: row.offsetTop - first, height: row.offsetHeight}));
 };
 
-export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishment, editor, visibleRows, hideToolbar = false, autoScroll = true, followHighlight = true, zoom = 100, controlRef, onPlaybackState}) {
+export function TabSheet({tab: score, marks, audioUrl, title, jobId, initialListening = {}, onListeningChange, editor, visibleRows, hideToolbar = false, autoScroll = true, followHighlight = true, zoom = 100, controlRef, onPlaybackState}) {
   const host = useRef(null);
   const perRow = useBarsPerRow(host);
   const [playing, setPlaying] = useState(false);
   const [loading, setLoading] = useState(false);
   const [playError, setPlayError] = useState('');
-  const [rate, setRate] = useState(1);
-  const [source, setSource] = useState('tab');
-  const [style, setStyle] = useState('auto');
+  const [rate, setRate] = useState(initialListening.rate ?? 1);
+  const [source, setSource] = useState(initialListening.source ?? 'tab');
+  const [style, setStyle] = useState(initialListening.style ?? 'auto');
+  const [chordDisplay, setChordDisplay] = useState(initialListening.chordDisplay ?? 'shape');
   const [editions, setEditions] = useState({});
   const [editionError, setEditionError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -109,16 +110,48 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
   const edition = singalong && editions[style];
   const pending = singalong && !edition;
   const tab = edition || score;
-  const [cue, setCue] = useState(0);
-  const [range, setRange] = useState(null);
+  const [cue, setCue] = useState(initialListening.bar || 0);
+  const [range, setRange] = useState(() => initialListening.endBar == null ? null : {
+    first: initialListening.rangeStart ?? initialListening.bar ?? 0, last: initialListening.endBar,
+  });
   const clampBar = bar => Math.max(0, Math.min(bar, tab.bars - 1));
   const startBar = clampBar(cue);
   const rangeStart = range ? clampBar(range.first) : startBar;
   const endBar = range ? Math.max(rangeStart, clampBar(range.last)) : null;
+  useEffect(() => {
+    onListeningChange?.({bar: startBar, rangeStart, endBar, rate, source, style, chordDisplay});
+  }, [startBar, rangeStart, endBar, rate, source, style, chordDisplay, onListeningChange]);
+  useEffect(() => {
+    if (!jobId) return;
+    const paper = host.current?.querySelector('.tab-rows');
+    const selected = paper?.querySelector(`[data-bar="${startBar}"]`);
+    if (!selected || paper.scrollHeight <= paper.clientHeight) return;
+    const row = selected.getBoundingClientRect(), view = paper.getBoundingClientRect();
+    if (row.top < view.top || row.bottom > view.bottom) paper.scrollTop += row.top - view.top - 12;
+  }, [jobId, startBar, perRow]);
   const context = useRef(null), audio = useRef(null), master = useRef(null), playback = useRef(null);
   const timing = useMemo(() => tabClock(tab), [tab]);
-  const chordNames = tab.shape_chords || tab.chords;
   const estimated = useMemo(() => new Set(tab.estimated_halves), [tab]);
+  const chordsByBar = useMemo(() => {
+    const passing = new Map(tab.beat_chords?.map(chord => [chord.step, chord]));
+    return Array.from({length: tab.bars}, (_, bar) => {
+      const markers = [];
+      let previous;
+      for (const offset of [0, 4, 8, 12]) {
+        const step = bar * 16 + offset, half = Math.floor(step / 8), extra = passing.get(step);
+        if (offset % 8 && !extra) continue;
+        const concert = extra?.chord ?? tab.chords[half];
+        const shape = extra?.shape ?? tab.shape_chords?.[half];
+        const name = chordDisplay === 'shape' && shape ? shape : concert;
+        const uncertain = !extra && estimated.has(half);
+        if (name && (name !== previous?.name || uncertain !== previous?.uncertain)) {
+          markers.push({offset, name, uncertain, title: shape && `实音 ${concert} · 指法 ${shape}`});
+        }
+        previous = {name, uncertain};
+      }
+      return markers;
+    });
+  }, [tab, estimated, chordDisplay]);
   const sources = [['tab', '谱面', Guitar]];
   if (jobId) sources.push(['accompaniment', '弹唱伴奏', MusicNotes]);
   if (audioUrl) sources.push(['original', '原曲', Waveform], ['both', '对照', SpeakerHigh]);
@@ -149,9 +182,15 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
   }, [tab.bars, perRow]);
   const byBar = useMemo(() => {
     const map = new Map();
-    for (const cell of cells) { const bar = Math.floor(cell.step / 16); if (!map.has(bar)) map.set(bar, []); map.get(bar).push(cell); }
+    for (const cell of cells) {
+      const end = Math.min(cell.step + Math.max(1, cell.steps || 1), tab.bars * 16);
+      for (let bar = Math.floor(cell.step / 16); bar * 16 < end; bar++) {
+        if (!map.has(bar)) map.set(bar, []);
+        map.get(bar).push(cell);
+      }
+    }
     return map;
-  }, [cells]);
+  }, [cells, tab.bars]);
   const strumsByBar = useMemo(() => {
     const map = new Map();
     for (const strum of strumGroups(tab.events)) {
@@ -621,13 +660,9 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
         onClick={editable ? finishEditing : startEditing} title="修改错音、补上漏音"><PencilSimple size={14}/>{editable ? '编辑中' : '编辑谱面'}
         {editCount(editor.edits) > 0 && <small>{editCount(editor.edits)}</small>}</button>}
       {singalong && <CustomSelect label="伴奏奏法" className="tab-style" value={style} onChange={setStyle} options={STYLES}/>}
-      {embellishment && !singalong && <CustomSelect label="加花版本" className="tab-style tab-embellish" value={embellishment.value}
-        onChange={embellishment.onChange} disabled={!!embellishment.busy}
-        options={embellishment.options.map(option => ({value: option.id, disabled: !option.ready && !option.key,
-          label: option.ready ? option.label : `${option.label}（${option.key ? '选择后生成' : '缺少密钥'}）`}))}/>}
-      {embellishment?.busy && !singalong && <span className="tab-embellish-note" role="status">
-        <CircleNotch size={14} className="tab-spin"/>{embellishment.busy.ready ? '正在载入…' : `正在请 ${embellishment.busy.label.replace(/ 加花$/, '')} 挑选加花，约需一分钟…`}</span>}
-      {embellishment?.error && !embellishment.busy && !singalong && <span className="tab-embellish-note is-error" role="alert">{embellishment.error}</span>}
+      {edition?.shape_chords && tab.capo > 0 && <CustomSelect label="和弦标记" className="tab-style"
+        value={chordDisplay} onChange={setChordDisplay}
+        options={[{value: 'shape', label: '指法和弦'}, {value: 'concert', label: '实音和弦'}]}/>}
       <span className="tab-sheet-facts">{source !== 'original' && '尼龙弦吉他 · '}变调夹 {tab.capo} 品 · {Math.round(tab.bpm)} BPM · {tab.bars} 小节 · {rangeLabel}</span>
     </div>}
     {audioUrl && <audio ref={audio} src={audioUrl} preload="auto" onEnded={event => {
@@ -638,11 +673,20 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
       ? <p className="tab-play-error" role="alert">{editionError} <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button></p>
       : <p className="tab-edition-status" role="status">正在根据这首歌的人声和伴奏准备谱面…</p>)}
     {edition?.accompaniment_notice && <p className="tab-edition-status" role="status">{edition.accompaniment_notice}</p>}
+    {editable && <TabEditor key={editorKey(selection)} editor={editor} tab={tab} selection={selection} note={selectedNote}
+      onPlace={placeSelected} onDelete={deleteSelected} onMove={steps => moveSelection(steps)} onAudition={audition}
+      onDraft={values => {
+        const slot = {...selection.slot, ...values};
+        if (values.string && notesBySlot.has(`${slot.step}:${slot.string}`)) selectAt(slot.step, slot.string);
+        else setSelection({slot});
+      }}
+      onDone={finishEditing} onClear={() => setSelection(null)}/>}
     <div className="tab-legend" aria-label="图例">
       {Object.entries(ROLE_LABEL).map(([role, label]) => <span key={role} className={`tab-legend-item role-${role}`}><i/>{label}</span>)}
       <span className="tab-legend-item is-marked"><i/>加花</span>
+      {editor && (editable || editCount(editor.edits) > 0) && <span className="tab-legend-item is-edited"><i/>人工修改</span>}
       {strumsByBar.size > 0 && <span className="tab-strum-legend"><span title={STRUM_LABEL.down}>↓ 下扫</span><span title={STRUM_LABEL.up}>↑ 上扫</span></span>}
-      {tab.shape_chords && <span>{tab.capo > 0 && '和弦名为变调夹后的指法。'}{estimated.size > 0 && '带 ? 的和弦为估计。'}</span>}
+      {tab.shape_chords && estimated.size > 0 && <span>带 ? 的和弦为估计。</span>}
       <span className="tab-legend-text">h 击弦 · p 勾弦 · / \ 滑弦 · &lt;12&gt; 泛音 · ~ 揉弦</span>
     </div>
     <div className={`tab-rows${editable ? ' is-editing' : ''}`} style={zoom !== 100 ? {zoom: zoom / 100} : undefined} {...(editable ? {ref: sheetProps.ref} : sheetProps)} role="group" aria-keyshortcuts="ArrowLeft ArrowRight ArrowUp ArrowDown Escape" aria-label={`${title || ''}六线谱`}>
@@ -671,13 +715,11 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
             onDoubleClick: event => { clearTimeout(clickTimer.current); seekWithin(event, bar); },
           })}
           aria-current={bar === cueBar ? 'step' : undefined}
-          aria-label={`第 ${bar + 1} 小节，和弦 ${chordNames[bar * 2] || ''} ${chordNames[bar * 2 + 1] || ''} ${(sectionsByBar.get(bar) || []).map(sectionLabel).join('、')}`.trim()}>
+          aria-label={`第 ${bar + 1} 小节，和弦 ${chordsByBar[bar].map(c => c.name).join(' ')} ${(sectionsByBar.get(bar) || []).map(sectionLabel).join('、')}`.trim()}>
           <span className="tab-bar-number">{bar + 1}</span>
-          <span className="tab-chords">{[bar*2, bar*2+1].map((half, i) => {
-            if (!chordNames[half] || (i && chordNames[half] === chordNames[half-1] && estimated.has(half) === estimated.has(half-1))) return null;
-            return <span key={half} style={{left: i ? '50%' : 0}} title={tab.shape_chords ? `实音 ${tab.chords[half]} · 指法 ${chordNames[half]}` : undefined}>
-              {chordNames[half]}{estimated.has(half) && <sup>?</sup>}</span>;
-          })}</span>
+          <span className="tab-chords">{chordsByBar[bar].map(c =>
+            <span key={c.offset} style={{left: `${c.offset / 16 * 100}%`}} title={c.title}>
+              {c.name}{c.uncertain && <sup>?</sup>}</span>)}</span>
           {(sectionsByBar.get(bar) || []).map(s => <span key={s.step} className="tab-section-label"
             style={{left: `min(${s.step % 16 / 16 * 100}%, 100% - 4.8em)`}}>{sectionLabel(s)}</span>)}
           <span className="tab-lines">{LABELS.map(label => <i key={label}/>)}</span>
@@ -688,10 +730,23 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, embellishme
           {bar === cursorBar && <span className="tab-cursor" style={{left: `${((cursor % 16) + 0.5) / 16 * 100}%`}}/>}
           {slot && <span className="tab-slot-cursor" aria-hidden="true"
             style={{left: `${(slot.step % 16 + 0.5) / 16 * 100}%`, top: `calc(var(--tab-top) + ${slot.string - 1} * var(--tab-gap))`}}/>}
-          {(byBar.get(bar) || []).map(cell => <span key={`${cell.step}-${cell.string}`} data-note={editable ? cell.key : undefined}
-            className={`tab-note role-${cell.role}${cell.tech ? ' tech-' + cell.tech : ''}${cell.mark ? ' is-marked' : ''}${cell.manual ? ' is-edited' : ''}${editable && selection?.key === cell.key ? ' is-selected' : ''}`}
-            style={{left: `${((cell.step % 16) + 0.5) / 16 * 100}%`, top: `calc(var(--tab-top) + ${(cell.string - 1)} * var(--tab-gap))`}}
-            title={`${cell.manual ? '人工修改 · ' : ''}${ROLE_LABEL[cell.role]} · ${cell.string} 弦 ${cell.fret} 品${cell.tech ? ' · ' + TECH_LABEL[cell.tech] : ''}${cell.vibrato ? ' · 揉弦' : ''}${cell.mark ? ' · 加花：' + TECH_LABEL[cell.mark] : ''}${STRUM_LABEL[cell.strum] ? ' · ' + STRUM_LABEL[cell.strum] : ''}`}>{cell.text}</span>)}
+          {(byBar.get(bar) || []).map(cell => {
+            const offset = cell.step - bar * 16;
+            const start = Math.max(0, offset + 0.5);
+            const end = offset + (cell.steps || 1);
+            const left = `${start / 16 * 100}%`;
+            const stringY = `var(--tab-top) + ${cell.string - 1} * var(--tab-gap)`;
+            const fingering = `${cell.string} 弦 ${cell.fret} 品`;
+            return <React.Fragment key={`${cell.step}-${cell.string}`}>
+              {(offset < 0 || cell.steps >= 4 || end > 16) && <span className={`tab-tie role-${cell.role}`}
+                title={`${offset < 0 ? '承接上一小节的延音' : '延音'} · ${fingering} · 共 ${cell.steps / 4} 拍`}
+                style={{left, width: `${(Math.min(16, end) - start) / 16 * 100}%`, top: `calc(${stringY} + 1px)`}}/>}
+              {offset >= 0 && <span data-note={editable ? cell.key : undefined}
+                className={`tab-note role-${cell.role}${cell.tech ? ' tech-' + cell.tech : ''}${cell.mark ? ' is-marked' : ''}${cell.manual ? ' is-edited' : ''}${editable && selection?.key === cell.key ? ' is-selected' : ''}`}
+                style={{left, top: `calc(${stringY})`}}
+                title={`${cell.manual ? '人工修改 · ' : ''}${ROLE_LABEL[cell.role]} · ${fingering}${cell.tech ? ' · ' + TECH_LABEL[cell.tech] : ''}${cell.vibrato ? ' · 揉弦' : ''}${cell.mark ? ' · 加花：' + TECH_LABEL[cell.mark] : ''}${STRUM_LABEL[cell.strum] ? ' · ' + STRUM_LABEL[cell.strum] : ''}`}>{cell.text}</span>}
+            </React.Fragment>;
+          })}
           {barLyrics.length > 0 && <span className="tab-lyrics" aria-hidden="true">
             {barLyrics.map(item => {
               const offset = item.step - bar * 16;

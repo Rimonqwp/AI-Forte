@@ -56,19 +56,27 @@ export function createGuitarPlayer(ctx, output, bank, tab, timing) {
   return {
     schedule(fromStep, toStep, startAt, originStep, rate) {
       const seconds = (a, b) => (timing.time(b) - timing.time(a)) / rate;
+      const origin = timing.time(originStep) / rate;
       for (const event of tab.events) {
-        if (event.step < fromStep || event.step >= toStep) continue;
+        if (event.step >= toStep) continue;
+        if (event.step < fromStep && (fromStep !== originStep || event.step + event.steps <= originStep)) continue;
         const previous = neighbors.get(event).previous;
-        if (connectedSlide(previous, event) && previous.step >= originStep) continue;
+        if (connectedSlide(previous, event) && event.step > originStep) continue;
         const window = notePlaybackWindow(event, timing, rate);
-        const time = Math.max(ctx.currentTime, startAt + window.start - timing.time(originStep) / rate);
-        let length = window.duration;
+        const elapsed = Math.max(0, origin - window.start);
+        const time = Math.max(ctx.currentTime, startAt + Math.max(0, window.start - origin));
+        let length = window.duration - elapsed;
         const sample = bank.get(ctx, event.string, soundingPitch(event, tab.capo));
+        const soft = ['hammer', 'pull', 'slide'].includes(event.tech);
+        const initialRate = frequency(soundingPitch(event, tab.capo)) / sample.frequency;
+        // A seek into a ringing string must start inside its recorded decay, after the pluck.
+        const sampleOffset = (soft ? 0.018 : 0) + elapsed * initialRate;
+        if (sampleOffset >= sample.buffer.duration) continue;
         const source = ctx.createBufferSource(), gain = ctx.createGain();
         const nodes = [source, gain];
         source.buffer = sample.buffer;
         let pitch = soundingPitch(event, tab.capo);
-        source.playbackRate.setValueAtTime(frequency(pitch) / sample.frequency, time);
+        source.playbackRate.setValueAtTime(initialRate, time);
         let tail = event, next = neighbors.get(tail).next;
         while (connectedSlide(tail, next)) {
           const glideAt = time + length - Math.min(seconds(tail.step, tail.step + 1), length / 2);
@@ -86,14 +94,13 @@ export function createGuitarPlayer(ctx, output, bank, tab, timing) {
           lfo.frequency.value = 5.5;
           depth.gain.value = 10; // cents, independent of pitch and listening speed
           lfo.connect(depth); depth.connect(source.detune);
-          lfo.start(time + length * 0.25); lfo.stop(time + length + 0.06);
+          lfo.start(time + Math.max(0, (length + elapsed) * 0.25 - elapsed)); lfo.stop(time + length + 0.06);
           nodes.push(lfo, depth);
         }
-        const soft = ['hammer', 'pull', 'slide'].includes(event.tech);
         const dynamics = Number.isFinite(event.gain) ? Math.max(0, Math.min(event.gain, 1)) : 1;
         const level = (event.role === 'melody' ? 0.7 : event.role === 'bass' ? 0.5 : 0.42) * (soft ? 0.75 : 1) * dynamics;
         // Preserve the recording's pluck and natural decay, fading only at release.
-        const attack = Math.min(soft ? 0.018 : 0.002, length / 4);
+        const attack = Math.min(elapsed > 0 ? 0.008 : soft ? 0.018 : 0.002, length / 4);
         gain.gain.setValueAtTime(0, time);
         gain.gain.linearRampToValueAtTime(level, time + attack);
         gain.gain.setValueAtTime(level, time + length);
@@ -112,7 +119,7 @@ export function createGuitarPlayer(ctx, output, bank, tab, timing) {
         const voice = {stop() { try { source.stop(); } catch { /* already ended */ } cleanup(); }};
         active.add(voice);
         source.onended = cleanup;
-        source.start(time, soft ? 0.018 : 0);
+        source.start(time, sampleOffset);
         source.stop(time + length + 0.05);
       }
     },

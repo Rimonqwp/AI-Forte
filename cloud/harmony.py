@@ -26,7 +26,7 @@ def chord_frets(root, minor):
 INTERVALS = {
     '': (0,4,7), 'm': (0,3,7), '7': (0,4,7,10), 'maj7': (0,4,7,11),
     'm7': (0,3,7,10), '6': (0,4,7,9), 'm6': (0,3,7,9),
-    'dim': (0,3,6), 'aug': (0,4,8), 'm7b5': (0,3,6,10), '5': (0,7),
+    'dim': (0,3,6), 'aug': (0,4,8), 'm7b5': (0,3,6,10), '5': (0,7), 'sus4': (0,5,7),
 }
 
 
@@ -39,7 +39,7 @@ def pitch_class(name):
 
 
 def parse_chord(label):
-    match = re.fullmatch(r'([A-G][b#]?)(maj7|m7b5|m7|m6|dim|aug|m|6|7|5)?(?:/([A-G][b#]?))?', label)
+    match = re.fullmatch(r'([A-G][b#]?)(maj7|m7b5|m7|m6|dim|aug|sus4|m|6|7|5)?(?:/([A-G][b#]?))?', label)
     if not match:
         return None
     root = pitch_class(match[1]); quality = match[2] or ''

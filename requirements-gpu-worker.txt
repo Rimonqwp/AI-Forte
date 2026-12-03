@@ -3,6 +3,7 @@
 #   pip install torch==2.15.0 torchaudio==2.11.1 --index-url https://download.pytorch.org/whl/cu132
 # then this file. Same MuScriptor version as requirements-workbench.txt, so both computers transcribe alike.
 muscriptor==0.4.0
+dettato==2.0.0
 numpy==2.5.4
 fastapi==0.162.2
 uvicorn[standard]==0.54.0

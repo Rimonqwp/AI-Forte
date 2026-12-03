@@ -65,6 +65,11 @@
   .song-detail-mode .detail-version-card{padding-top:28px}
 }
 
+/* Keep the filter and sort controls grouped at the left edge. */
+.song-detail-mode .detail-version-sort{flex:0 1 auto;justify-content:flex-start}
+.song-detail-mode .detail-sort-options{display:flex;flex:0 1 auto;justify-content:flex-start;flex-wrap:wrap;gap:8px}
+@media(max-width:1150px){.song-detail-mode .detail-version-sort{flex-basis:100%}}
+
 /* Supported instruments reflect the complete version list, independent of filters. */
 .detail-supported-instruments{display:flex;align-items:center;flex-wrap:wrap;gap:5px 12px;margin-top:5px;font-size:12px;line-height:20px}
 .detail-instruments-label{color:#987562}

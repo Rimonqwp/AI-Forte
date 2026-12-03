@@ -1,4 +1,5 @@
 import copy
+from collections import Counter, defaultdict
 from itertools import groupby
 
 import pytest
@@ -123,6 +124,71 @@ def test_dense_band_onsets_cannot_turn_into_a_wall_of_sweeps():
             up = sorted((e for e in events if e.get('strum') == 'up'), key=lambda e: e['strum_order'])
             assert len(up) == 3 and all(e['step'] == 62 for e in up)
             assert up[0]['string'] < up[-1]['string'] and up[0]['gain'] < strokes[0]['gain']
+
+
+@pytest.mark.parametrize('transpose', [0, 2, 6])
+def test_harmonic_rhythm_and_descending_bass_are_transposable(transpose):
+    # A quiet C–Am–F–G verse, then C–G/B–Am–Gsus4–F. The loud upper notes by
+    # themselves suggest different chords. A short low pickup is not a bass change.
+    halves = [
+        ({0: 8, 4: 8, 7: 8}, {0: 8}), ({7: 8}, {9: .03}),
+        ({9: 8, 0: 4, 4: 4}, {9: 8}), ({7: 5, 0: 2}, {}),
+        ({5: 8, 4: 8, 9: 8}, {5: 8}), ({5: 8, 9: 4, 0: 4}, {5: 8}),
+        ({7: 8, 0: 4}, {7: 8}), ({7: 8, 11: 6, 2: 6}, {7: 8}),
+        ({0: 8, 4: 8, 7: 8}, {0: 8}), ({11: 12, 4: 7, 7: 7, 2: 3}, {11: 8}),
+        ({9: 8, 0: 8, 4: 8}, {9: 8}), ({7: 14, 0: 10, 4: 5}, {7: 8}),
+        ({5: 8, 9: 8, 0: 8}, {5: 8}), ({5: 8, 9: 8, 0: 8}, {5: 8}),
+        ({0: 8}, {}), ({0: 4}, {}),
+    ]
+    chroma, bass = defaultdict(Counter), defaultdict(Counter)
+    for h, (pitches, lows) in enumerate(halves):
+        for table, values in ((chroma, pitches), (bass, lows)):
+            table[h] = Counter({(pc + transpose) % 12: weight for pc, weight in values.items()})
+    labels, estimated = singalong.chord_chart(chroma, bass, [''] * len(halves))
+    expected = ['C', 'C', 'Am', 'Am', 'F', 'F', 'G', 'G', 'C', 'G/B', 'Am', 'Gsus4', 'F', 'F']
+    assert labels[-2:] == ['', '']
+    for label, target in zip(labels, expected):
+        actual, reference = parse_chord(label), parse_chord(target)
+        assert actual['quality'] == reference['quality']
+        assert actual['root'] == (reference['root'] + transpose) % 12
+        assert actual['bass'] == (reference['bass'] + transpose) % 12
+        _, shape = singalong.chord_shape(label, 4)
+        assert shape[0][2] % 12 == actual['bass']
+        assert {pitch % 12 for _, _, pitch in shape} == actual['tones']
+    assert 0 not in estimated
+
+
+def test_slow_picking_rings_in_time_and_leaves_room_at_the_end_of_each_bar():
+    _, shape = singalong.chord_shape('F#', 4)
+    events = singalong.play_chord(0, 32, shape, 'picked', 0, 0, set(range(32)), 68)
+    by_step = {e['step']: e for e in events}
+    assert sorted(by_step) == [0, 2, 4, 8, 10, 12, 16, 18, 20, 22, 26, 28]
+    assert all('strum' not in e for e in events)
+    assert by_step[0]['steps'] == 16 and by_step[0]['gain'] > by_step[2]['gain']
+    assert by_step[2]['string'] > by_step[4]['string'] > by_step[8]['string']
+    assert by_step[8]['string'] < by_step[10]['string'] < by_step[12]['string']
+
+
+def test_transcribed_one_beat_chords_are_played_and_keep_the_brush_limit():
+    tab = dict(capo=0, bpm=60, t0=0, step_seconds=.25, bars=2, chords=['C']*4, events=[])
+    notes = [dict(instrument='voice', pitch=72, start=0, end=8)]
+    for beat, label in enumerate(['F']*4 + ['C', 'G/B', 'Am', 'G']):
+        chord = parse_chord(label)
+        notes.extend(dict(instrument='acoustic_piano', pitch=60+pc, start=beat, end=beat+1)
+                     for pc in chord['tones'])
+        notes.append(dict(instrument='electric_bass', pitch=36+chord['bass'], start=beat, end=beat+1))
+    picked = singalong.make_tab(tab, notes, 'auto')
+    assert picked['chords'] == ['F', 'F', 'C', 'Am']
+    assert picked['beat_chords'] == [dict(step=20, chord='G/B', shape='G/B'), dict(step=28, chord='G', shape='G')]
+    for beat, label in enumerate(['C', 'G/B', 'Am', 'G'], start=4):
+        played = [e for e in picked['events'] if beat*4 <= e['step'] < beat*4 + 4]
+        chord = parse_chord(label)
+        assert [e['step'] for e in played] == [beat*4, beat*4+2]
+        assert played[0]['pitch'] % 12 == chord['bass']
+        assert played[1]['pitch'] % 12 in chord['tones'] - {chord['bass']}
+        assert all(e['step']+e['steps'] <= beat*4+4 for e in played)
+    brushed = singalong.make_tab(tab, notes, 'strum')
+    assert [e['step'] for e in brushed['events'] if e.get('strum_order') == 0] == [4, 12, 20, 28]
 
 
 def test_saved_job_endpoint_uses_corrected_notes_and_serves_both_styles(tmp_path, monkeypatch):

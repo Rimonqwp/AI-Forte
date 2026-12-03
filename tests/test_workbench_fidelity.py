@@ -123,6 +123,47 @@ def test_optional_inner_note_does_not_cut_off_a_held_melody():
     assert not problems
 
 
+@pytest.mark.parametrize(('bass_fret', 'bass_steps', 'technique'), [
+    (2, 10, 'hammer'), (0, 10, 'slide'), (2, 1, 'slide'),
+])
+def test_legato_preserves_the_release_of_a_ringing_bass(bass_fret, bass_steps, technique):
+    g = grid()
+    placed = [
+        dict(step=0, steps=2, role='melody', string=2, fret=2, pitch=61),
+        dict(step=1, steps=bass_steps, role='bass', string=5, fret=bass_fret, pitch=45+bass_fret),
+        dict(step=2, steps=1, role='melody', string=2, fret=3, pitch=62),
+    ]
+    for e in placed:
+        e.update(end=e['step']+e['steps'], tech=None, vibrato=False, source=None)
+    arrange.add_legato(placed, set())
+    assert placed[1]['steps'] == bass_steps
+    assert placed[2]['tech'] == technique
+    assert not arrange.checked(placed, 0, 1, ['C', 'C'], g, 'Ringing bass')[2]
+
+
+def test_removing_ornaments_restores_sustain_but_preserves_source_rests_and_replucks():
+    g = grid()
+    placed = [
+        dict(step=0, end=7, role='melody', string=1, fret=0, pitch=64),
+        dict(step=0, end=12, role='bass', string=5, fret=0, pitch=45),
+        dict(step=0, end=4, role='fill', string=3, fret=0, pitch=55),
+        dict(step=4, end=6, role='ornament', string=1, fret=3, pitch=67),
+        dict(step=6, end=8, role='ornament', string=5, fret=2, pitch=47),
+        dict(step=8, end=10, role='bass', string=5, fret=0, pitch=45),
+    ]
+    for e in placed:
+        e.update(tech=None, vibrato=False, source=None)
+    arrange.resolve_sustain(placed, 0)
+    state = dict(grid=g, capo=0, bars=1, chords=['C', 'C'], placed=placed,
+                 candidates=arrange.embellishment_candidates(placed, g))
+    kept = arrange.apply_selection(state, [0], 'With ornaments')['placed']
+    assert [e['steps'] for e in kept[:3]] == [4, 6, 4]
+    selected = arrange.apply_selection(state, [], 'Without ornaments')
+    notes = [(e['role'], e['step'], e['steps']) for e in selected['data']['events']]
+    assert notes == [('melody', 0, 7), ('bass', 0, 8), ('fill', 0, 4), ('bass', 8, 2)]
+    assert not arrange.check(selected['data'], selected['text'])[0]
+
+
 def test_quick_pinky_to_index_change_is_not_a_four_fret_hand_shift():
     g = grid()
     # Both notes can only fit string 1 at capo 0. Frets 15 and 11 can use pinky

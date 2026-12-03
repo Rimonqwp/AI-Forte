@@ -119,12 +119,17 @@ class JobClient:
         weights = self.call('GET', self.object_url(env.get('WEIGHTS_OBJECT', 'models/muscriptor-large-fp16.safetensors')), ok404=True)
         return {'ready': ready, 'weights': weights is not None}
 
-    def upload(self, wav, label, progress):
+    def upload(self, wav, label, progress, transcriber='muscriptor-large'):
         job_id = uuid.uuid4().hex[:12]
+        container = {'env': [{'name': 'JOB_ID', 'value': job_id}]}
+        if transcriber == 'dettato':
+            runner = Path(__file__).with_name('dettato_runner.py').read_text(encoding='utf-8')
+            container['args'] = ['python', '-c', runner, '--cloud']
+        elif transcriber != 'muscriptor-large':
+            raise RemoteError('不支持的转录模型')
         with wav.open('rb') as handle:
             self.write(f'jobs/{job_id}/song.wav', Upload(handle, wav.stat().st_size, progress), 'audio/wav', timeout=(5, 600))
-        operation = self.call('POST', RUN+self.job+':run', json={'overrides': {'containerOverrides': [
-            {'env': [{'name': 'JOB_ID', 'value': job_id}]}]}}).json()
+        operation = self.call('POST', RUN+self.job+':run', json={'overrides': {'containerOverrides': [container]}}).json()
         execution = (operation.get('metadata') or {}).get('name')
         if not execution:
             raise RemoteError('Google Cloud 没有返回任务执行编号')
@@ -190,4 +195,5 @@ def probe():
     if not health['weights']:
         return {'available': False, 'configured': True, 'detail': '存储桶里缺少 MuScriptor 权重'}
     return {'available': True, 'configured': True, 'client': client, 'url': client.url, 'device': DEVICE,
+            'transcribers': ['muscriptor-large', 'dettato'],
             'host': f'Cloud Run {client.region}', 'detail': f"{DEVICE['name']} · {where} · 按需启动，只在转录时计费"}

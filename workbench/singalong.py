@@ -5,7 +5,7 @@ from itertools import groupby
 import re
 
 from cloud.harmony import PITCH_NAMES, TUNING, chord_frets, parse_chord, voice_tones
-from .analysis import SHARP_NAMES
+from .analysis import FLAT_KEYS, MAJOR_PROFILE, MAJOR_SCALE, SHARP_NAMES
 from .arrange import Grid, low_root
 from .playability import LEGATO
 
@@ -47,6 +47,8 @@ def backing_evidence(tab, notes):
     voices, sounding, attacks = [], set(), set()
     chroma = defaultdict(Counter)
     bass = defaultdict(Counter)
+    beat_chroma, beat_bass = defaultdict(Counter), defaultdict(Counter)
+    downbeats = {}
     drums, bass_beats, guitar_attacks = defaultdict(set), defaultdict(set), defaultdict(Counter)
     for note in notes or ():
         a = max(0., grid.position(note['start']))
@@ -70,13 +72,27 @@ def backing_evidence(tab, notes):
         if 'guitar' in note['instrument']:
             guitar_attacks[bar][start] += 1
         pitch = note['pitch'] % 12
-        for half in range(int(a) // 8, min(total // 8, int(b) // 8 + 1)):
-            length = min(b, half * 8 + 8) - max(a, half * 8)
+        # The lowest newly struck note on beats one and three distinguishes a chord bass
+        # from its arpeggiated fifth. Accept small timing errors on either side of the beat.
+        boundary = round(a / 4)
+        low = low_root(note)
+        if low and abs(a - boundary * 4) <= .65 and boundary < total // 4:
+            downbeats[boundary] = min(note['pitch'], downbeats.get(boundary, note['pitch']))
+        for beat in range(int(a) // 4, min(total // 4, int(b) // 4 + 1)):
+            length = min(b, beat * 4 + 4) - max(a, beat * 4)
             if length <= 0:
                 continue
+            half = beat // 2
             chroma[half][pitch] += length
-            if low_root(note):
-                bass[half][pitch] += length * (2 if 'bass' in note['instrument'] else 1)
+            beat_chroma[beat][pitch] += length
+            if low:
+                weight = length * (2 if 'bass' in note['instrument'] else 1)
+                bass[half][pitch] += weight
+                beat_bass[beat][pitch] += weight
+    for beat, pitch in downbeats.items():
+        beat_bass[beat][pitch % 12] += 3
+        if beat % 2 == 0:
+            bass[beat // 2][pitch % 12] += 5
     if notes is None:
         voices = [(e['step'], min(total, e['step'] + e['steps'])) for e in tab['events']
                   if e.get('source') == 'voice' and e['role'] == 'melody']
@@ -84,43 +100,169 @@ def backing_evidence(tab, notes):
     # A band entrance lasts multiple bars. Piano arpeggios or a single drum fill don't establish it.
     band = [len(bass_beats[b]) >= 2 and (len(drums[b]) >= 2 or sum(n >= 3 for n in guitar_attacks[b].values()) >= 2)
             for b in range(tab['bars'])]
-    return sung_phrases(voices, instrumental), chroma, bass, sounding, attacks, band
+    return sung_phrases(voices, instrumental), chroma, bass, sounding, attacks, band, beat_chroma, beat_bass
 
 
-def chord_choice(weights, bass, saved, previous, names):
-    """Change the saved harmony only when the played notes support root, third and fifth.
+TRIADS = [(root, (root + third) % 12, (root + 7) % 12) for root in range(12) for third in (4, 3)]
+SCALES = [frozenset((root + degree) % 12 for degree in MAJOR_SCALE) for root in range(12)]
+F_SHARP_NAMES = ('C', 'C#', 'D', 'D#', 'E', 'E#', 'F#', 'G', 'G#', 'A', 'A#', 'B')
 
-    Compare major and minor chords in all keys, including after a modulation. Keep the saved
-    spelling or a compatible preceding chord when the accompaniment supplies only partial evidence.
-    """
-    if not weights:
-        return '', False
+
+def note_names(key):
+    if key == 6:
+        return F_SHARP_NAMES
+    return PITCH_NAMES if key in FLAT_KEYS else SHARP_NAMES
+
+
+def local_key(chroma, half):
+    """Use neighbouring bars to resolve a missing third. Allow the key to move with the recording."""
+    context = Counter()
+    for h in range(max(0, half - 6), half + 8):
+        weights = chroma.get(h, {})
+        total = max(4, sum(weights.values()))
+        context.update({p: w / total for p, w in weights.items()})
+    def fit(tonic):
+        inside = sum(context[(tonic + degree) % 12] for degree in MAJOR_SCALE)
+        profile = sum(context[(tonic + degree) % 12] * w for degree, w in enumerate(MAJOR_PROFILE))
+        return inside + .02 * profile
+    return max(range(12), key=fit)
+
+
+def triad_scores(weights, bass, scale, saved):
+    """The chord bass and third carry information that a loud doubled fifth does not."""
+    total = sum(weights.values()) or 1
+    low = max(3, sum(bass.values()))
+    scores = {}
+    for triad in TRIADS:
+        root, third, fifth = triad
+        coverage = sum(weights[p] for p in triad) / total
+        third_share = min(1, weights[third] / (.16 * total))
+        root_share = min(1, weights[root] / (.18 * total))
+        bass_fit = (.55 * bass[root] + .17 * bass[third] + .09 * bass[fifth]) / low
+        prior = .035 if saved and saved['root'] == root and saved['tones'].issuperset(triad) else 0
+        scores[triad] = coverage + .13 * third_share + .10 * root_share + bass_fit + prior
+        if scale.issuperset(triad):
+            scores[triad] += .10
+    return scores
+
+
+def clear_bass(weights, share=.60):
+    if weights:
+        pitch, strength = weights.most_common(1)[0]
+        if strength >= max(1.5, share * sum(weights.values())):
+            return pitch
+    return None
+
+
+def chord_chart(chroma, bass, saved):
+    """Prefer one chord per bar. Split when both halves provide evidence for a real change."""
+    triads = [None] * len(saved)
+    keys = [local_key(chroma, h) for h in range(0, len(saved), 2)]
+    for h in range(0, len(saved), 2):
+        left, right = chroma[h], chroma[h + 1]
+        combined = left + right
+        # A lone instrumental pitch cannot establish a chord quality, even with a solo bass.
+        if sum(w >= .035 * sum(combined.values()) for w in combined.values()) < 2:
+            continue
+        scale = SCALES[keys[h // 2]]
+        prior = parse_chord(saved[h]) if saved[h] else None
+        whole = triad_scores(combined, bass[h] + bass[h+1], scale, prior)
+        shared = max(whole, key=whole.get)
+        triads[h:h+2] = [shared if left else None, shared if right else None]
+        if not left or not right:
+            continue
+        first = triad_scores(left, bass[h], scale, prior)
+        last = triad_scores(right, bass[h+1], scale, parse_chord(saved[h+1]) if saved[h+1] else None)
+        a, b = max(first, key=first.get), max(last, key=last.get)
+        low_a, low_b = clear_bass(bass[h], .48), clear_bass(bass[h+1], .48)
+        bass_moves = low_a is not None and low_b is not None and low_a != low_b
+        gain = first[a] - first[shared] + last[b] - last[shared]
+        def supports(weights, candidate, anchor):
+            count = sum(weights[p] >= .055 * sum(weights.values()) for p in candidate)
+            return count == 3 or (count >= 2 and anchor == candidate[0])
+        supported = supports(left, a, low_a) and supports(right, b, low_b)
+        if a != b and (bass_moves or supported) and gain > (.18 if bass_moves else .22):
+            triads[h:h+2] = [a, b]
+
+    labels, estimated = [], []
+    for h, triad in enumerate(triads):
+        if triad is None:
+            labels.append('')
+            continue
+        w, low = chroma[h], bass[h]
+        key = keys[h // 2]
+        names = note_names(key)
+        # On a descending bass line, recognise the dominant in first inversion between I
+        # and vi. The bass alone could otherwise be mistaken for the root of a minor chord.
+        left = triads[h-1] if h else None
+        right = triads[h+1] if h+1 < len(triads) else None
+        lowest = clear_bass(low)
+        if left and right and (left[1]-left[0]) % 12 == 4 and right[0] == (left[0]+9) % 12:
+            dominant = ((left[0]+7) % 12, (left[0]+11) % 12, (left[0]+2) % 12)
+            if lowest == dominant[1] and all(w[p] >= .035 * sum(w.values()) for p in dominant):
+                triad = dominant
+        if left and right and (left[1]-left[0]) % 12 == 3 and right[0] == (left[0]-4) % 12:
+            # The next leg of a stepwise descent, vi–V–IV. A sustained upper voice can
+            # suggest an inversion of iii while the recorded bass outlines a rooted V.
+            dominant = tuple((left[0] - 2 + i) % 12 for i in (0, 4, 7))
+            fourth = (dominant[0] + 5) % 12
+            if lowest == dominant[0] and SCALES[key].issuperset(dominant):
+                if w[fourth] >= max(.08 * sum(w.values()), 2 * w[dominant[1]]):
+                    triad = (lowest, fourth, dominant[2])
+                elif max(w[dominant[1]], w[dominant[2]]) >= .04 * sum(w.values()):
+                    triad = dominant
+        root, third, fifth = triad
+        label = names[root] + {3: 'm', 4: '', 5: 'sus4'}[(third-root) % 12]
+        pooled = w if triad != triads[h ^ 1] else w + chroma[h ^ 1]
+        total = sum(pooled.values())
+        # Colour a major chord with a dominant seventh only if it actually resolves a fourth up.
+        seventh = (root + 10) % 12
+        resolves = right and right[0] == (root + 5) % 12
+        if (third-root) % 12 == 4 and resolves and w[seventh] >= max(1.5, .055 * sum(w.values())) and w[third] > 0:
+            label += '7'
+        if lowest in (third, fifth) and low[lowest] >= 3 and w[lowest] >= .12 * sum(w.values()):
+            label += '/' + names[lowest]
+        labels.append(label)
+        if sum(pooled[p] for p in triad) < .65 * total or min(pooled[root], pooled[third]) < .05 * total:
+            estimated.append(h)
+    return labels, estimated
+
+
+def beat_triad(weights):
+    """A single beat must contain an unambiguous, sustained triad before it can split the chart."""
     total = sum(weights.values())
-    strongest = max(weights.values())
-    bass_total = sum(bass.values()) or 1
-    matches = []
-    for root, root_name in enumerate(names):
-        for quality, third in (('', 4), ('m', 3)):
-            tones = (root, (root + third) % 12, (root + 7) % 12)
-            coverage = sum(weights[p] for p in tones) / total
-            if coverage < .67 or min(weights[p] for p in tones) < min(1.4, .08 * strongest):
-                continue
-            name = root_name + quality
-            score = coverage + .18 * bass[root] / bass_total + .025 * (name == saved) + .015 * (name == previous)
-            matches.append((score, name))
-    matches.sort(reverse=True)
-    if matches and (len(matches) == 1 or matches[0][0] - matches[1][0] >= .055):
-        return matches[0][1], False
-    for name in (saved, previous):
-        chord = parse_chord(name) if name else None
-        if chord and sum(weights[p] for p in chord['tones']) / total >= .65:
-            return name, True
-    if bass:
-        root, strength = bass.most_common(1)[0]
-        fifth = (root + 7) % 12
-        if strength >= .48 * bass_total and weights[fifth] > .12 * strongest:
-            return names[root] + '5', True
-    return '', True
+    if total < 6:
+        return None
+    matches = [t for t in TRIADS if min(weights[p] for p in t) >= .10 * total
+               and sum(weights[p] for p in t) >= .86 * total]
+    return matches[0] if len(matches) == 1 else None
+
+
+def beat_changes(chords, estimated, chroma, beat_chroma, beat_bass):
+    changes = {}
+    for h in range(len(chords)):
+        beats = (2*h, 2*h+1)
+        first, second = (beat_triad(beat_chroma[b]) for b in beats)
+        if not first or not second or first == second:
+            continue
+        # Two chords with a common bass can be just an upper neighbouring tone.
+        # Require distinct harmonic roots and a played bass that fits each new voicing.
+        if first[0] == second[0]:
+            continue
+        lows = [clear_bass(beat_bass[b]) for b in beats]
+        if any(low is not None and low not in t for low, t in zip(lows, (first, second))):
+            continue
+        names = note_names(local_key(chroma, h - h % 2))
+        labels = []
+        for t, low in zip((first, second), lows):
+            root, third, fifth = t
+            name = names[root] + ('m' if (third-root) % 12 == 3 else '')
+            if low in (third, fifth):
+                name += '/' + names[low]
+            labels.append(name)
+        chords[h], changes[h*8 + 4] = labels
+        estimated.discard(h)
+    return changes
 
 
 SHAPE_NAMES = ('C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B')
@@ -134,13 +276,17 @@ def chord_shape(name, capo):
     root, bass = (chord['root'] - capo) % 12, (chord['bass'] - capo) % 12
     shape_name = SHAPE_NAMES[root] + chord['quality']
     if root != bass:
-        shape_name += '/' + SHAPE_NAMES[bass]
+        # Spell the bass as a member of the shape, e.g. B/D# and F/A.
+        scale_names = PITCH_NAMES if root in FLAT_KEYS and root != 6 else SHARP_NAMES
+        shape_name += '/' + scale_names[bass]
     tones = tuple(sorted((p - capo) % 12 for p in chord['tones']))
-    frets = voice_tones(tones, bass)
+    frets = None
     if root == bass and chord['quality'] in ('', 'm'):
         familiar = chord_frets(root, chord['quality'] == 'm')
         if max(familiar) <= 6:
             frets = familiar
+    if frets is None:
+        frets = voice_tones(tones, bass)
     # Low E to high e, with only sounding strings. Pitches are in concert key.
     strings = tuple((6 - i, f, TUNING[i] + capo + f) for i, f in enumerate(frets) if f >= 0)
     return shape_name, strings
@@ -186,28 +332,58 @@ def bar_textures(style, band, hints, first_sung_bar):
     return textures
 
 
-def brush_strings(shape, count):
+def brush_strings(shape, count, from_bass=False):
     """A light contiguous brush that carries as much of the chord quality as possible."""
     groups = [shape[i:i+count] for i in reversed(range(len(shape) - count + 1))
               if shape[i][0] - shape[i+count-1][0] == count-1]
-    return max(groups, key=lambda group: len({p % 12 for _, _, p in group}), default=())
+    return max(groups, key=lambda group: (from_bass and group[0] == shape[0],
+                                          len({p % 12 for _, _, p in group})), default=())
 
 
-def play_chord(start, end, shape, texture, phrase_start, texture_bar, attacks):
+def play_chord(start, end, shape, texture, phrase_start, texture_bar, attacks, bpm=80, change=None):
     """A single guitar's metrical pattern. Even hundreds of band attacks cannot add extra sweeps."""
     if len(shape) < 3:
         return []
     events = []
+    bass, inner, upper, high = shape[0], shape[-3], shape[-2], shape[-1]
+    response = None
+    if change and texture == 'picked' and end - start <= 4:
+        chord = parse_chord(change)
+        interval = {'m': 3, 'sus4': 5, '5': 7}.get(chord['quality'], 4)
+        color = chord['root'] if chord['bass'] != chord['root'] else (chord['root'] + interval) % 12
+        response = next((note for note in reversed(shape) if note[2] % 12 == color), upper)
+    # Thumb then three fingers. At ballad tempo the bass can ring under the rising
+    # eighths and the quieter return. A quicker pulse needs fewer subdivisions.
+    picking = {0: (bass, .90), 4: (inner, .72), 8: (upper, .70), 12: (high, .62)}
+    if bpm <= 100:
+        picking = {0: (bass, .90), 2: (inner, .63), 4: (upper, .74), 6: (high, .73),
+                   10: (upper, .60), 12: (inner, .68)}
     for step in range(start, end):
         beat = step % 16
         direction = None
-        if step == phrase_start or beat == 0 or (beat == 8 and (step == start or texture != 'picked')):
-            strings, gain = (shape[0],), .82
-        elif texture == 'picked' and beat in (4, 8, 12):
-            strings, gain = (shape[{4: -3, 8: -2, 12: -1}[beat]],), .72
+        new_chord = change and step == start
+        if (step == phrase_start or beat == 0 or (beat == 8 and (step == start or texture != 'picked'))
+                or (new_chord and texture == 'picked')):
+            strings, gain = (bass,), .90
+        elif texture == 'picked':
+            # Answer every other rising figure by holding beat two and placing the high
+            # string on beat three. Both bars leave the last eighth free for the singer.
+            if response and step == start + 2:
+                strings, gain = (response,), .65
+            elif bpm <= 100 and (step // 16 - texture_bar) % 2 == 0 and beat in (6, 8):
+                if beat == 6:
+                    continue
+                strings, gain = (high,), .76
+            elif beat in picking:
+                string, gain = picking[beat]
+                if start % 16 == 8 and step - start in (2, 4):
+                    string, gain = (inner, .63) if step - start == 2 else (upper, .72)
+                strings = (string,)
+            else:
+                continue
         elif texture != 'picked' and beat in (4, 12):
             count = min(4, len(shape)) if texture == 'lift' and beat == 4 else 3
-            strings = brush_strings(shape, count)
+            strings = brush_strings(shape, count, from_bass=new_chord)
             direction, gain = 'down', .83 if beat == 4 else .70
         elif texture == 'lift' and beat == 14 and (step // 16 - texture_bar) % 4 == 3 and step in attacks:
             strings, direction, gain = brush_strings(shape, 3)[::-1], 'up', .55
@@ -221,32 +397,35 @@ def play_chord(start, end, shape, texture, phrase_start, texture_bar, attacks):
             events.append(event)
     next_on_string = {}
     for e in reversed(events):
-        e['steps'] = min(end, e['step'] + 8, next_on_string.get(e['string'], end)) - e['step']
+        e['steps'] = min(end, e['step'] + (16 if texture == 'picked' else 8),
+                         next_on_string.get(e['string'], end)) - e['step']
         next_on_string[e['string']] = e['step']
     return events
 
 
 def make_tab(tab, notes, style, form=()):
-    phrases, chroma, bass, sounding, attacks, band = backing_evidence(tab, notes)
+    phrases, chroma, bass, sounding, attacks, band, beat_chroma, beat_bass = backing_evidence(tab, notes)
     if not phrases:
         return dict(tab, sections=[], accompaniment_notice='未识别到可靠的演唱段，保留原谱旋律。')
 
     total = tab['bars'] * 16
     sung = {step for first, last in phrases for step in range(first, last)}
-    sung_halves = {s // 8 for s in sung}
     textures = bar_textures(style, band, section_hints(tab['bars'], form), phrases[0][0] // 16)
     chords = list(tab['chords'])
-    names = PITCH_NAMES if any('b' in name for name in chords) else SHARP_NAMES
-    estimated = []
-    for half in sorted(sung_halves):
-        if notes is None:
-            estimated.append(half)
-            continue
-        previous = chords[half - 1] if half else ''
-        chords[half], uncertain = chord_choice(chroma[half], bass[half], chords[half], previous, names)
-        if uncertain and chords[half]:
-            estimated.append(half)
+    changes = {}
+    if notes is None:
+        estimated = {s // 8 for s in sung if chords[s // 8]}
+    else:
+        chords, uncertain = chord_chart(chroma, bass, chords)
+        estimated = set(uncertain)
+        changes = beat_changes(chords, estimated, chroma, beat_chroma, beat_bass)
+        # Connect short articulation gaps between notes, never a longer rest or the end of a phrase.
+        sounded = sorted(sounding)
+        for a, b in zip(sounded, sounded[1:]):
+            if 1 < b - a <= 3:
+                sounding.update(range(a + 1, b))
 
+    harmony = [changes.get(beat * 4, chords[beat // 2]) for beat in range(tab['bars'] * 4)]
     events = []
     sections = []
     for vocal, group in groupby(range(total), key=sung.__contains__):
@@ -257,11 +436,14 @@ def make_tab(tab, notes, style, form=()):
                 run = list(run)
                 sections.append({'step': run[0], 'kind': 'vocal', 'texture': texture})
                 # A real gap in the backing stays silent, even under a sustained sung note.
-                for label, segment in groupby(run, key=lambda s: chords[s // 8] if notes is None or s in sounding else ''):
+                for label, segment in groupby(run, key=lambda s: harmony[s // 4] if notes is None or s in sounding else ''):
                     span = list(segment)
                     if label:
                         _, shape = chord_shape(label, tab['capo'])
-                        events.extend(play_chord(span[0], span[-1]+1, shape, texture, start, run[0] // 16, attacks))
+                        beat, offset = divmod(span[0], 4)
+                        changed = not offset and beat > 0 and harmony[beat - 1] != label
+                        events.extend(play_chord(span[0], span[-1]+1, shape, texture, start, run[0] // 16,
+                                                 attacks, tab['bpm'], label if changed else None))
             continue
         kept = [dict(e, steps=min(e['steps'], end-e['step'])) for e in tab['events'] if start <= e['step'] < end]
         if kept:
@@ -275,5 +457,6 @@ def make_tab(tab, notes, style, form=()):
                 seen.add(e['string'])
             events.extend(kept)
     shape_chords = [chord_shape(name, tab['capo'])[0] if name else '' for name in chords]
+    passing = [dict(step=step, chord=name, shape=chord_shape(name, tab['capo'])[0]) for step, name in changes.items()]
     return dict(tab, events=sorted(events, key=lambda e: (e['step'], -e['string'])), chords=chords,
-                shape_chords=shape_chords, estimated_halves=estimated, sections=sections)
+                shape_chords=shape_chords, estimated_halves=sorted(estimated), beat_chords=passing, sections=sections)

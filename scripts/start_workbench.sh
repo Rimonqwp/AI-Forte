@@ -23,6 +23,8 @@ if [ ! -x "$VENV/bin/python" ]; then
   "$PYTHON" -m venv "$VENV"
   "$VENV/bin/pip" install --upgrade pip
   "$VENV/bin/pip" install -r requirements-workbench.txt
+elif ! "$VENV/bin/python" -c 'from importlib.metadata import version; assert version("dettato") == "2.0.0" and version("onnxruntime") == "1.32.0"' 2>/dev/null; then
+  "$VENV/bin/pip" install -r requirements-workbench.txt
 elif ! "$VENV/bin/python" -c 'from google.oauth2 import id_token; import uvicorn' 2>/dev/null; then
   "$VENV/bin/python" -m pip install -r requirements-workbench.txt
 fi

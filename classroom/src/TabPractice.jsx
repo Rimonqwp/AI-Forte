@@ -211,9 +211,11 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
       <button onClick={async () => {
         try {
           const link = new URL(window.location.href);
-          link.hash = `song?id=${song.id}`;
+          const params = new URLSearchParams({ id: song.id });
+          if (version?.id) params.set('version', version.id);
+          link.hash = `song?${params.toString()}`;
           await navigator.clipboard.writeText(link.href);
-          tell('歌曲链接已复制。');
+          tell('乐谱链接已复制。');
         } catch {
           tell('复制未完成，请从地址栏复制歌曲链接。');
         }

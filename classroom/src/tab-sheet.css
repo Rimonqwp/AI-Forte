@@ -61,6 +61,7 @@
 .tab-cursor { position: absolute; top: 20px; bottom: 4px; width: 2px; margin-left: -1px; background: #ef7c67; border-radius: 1px; box-shadow: 0 0 6px #ef7c6780; }
 .tab-strum-arrow { position: absolute; top: calc(var(--tab-top) - 16px); transform: translate(-50%, -50%); color: #a2536a; font: 700 15px/16px ui-monospace, Menlo, monospace; }
 .tab-note { position: absolute; z-index: 1; transform: translate(-50%, -50%); padding: 0 2px; border-radius: 4px; background: var(--tab-bar-fill, var(--tab-paper)); font: 700 12px/14px ui-monospace, Menlo, monospace; white-space: nowrap; }
+.tab-tie { position: absolute; left: 0; height: 4px; border-bottom: 1.5px solid currentColor; border-radius: 0 0 50% 50%; }
 .role-melody { color: #4f1f15; }
 .tab-note.role-melody { font-size: 13px; }
 .role-bass { color: #5f8a3c; }
