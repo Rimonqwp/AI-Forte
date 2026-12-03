@@ -122,7 +122,10 @@ export function MusicSearch({ query, onQueryChange, songs, onSearch, onLink }) {
     <h2><MagnifyingGlass size={32}/>{tr("搜索你想学习的歌曲或乐谱")}</h2>
     <div className="hot-search"><b><Fire size={18} weight="duotone"/>{tr("热门搜索：")}</b>{popularSearches.map(text => <button key={text} onClick={() => submit(text)}>{text}</button>)}</div>
     <div className="search-control">
-      <form className={`search-form${expanded ? ' is-expanded' : ''}`} onClick={() => setExpanded(true)} onSubmit={event => {
+      <form className={`search-form${expanded ? ' is-expanded' : ''}`} onClick={event => {
+        // Submitting closes the suggestions; its click (Enter makes one too) must not open them first.
+        if (!event.target.closest('button[type="submit"]')) setExpanded(true);
+      }} onSubmit={event => {
         event.preventDefault();
         if (!composing.current) submit(query);
       }}>
