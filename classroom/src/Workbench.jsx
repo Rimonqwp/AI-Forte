@@ -317,6 +317,16 @@ function Progress({job, onCancel}) {
   </section>;
 }
 
+// What the pipeline did to this score, beside the result's heading.
+function SummaryLogs({logs}) {
+  if (!logs.length) return null;
+  return <ul className="wb-sum-logs" aria-label="处理记录">
+    {logs.map(item => <li key={item.label + item.value} className={item.warn ? 'is-warn' : ''} title={item.full}>
+      {item.warn ? <Warning size={13} weight="fill"/> : <CheckCircle size={13} weight="fill"/>}<small>{item.label}</small>{item.value}
+      <span className="wb-visually-hidden">{item.full}</span></li>)}
+  </ul>;
+}
+
 function Summary({result}) {
   const {analysis, tab, check, embellish, job} = result;
   const vocalAlignment = analysis.vocal_alignment?.status === 'disabled'
@@ -359,6 +369,7 @@ function Summary({result}) {
     : `${job.options?.arranger === 'rules' || embellish.model === null ? '这个版本没有调用加花模型；' : (embellish.error || '没有调用加花模型；')}所有通过检查的规则加花都保留在谱里。`;
   return <section className="wb-summary wb-sum glass-panel" aria-labelledby="wb-summary-heading">
     <div className="wb-section-heading wb-sum-head"><h2 id="wb-summary-heading"><CheckCircle size={24}/>{transcriberName(job)} 转换结果</h2>
+      <SummaryLogs logs={logs}/>
       <span className={`wb-check ${check.problems.length ? 'bad' : 'good'}`}>{check.problems.length ? <Warning size={16}/> : <CheckCircle size={16} weight="fill"/>}
         可弹性检查：{check.problems.length ? `${check.problems.length} 个问题` : '0 个问题'}</span></div>
 
@@ -369,12 +380,6 @@ function Summary({result}) {
       </div>)}
       <div><dt>难度估计</dt><dd className="wb-sum-stars" aria-label={`${tab.level} 星`}>{Array.from({length: 5}, (_, i) => <Star key={i} size={14} weight={i < tab.level ? 'fill' : 'regular'}/>)}</dd></div>
     </dl>
-
-    {logs.length > 0 && <ul className="wb-sum-logs" aria-label="处理记录">
-      {logs.map(item => <li key={item.label + item.value} className={item.warn ? 'is-warn' : ''} title={item.full}>
-        {item.warn ? <Warning size={13} weight="fill"/> : <CheckCircle size={13} weight="fill"/>}<small>{item.label}</small>{item.value}
-        <span className="wb-visually-hidden">{item.full}</span></li>)}
-    </ul>}
 
     {/* Collapsed by default; the arranger's notes open only when the user asks for them. */}
     <details key={job.id} className={`wb-sum-ai${model ? '' : ' is-fallback'}`}>
@@ -408,6 +413,7 @@ function PianoSummary({result, levels, level, busy, onRemake}) {
   ];
   return <section className="wb-summary wb-sum glass-panel" aria-labelledby="wb-summary-heading">
     <div className="wb-section-heading wb-sum-head"><h2 id="wb-summary-heading"><CheckCircle size={24}/>钢琴谱转换结果 · {MODE_LABEL[tab.mode]}</h2>
+      <SummaryLogs logs={logs}/>
       <span className={`wb-check ${check.problems.length ? 'bad' : 'good'}`}>{check.problems.length ? <Warning size={16}/> : <CheckCircle size={16} weight="fill"/>}
         可弹性检查：{check.problems.length ? `${check.problems.length} 个问题` : '0 个问题'}</span></div>
     <dl className="wb-sum-stats">
@@ -417,9 +423,6 @@ function PianoSummary({result, levels, level, busy, onRemake}) {
       </div>)}
       <div><dt>难度估计</dt><dd className="wb-sum-stars" aria-label={`${tab.level} 星`}>{Array.from({length: 5}, (_, i) => <Star key={i} size={14} weight={i < tab.level ? 'fill' : 'regular'}/>)}</dd></div>
     </dl>
-    <ul className="wb-sum-logs" aria-label="处理记录">
-      {logs.map(item => <li key={item.label} title={item.full}><CheckCircle size={13} weight="fill"/><small>{item.label}</small>{item.value}<span className="wb-visually-hidden">{item.full}</span></li>)}
-    </ul>
     <PianoLevels jobId={job.id} mode={tab.mode} levels={levels} value={level} busy={busy} onRemake={onRemake}/>
     {job.options?.piano_mode && job.options.piano_mode !== tab.mode && !result.piano_modes.find(mode => mode.id === job.options.piano_mode)?.ready
       && <p className="wb-note">{result.piano_modes.find(mode => mode.id === job.options.piano_mode)?.reason}</p>}
