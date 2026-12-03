@@ -8,6 +8,7 @@ import { MODE_LABEL } from './piano-abc.js';
 import { PracticeSelect, PracticeSettings } from './PracticeControls.jsx';
 import { archiveVersionTitle, isPublishedPiano, tabKeys, transposePublishedTab, usePublishedTab } from './published-tab.js';
 import { useAccount } from './account-context.js';
+import { publisherLabel } from './account-name.js';
 import { useTrackPracticeTime } from './favorites-store.js';
 import './score-practice.css';
 import './tab-practice.css';
@@ -27,7 +28,7 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
   const keys = useMemo(() => tabKeys(version.key, score?.body), [version.key, score]);
   const selectedKey = keys.find(option => option.offset === offset) || keys[0];
   const tab = useMemo(() => score && transposePublishedTab(score.body, selectedKey), [score, selectedKey]);
-  const publisher = version.publisherName || version.author;
+  const publisher = publisherLabel(version, user);
   const [openControl, setOpenControl] = useState(null);
   const [zoom, setZoom] = useState(100);
   const [dark, setDark] = useState(false);

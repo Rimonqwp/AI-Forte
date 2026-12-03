@@ -16,6 +16,7 @@ import { writeContent } from './content-api.js';
 import { useCloudState, localDay } from './useCloudState.js';
 import { useMotionPresence } from './Motion.jsx';
 import { lockPageScroll, restoreOverlayFocus } from './overlay-lifecycle.js';
+import { publisherLabel } from './account-name.js';
 import { guitarDetails, pianoDetails } from './version-copy.js';
 import { AUDIO_ACCEPT, DEVICE_NAMES, MODEL_NAMES, isUpload, uploadAudio, videoCover, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
 import { familyVersions, versionInfo } from './workbench-versions.js';
@@ -1468,7 +1469,7 @@ export default function Workbench({hash, onUnavailable}) {
           <div className={`wb-main${switching ? ' is-switching' : ''}`} aria-busy={switching || undefined}>
             {video && <VideoCard video={video} cardRef={videoCardRef}>{result ? (publication
               ? <div key={`published-${shownId}`} className="wb-song-published wb-stage-enter" role="status"><CheckCircle size={26} weight="fill"/>
-                <div><strong>已发布「{shownVersion?.label || publication.subtitle}」</strong><p>转换作者：{publication.publisherName || publication.author}。{waiting.length > 0 && `这首歌还有 ${waiting.length} 个版本等待审核。`}</p></div>
+                <div><strong>已发布「{shownVersion?.label || publication.subtitle}」</strong><p>转换作者：{publisherLabel(publication, account.user)}。{waiting.length > 0 && `这首歌还有 ${waiting.length} 个版本等待审核。`}</p></div>
                 {waiting.length > 0 && <button type="button" className="outline-button" onClick={() => setInvite({title: `已发布「${shownVersion?.label || publication.subtitle}」`, items: waiting})}>审核其他版本</button>}
                 <button type="button" className="coral-button" onClick={() => window.dispatchEvent(new CustomEvent('classroom:open-song', { detail: { id: publication.song_id } }))}>查看曲谱</button></div>
               : publishTab ? <PublishForm key={`${resultId}-${shownId || (piano ? pianoName(shown.tab) : picked?.id || 'final')}`} result={{...result, ...(edition ? {} : {embellish: shown.embellish}), tab: publishTab, levels: pianoLevels}}

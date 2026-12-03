@@ -2,6 +2,8 @@ import { lockPageScroll, restoreOverlayFocus } from './overlay-lifecycle.js';
 import { MotionPresence, MotionSwap, useMotionPresence, useMotionSurface } from './Motion.jsx';
 import { loadCatalog, useCatalog } from './useCatalog.js';
 import { useAccount } from './account-context.js';
+import { publisherLabel } from './account-name.js';
+import { PublisherAvatar } from './PublisherAvatar.jsx';
 import { recordScoreVisit } from './score-history.js';
 import { useTrackScorePreview } from './recent-preview-stats.js';
 import { useCloudState } from './useCloudState.js';
@@ -418,8 +420,8 @@ function SongDetail({song: catalogSong,onClose,selectedId,practiceEventId,onVers
                       <VersionBadge label={versionBadgeLabel(version)}/>
                     </div>
                     <div className="detail-list-byline">
-                      <img src={detailAssets+`avatar-${version.avatar}.png`} alt=""/>
-                      <strong>{version.publisherName || version.author}</strong>
+                      {ai ? <PublisherAvatar version={version} user={user}/> : <img src={detailAssets+`avatar-${version.avatar}.png`} alt=""/>}
+                      <strong>{publisherLabel(version, user)}</strong>
                       {ai ? <span className="detail-publisher-tag" title={AI_PUBLISHER_DESCRIPTION}>{AI_PUBLISHER_TAG}</span>
                         : version.certified&&<CheckCircle size={13} weight="fill" className="detail-list-certified" aria-label="认证作者"/>}
                       <span className="detail-list-dot" aria-hidden="true"/>
@@ -449,13 +451,13 @@ function SongDetail({song: catalogSong,onClose,selectedId,practiceEventId,onVers
             const ai = isPublishedAiTab(version);
             const title = archiveVersionTitle(song, version);
             const details = versionDetails(version);
-            const publisher = version.publisherName || version.author;
+            const publisher = publisherLabel(version, user);
             const isSaved = saved.includes(version.id);
             const open = () => openVersion(version);
             return <article className={`detail-version-card${ai ? ' has-tab-preview' : ''}`} key={version.id} onClick={event => {if (!event.target.closest('button, details')) open();}}>
               <VersionBadge label={versionBadgeLabel(version)}/>
               <button className="detail-version-save" aria-label={`${isSaved ? '取消收藏' : '收藏'}${title}`} aria-pressed={isSaved} onClick={() => setSaved(previous => isSaved ? previous.filter(id => id !== version.id) : [...previous, version.id])}><Heart size={20} weight={isSaved ? 'fill' : 'regular'}/></button>
-              <div className="detail-author"><img src={detailAssets + `avatar-${version.avatar}.png`} alt=""/><strong>{publisher}</strong>
+              <div className="detail-author">{ai ? <PublisherAvatar version={version} user={user}/> : <img src={detailAssets + `avatar-${version.avatar}.png`} alt=""/>}<strong>{publisher}</strong>
                 {ai ? <span className="detail-publisher-tag" title={AI_PUBLISHER_DESCRIPTION}>{AI_PUBLISHER_TAG}</span> : <span>{version.certified ? '认证作者' : '编配作者'}</span>}
               </div>
               <h3><button className="detail-version-open" onClick={open} aria-label={`打开${title}`} title={title}>{title}</button></h3>

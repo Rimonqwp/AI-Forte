@@ -126,6 +126,27 @@ def test_details_are_written_by_the_system_not_the_publisher(client, subtitle, d
     assert version['description'] == details and version['subtitle'] == subtitle
 
 
+def test_publisher_is_shown_by_profile_and_never_by_email(client, content_database):
+    from sqlalchemy import text
+    result = client.post(BASE+'/workbench/publish', headers=ALICE, json=payload()).json()
+
+    def shown():
+        version = next(item for item in client.get(BASE+'/catalog').json()['versions'] if item['id'] == result['arrangement_id'])
+        return version['publisherName'], version.get('publisherPhoto')
+
+    assert shown() == ('小雨', None)
+    with content_database.begin() as db:
+        if db.dialect.name == 'sqlite':
+            db.execute(text('CREATE TABLE account_profiles (uid TEXT PRIMARY KEY, display_name TEXT, photo_url TEXT, email TEXT, created_at TEXT, updated_at TEXT)'))
+        db.execute(text("INSERT INTO account_profiles (uid, display_name, photo_url, email, created_at, updated_at) "
+                        "VALUES ('alice', '小雨的吉他', 'https://img.example/a.png', 'alice@example.com', '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00')"))
+    assert shown() == ('小雨的吉他', 'https://img.example/a.png')
+    with content_database.begin() as db:
+        db.execute(text("UPDATE account_profiles SET display_name='alice@example.com', photo_url='data:image/png;base64,x'"))
+    assert shown() == ('小雨', None)
+    assert 'alice@example.com' not in client.get(BASE+'/catalog').text
+
+
 UPLOAD = 'up'+'0123456789abcdef01'
 JPEG = b'\xff\xd8\xff\xe0'+b'\0'*200+b'\xff\xd9'
 

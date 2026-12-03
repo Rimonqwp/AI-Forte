@@ -13,9 +13,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
+
+from app import relational_schema as relational
 
 from . import content_schema as s
 from .score_identity import VERSION_ID, version_id
@@ -405,6 +407,16 @@ def publisher_name(uid, name):
     return name.strip()[:100] if name and name.strip() not in ('', '音乐同学') else '谱友 ' + sha256(uid.encode()).hexdigest()[:8]
 
 
+def publisher_profiles(db, uids):
+    """The public name and picture of each account that has a profile. Its email stays private."""
+    table = relational.account_profiles
+    if not uids or not inspect(db).has_table(table.name):
+        return {}
+    rows = db.execute(select(table.c.uid, table.c.display_name, table.c.photo_url).where(table.c.uid.in_(uids)))
+    return {row.uid: ('' if '@' in row.display_name else row.display_name.strip(),
+                      row.photo_url if row.photo_url.startswith('https://') else '') for row in rows}
+
+
 def public_versions(db, song_id=None, user=None):
     query = select(s.arrangements, s.scores.c.uid.label('publisher_uid')).outerjoin(s.scores,
         (s.scores.c.song_id == s.arrangements.c.song_id) & (s.scores.c.arrangement_id == s.arrangements.c.id))
@@ -412,12 +424,17 @@ def public_versions(db, song_id=None, user=None):
         query = query.where(s.arrangements.c.song_id == song_id)
     member_uid = user['uid'] if user and user.get('firebase', {}).get('sign_in_provider') != 'anonymous' else None
     versions = []
-    for record in db.execute(query.order_by(s.arrangements.c.song_id, s.arrangements.c.id)).mappings():
+    records = db.execute(query.order_by(s.arrangements.c.song_id, s.arrangements.c.id)).mappings().all()
+    people = publisher_profiles(db, {record['publisher_uid'] for record in records if record['publisher_uid']})
+    for record in records:
         version = dict(record)
         uid = version.pop('publisher_uid')
         version['owned'] = bool(uid and uid == member_uid)
         if uid:
-            version['publisherName'] = publisher_name(uid, version['author'])
+            profile_name, photo = people.get(uid, ('', ''))
+            version['publisherName'] = publisher_name(uid, profile_name or version['author'])
+            if photo:
+                version['publisherPhoto'] = photo
         versions.append(version)
     return versions
 
@@ -633,11 +650,12 @@ def create_router(identity):
         song_id = ('up-' if upload else 'yt-')+body.source.video_id
         arrangement_id = 'ws-'+uuid4().hex[:12]
         created = now()
-        name = publisher_name(user['uid'], user.get('name'))
         meta, source = body.song, body.source
         instrument, kind, sheet, words = KINDS[body.score.format]
         song_tags = [OFFICIAL_AI_TAG, *[tag for tag in meta.tags if tag != OFFICIAL_AI_TAG]][:8]
         with request.app.state.engine.begin() as db:
+            # A sign-in without a name in its token still has the name of its profile.
+            name = publisher_name(user['uid'], user.get('name') or publisher_profiles(db, {user['uid']}).get(user['uid'], ('', ''))[0])
             if upload and db.scalar(select(s.songs.c.id).where(s.songs.c.id == song_id)) is None:
                 wanted = (normalize(meta.title), normalize(meta.artist))
                 song_id = next((row.id for row in db.execute(select(s.songs.c.id, s.songs.c.title, s.songs.c.artist))

@@ -5,6 +5,7 @@ import { useScoreHistory } from './score-history.js';
 import { useCatalog } from './useCatalog.js';
 import { tr, useLanguage } from './language.js';
 import { RecentBrowsing } from './RecentBrowsing.jsx';
+import { publisherLabel } from './account-name.js';
 import { buildMyScores } from './my-scores.js';
 import { remoteCoverFallback, songCover } from './song-cover.js';
 import { workbenchFile } from './workbench-api.js';
@@ -27,7 +28,7 @@ export function SettingsLibrary({ section, user, workbenchJobs = [], onClose }) 
     : section === 'recent' ? recent.map(item => ({ ...lookup(item.songId), viewedAt: item.viewedAt })).filter(item => item.song)
       : (myScores[scoreTab] || myScores.all);
   const needle = query.trim().toLocaleLowerCase();
-  const visible = entries.filter(({ song, version, isCreated, published }) => `${song.title} ${song.artist} ${version?.instrument || ''} ${version?.author || ''} ${version?.subtitle || ''} ${isCreated ? '我的制作 ' + (published ? '已发布' : '未发布') : ''}`.toLocaleLowerCase().includes(needle));
+  const visible = entries.filter(({ song, version, isCreated, published }) => `${song.title} ${song.artist} ${version?.instrument || ''} ${version ? publisherLabel(version, user) : ''} ${version?.subtitle || ''} ${isCreated ? '我的制作 ' + (published ? '已发布' : '未发布') : ''}`.toLocaleLowerCase().includes(needle));
   const open = entry => {
     const { song, version, workbench } = entry;
     onClose();
@@ -70,7 +71,7 @@ export function SettingsLibrary({ section, user, workbenchJobs = [], onClose }) 
           </span>
           <span className="settings-score-copy">
             <strong>{song.title}</strong>
-            <small>{version ? `${song.artist} · ${tr(version.instrument)} · ${version.author}` : song.artist}</small>
+            <small>{version ? `${song.artist} · ${tr(version.instrument)} · ${publisherLabel(version, user)}` : song.artist}</small>
             {version && <small className="settings-score-subtitle">{version.subtitle}</small>}
           </span>
         </button>

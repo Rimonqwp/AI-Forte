@@ -178,3 +178,9 @@
   background: #211913bf;
   color: white;
 }
+
+/* The publisher's own picture; an email badge stands in when the account has none. */
+.detail-author>.detail-publisher-avatar{display:inline-grid;width:30px;height:30px;padding:0;border-radius:50%;flex-shrink:0}
+.detail-author>.detail-publisher-avatar.is-email{background:#f6e1d3;color:#b85a40}
+.detail-list-byline .detail-publisher-avatar{width:18px;height:18px;flex:none}
+@media(max-width:760px){.detail-author>.detail-publisher-avatar{width:23px;height:23px}}

@@ -1,6 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import { initializeAuth, browserPopupRedirectResolver, browserLocalPersistence, browserSessionPersistence, indexedDBLocalPersistence, setPersistence, signInAnonymously, GoogleAuthProvider, GithubAuthProvider, OAuthProvider, linkWithPopup, signInWithPopup, signInWithCredential, signOut, RecaptchaVerifier, linkWithPhoneNumber, sendEmailVerification, verifyBeforeUpdateEmail, reload, reauthenticateWithPopup, EmailAuthProvider, linkWithCredential, reauthenticateWithCredential, updatePassword, unlink, validatePassword, sendPasswordResetEmail, signInWithEmailAndPassword } from 'firebase/auth';
 import { createBindingService, normalizeEmail } from './account-bindings-service.js';
+import { publicAccountName } from './account-name.js';
 import { stateClient } from './sql-state-client.js';
 import { mergeAccountValue } from './account-data.js';
 import { authenticateProvider, authenticatePassword, registerPasswordAccount } from './account-auth-flow.js';
@@ -111,7 +112,7 @@ export async function resumeAccountData(user) {
 export async function saveAccountProfile(user) {
   if (user.isAnonymous) return;
   await accountRequest(user, '/profile', {
-    method: 'PUT', body: JSON.stringify({ displayName: (user.displayName || '').slice(0, 100), photoURL: user.photoURL || '' }),
+    method: 'PUT', body: JSON.stringify({ displayName: publicAccountName(user).slice(0, 100), photoURL: user.photoURL || user.providerData?.find(item => item?.photoURL)?.photoURL || '' }),
   });
 }
 
