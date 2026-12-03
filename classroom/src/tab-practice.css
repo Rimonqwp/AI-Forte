@@ -9,8 +9,8 @@
 .practice-settings-btn { padding: 6px 12px; gap: 6px; }
 .practice-settings-btn > svg { color: var(--practice-accent); }
 .practice-settings-btn.active { border-color: var(--practice-accent); box-shadow: 0 0 0 3px #ffbca32b; }
-.practice-popover.practice-settings-popover { width: 288px; max-height: calc(100vh - 24px); overflow-y: auto; }
-.practice-settings-panel { display: flex; flex-direction: column; gap: 8px; padding: 4px; }
+.practice-popover.practice-settings-popover { width: 288px; overflow: hidden; }
+.practice-settings-panel { display: flex; flex-direction: column; gap: 8px; padding: 4px; max-height: calc(100vh - 40px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: #e4c1ac transparent; }
 .practice-settings-group { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border-radius: 12px; background: #fff4e8; }
 .practice-settings-label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--popup-ink); white-space: nowrap; flex-shrink: 0; }
 .practice-settings-label > svg { color: var(--popup-accent); }
@@ -24,7 +24,20 @@
 .practice-settings-key-trigger small { font-size: 10px; color: #a3816b; }
 .practice-settings-key-trigger svg { color: var(--popup-accent); transition: transform .15s ease; }
 .practice-settings-key-trigger.is-open { border-color: var(--popup-accent); }
-.practice-popover.practice-settings-key-submenu { width: 216px; max-height: min(340px, calc(100vh - 24px)); overflow-y: auto; scrollbar-width: thin; }
+.practice-popover.practice-settings-key-submenu { width: 220px; overflow: hidden; }
+.practice-settings-key-list { display: flex; flex-direction: column; gap: 3px; max-height: min(296px, calc(100vh - 76px)); overflow-y: auto; padding-right: 4px; scrollbar-width: thin; scrollbar-color: #e4c1ac transparent; }
+.practice-settings-key-list::-webkit-scrollbar,
+.practice-settings-panel::-webkit-scrollbar { width: 5px; }
+.practice-settings-key-list::-webkit-scrollbar-track,
+.practice-settings-panel::-webkit-scrollbar-track { background: transparent; }
+.practice-settings-key-list::-webkit-scrollbar-thumb,
+.practice-settings-panel::-webkit-scrollbar-thumb { background: #e4c1ac; border-radius: 999px; }
+.practice-settings-key-list::-webkit-scrollbar-thumb:hover,
+.practice-settings-panel::-webkit-scrollbar-thumb:hover { background: #d5a58a; }
+.practice-popover-dark .practice-settings-key-list,
+.practice-popover-dark .practice-settings-panel { scrollbar-color: #6b5447 transparent; }
+.practice-popover-dark .practice-settings-key-list::-webkit-scrollbar-thumb,
+.practice-popover-dark .practice-settings-panel::-webkit-scrollbar-thumb { background: #6b5447; }
 .practice-popover .practice-key-option { min-height: 44px; padding: 6px 9px; border-radius: 9px; }
 .practice-settings-row,
 .practice-settings-switch-row { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 10px; border-radius: 10px; }

@@ -150,14 +150,16 @@ export function PracticeSettings({
             {open&&keyMenuOpen&&createPortal(
               <div ref={keyMenuRef} data-practice-submenu="true" className={`practice-popover practice-settings-key-submenu ${dark?'practice-popover-dark':''}`.trim()} role="menu" aria-label="选择调式" style={{...keyPlacement,visibility:keyPlacement?'visible':'hidden'}}>
                 <p className="practice-popover-title">转调</p>
-                {sortedKeys.map(option=>{
-                  const active=option.offset===selectedKey?.offset;
-                  const desc=`${option.offset===0?'谱面原调 · ':''}${option.capo===0?'不使用变调夹':`变调夹 ${option.capo} 品`}`;
-                  return <button key={option.offset} type="button" role="menuitemradio" aria-checked={active} className={`practice-menu-option practice-key-option${active?' is-active':''}`} onClick={()=>{onKeyChange(option);setKeyMenuOpen(false);keyTrigger.current?.focus();}}>
-                    <span><strong>{option.key} 调</strong><small>{desc}</small></span>
-                    {active&&<Check size={16}/>}
-                  </button>;
-                })}
+                <div className="practice-settings-key-list">
+                  {sortedKeys.map(option=>{
+                    const active=option.offset===selectedKey?.offset;
+                    const desc=`${option.offset===0?'谱面原调 · ':''}${option.capo===0?'不使用变调夹':`变调夹 ${option.capo} 品`}`;
+                    return <button key={option.offset} type="button" role="menuitemradio" aria-checked={active} className={`practice-menu-option practice-key-option${active?' is-active':''}`} onClick={()=>{onKeyChange(option);setKeyMenuOpen(false);keyTrigger.current?.focus();}}>
+                      <span><strong>{option.key} 调</strong><small>{desc}</small></span>
+                      {active&&<Check size={16}/>}
+                    </button>;
+                  })}
+                </div>
               </div>,
               document.body
             )}
