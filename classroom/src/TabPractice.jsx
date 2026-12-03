@@ -35,6 +35,11 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
   const [mode, setMode] = useState('跟弹练习');
   const [metro, setMetro] = useState(false);
   const [bpm, setBpm] = useState(96);
+  const [muteAll, setMuteAll] = useState(false);
+  const [instrumentVolume, setInstrumentVolume] = useState(100);
+  const [instrumentMuted, setInstrumentMuted] = useState(false);
+  const [metroVolume, setMetroVolume] = useState(70);
+  const [metroMuted, setMetroMuted] = useState(false);
   const [notice, setNotice] = useState('');
   const [playback, setPlayback] = useState({playing: false, loading: false, pending: false, elapsed: 0, duration: 0, rate: 1, rangeLabel: ''});
   const [favorites, setFavorites] = useCloudState('practice-favorites', [], 'classroom.practice.saved');
@@ -68,14 +73,19 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
     }
   }, [score, cloudProgress]);
 
+  const metroGainRef = useRef(0.056);
+  metroGainRef.current = muteAll || metroMuted || metroVolume <= 0 ? 0 : 0.08 * (metroVolume / 100);
+
   useEffect(() => {
     if (!metro || !metroContext.current) return undefined;
     const ctx = metroContext.current;
     let beat = 0;
     const tick = () => {
+      const peak = metroGainRef.current;
+      if (peak <= 0.001) { beat++; return; }
       const osc = ctx.createOscillator(), gain = ctx.createGain();
       osc.frequency.value = beat++ % 4 === 0 ? 1200 : 850;
-      gain.gain.setValueAtTime(.04, ctx.currentTime);
+      gain.gain.setValueAtTime(peak, ctx.currentTime);
       gain.gain.exponentialRampToValueAtTime(.001, ctx.currentTime + .05);
       osc.connect(gain); gain.connect(ctx.destination);
       osc.onended = () => { osc.disconnect(); gain.disconnect(); };
@@ -105,6 +115,7 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
   };
   const handlePlaybackState = useCallback(state => setPlayback(state), []);
   const speedLabel = `${playback.rate.toFixed(playback.rate % 1 ? 2 : 1)}x`;
+  const effectiveInstrumentVolume = muteAll || instrumentMuted ? 0 : instrumentVolume;
 
   return <section {...motion} className={`score-practice practice-embedded tab-practice ${dark ? 'practice-dark' : ''}`} data-theme={dark ? 'dark' : undefined} role="region" aria-label={`${song.title}${notation}练习`} tabIndex={-1} ref={dialogRef}>
     <header className="practice-heading">
@@ -134,25 +145,27 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
           else dialogRef.current.requestFullscreen?.().catch(() => tell('当前浏览器暂不支持全屏。'));
         }}><ArrowsOut size={16}/></button>
       </div>
-      <div className="practice-paper-title">
-        <h2>{song.title}</h2>
-        <p>{song.artist}</p>
+      <div className="tab-practice-zoom-body" style={zoom !== 100 ? {zoom: zoom / 100} : undefined}>
+        <div className="practice-paper-title">
+          <h2>{song.title}</h2>
+          <p>{song.artist}</p>
+        </div>
+        <div className="practice-sheet-meta">
+          <span>
+            <MusicNote size={14} weight="fill"/> = {Math.round(score?.body?.bpm || bpm)}
+            {tab && <> · {piano ? MODE_LABEL[tab.mode] : `变调夹 ${tab.capo} 品`} · {tab.bars} 小节</>}
+          </span>
+          <span>
+            转译发布：{publisher}
+            <br/>
+            版本：{archiveVersionTitle(song, version)}
+          </span>
+        </div>
+        {error && <p className="tab-practice-error" role="alert"><Warning size={18}/>{error}</p>}
+        {!score && !error && <p role="status" className="tab-practice-loading">正在加载{notation}…</p>}
+        {tab && piano && <PianoSheet score={tab} title={song.title} artist={song.artist} hideToolbar autoScroll={auto} followHighlight={mode === '跟弹练习'} volume={effectiveInstrumentVolume} controlRef={tabControl} onPlaybackState={handlePlaybackState}/>}
+        {tab && !piano && <TabSheet tab={tab} title={song.title} hideToolbar autoScroll={auto} followHighlight={mode === '跟弹练习'} volume={effectiveInstrumentVolume} controlRef={tabControl} onPlaybackState={handlePlaybackState}/>}
       </div>
-      <div className="practice-sheet-meta">
-        <span>
-          <MusicNote size={14} weight="fill"/> = {Math.round(score?.body?.bpm || bpm)}
-          {tab && <> · {piano ? MODE_LABEL[tab.mode] : `变调夹 ${tab.capo} 品`} · {tab.bars} 小节</>}
-        </span>
-        <span>
-          转译发布：{publisher}
-          <br/>
-          版本：{archiveVersionTitle(song, version)}
-        </span>
-      </div>
-      {error && <p className="tab-practice-error" role="alert"><Warning size={18}/>{error}</p>}
-      {!score && !error && <p role="status" className="tab-practice-loading">正在加载{notation}…</p>}
-      {tab && piano && <PianoSheet score={tab} title={song.title} artist={song.artist} hideToolbar autoScroll={auto} followHighlight={mode === '跟弹练习'} zoom={zoom} controlRef={tabControl} onPlaybackState={handlePlaybackState}/>}
-      {tab && !piano && <TabSheet tab={tab} title={song.title} hideToolbar autoScroll={auto} followHighlight={mode === '跟弹练习'} zoom={zoom} controlRef={tabControl} onPlaybackState={handlePlaybackState}/>}
     </main>
     <footer className="practice-player">
       <button className="practice-play" aria-label={playback.playing ? '暂停播放' : '开始播放'} disabled={!score || playback.pending} onClick={() => tabControl.current?.togglePlayback()}>
@@ -208,6 +221,16 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
         onAutoChange={setAuto}
         dark={dark}
         onDarkChange={setDark}
+        muteAll={muteAll}
+        onMuteAllChange={setMuteAll}
+        instrumentVolume={instrumentVolume}
+        onInstrumentVolumeChange={value => { setInstrumentVolume(value); if (value > 0 && instrumentMuted) setInstrumentMuted(false); }}
+        instrumentMuted={instrumentMuted}
+        onInstrumentMuteToggle={() => setInstrumentMuted(value => !value)}
+        metroVolume={metroVolume}
+        onMetroVolumeChange={value => { setMetroVolume(value); if (value > 0 && metroMuted) setMetroMuted(false); }}
+        metroMuted={metroMuted}
+        onMetroMuteToggle={() => setMetroMuted(value => !value)}
         onPrint={() => { if (!piano) window.print(); else if (tab && !printPiano(tab, song.title, song.artist)) tell('浏览器拦截了打印窗口，请允许弹出窗口后重试。'); }}
         openControl={openControl}
         setOpenControl={setOpenControl}

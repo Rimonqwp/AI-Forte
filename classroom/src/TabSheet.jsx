@@ -88,7 +88,7 @@ const rowTops = pane => {
   return rows.map(row => ({row, top: row.offsetTop - first, height: row.offsetHeight}));
 };
 
-export function TabSheet({tab: score, marks, audioUrl, title, jobId, initialListening = {}, onListeningChange, editor, visibleRows, hideToolbar = false, autoScroll = true, followHighlight = true, zoom = 100, controlRef, onPlaybackState}) {
+export function TabSheet({tab: score, marks, audioUrl, title, jobId, initialListening = {}, onListeningChange, editor, visibleRows, hideToolbar = false, autoScroll = true, followHighlight = true, zoom = 100, volume = 100, controlRef, onPlaybackState}) {
   const host = useRef(null);
   const perRow = useBarsPerRow(host);
   const [playing, setPlaying] = useState(false);
@@ -237,12 +237,18 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, initialList
     setPlaying(false);
   };
   useEffect(() => () => { stop(); context.current?.close(); }, []);
+  const masterGainRef = useRef(0.8);
+  masterGainRef.current = Math.max(0, Math.min(1, volume / 100)) * 0.8;
+  useEffect(() => {
+    if (!master.current || !context.current) return;
+    master.current.gain.setValueAtTime(masterGainRef.current, context.current.currentTime);
+  }, [volume]);
   useEffect(() => { stop(); setCursor(null); setPlayError(''); }, [rate, source, tab, audioUrl]);
 
   const ensureMaster = ctx => {
     master.current ||= (() => {
       const node = ctx.createGain(), limiter = ctx.createDynamicsCompressor();
-      node.gain.value = 0.8;
+      node.gain.value = masterGainRef.current;
       limiter.threshold.value = -10; limiter.knee.value = 12; limiter.ratio.value = 6;
       limiter.attack.value = 0.003; limiter.release.value = 0.15;
       node.connect(limiter); limiter.connect(ctx.destination);
@@ -262,7 +268,7 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, initialList
       if (playback.current) return;
       const output = ensureMaster(ctx);
       output.gain.cancelScheduledValues(ctx.currentTime);
-      output.gain.setValueAtTime(0.8, ctx.currentTime);
+      output.gain.setValueAtTime(masterGainRef.current, ctx.currentTime);
       const one = {...note, step: 0, steps: Math.max(4, note.steps || 4), strum: undefined};
       const clock = {time: s => s * tab.step_seconds, step: t => t / tab.step_seconds};
       createGuitarPlayer(ctx, output, bank, {...tab, events: [one]}, clock).schedule(0, one.steps, ctx.currentTime + 0.03, 0, 1);
@@ -297,12 +303,12 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, initialList
       if (bank) {
         run.guitar = createGuitarPlayer(ctx, master.current, bank, tab, timing);
         // A string or slide may ring beyond the last selected bar. Cut its output on the audio clock.
-        const volume = master.current.gain;
-        volume.cancelScheduledValues(ctx.currentTime);
-        volume.setValueAtTime(0.8, ctx.currentTime);
+        const volumeNode = master.current.gain;
+        volumeNode.cancelScheduledValues(ctx.currentTime);
+        volumeNode.setValueAtTime(masterGainRef.current, ctx.currentTime);
         if (last !== null) {
-          volume.setValueAtTime(0.8, Math.max(startAt, endAt - 0.008));
-          volume.linearRampToValueAtTime(0, endAt);
+          volumeNode.setValueAtTime(masterGainRef.current, Math.max(startAt, endAt - 0.008));
+          volumeNode.linearRampToValueAtTime(0, endAt);
         }
         // Schedule in two-second windows so long songs do not create thousands of nodes at once.
         let scheduled = fromStep;
@@ -316,8 +322,8 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, initialList
         ahead();
         run.scheduler = setInterval(ahead, 400);
         run.extendGuitar = () => {
-          volume.cancelScheduledValues(ctx.currentTime);
-          volume.setValueAtTime(0.8, ctx.currentTime);
+          volumeNode.cancelScheduledValues(ctx.currentTime);
+          volumeNode.setValueAtTime(masterGainRef.current, ctx.currentTime);
           ahead();
         };
       }

@@ -1,4 +1,5 @@
 .tab-practice-paper { margin-top: 4px; padding-left: clamp(16px, 3vw, 36px); padding-right: clamp(16px, 3vw, 36px); }
+.tab-practice-zoom-body { display: flex; flex-direction: column; flex: 1; min-height: 0; }
 .tab-practice .practice-paper-title h2 { letter-spacing: 2px; text-indent: 2px; }
 .tab-practice .tab-sheet { display: flex; flex-direction: column; flex: 1; min-height: 0; margin-top: 10px; }
 .tab-practice .tab-legend { flex-shrink: 0; margin-bottom: 10px; }
@@ -34,6 +35,18 @@
 .practice-settings-switch-row { border: 1px solid transparent; }
 .practice-settings-switch-row .practice-settings-label svg { color: #9b59e6; }
 .practice-popover .practice-settings-print { justify-content: center; width: 100%; margin-top: 2px; background: #ffeadc; color: #af573f; border: 1px solid #f4d3c0; font-weight: 600; }
+.practice-tracks-group { gap: 8px; }
+.practice-tracks-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.practice-popover .practice-tracks-mute-all { display: inline-flex; align-items: center; gap: 6px; padding: 2px 4px; font-size: 11px; color: #8c6652; border-radius: 10px; }
+.practice-track-row { display: grid; grid-template-columns: 42px minmax(0, 1fr) auto; align-items: center; gap: 8px; }
+.practice-track-name { font-size: 12px; color: var(--popup-ink); white-space: nowrap; }
+.practice-track-slider { appearance: none; width: 100%; height: 5px; border: 0; border-radius: 8px; background: #ebd2c2; accent-color: var(--popup-accent); cursor: pointer; }
+.practice-track-slider::-webkit-slider-thumb { appearance: none; width: 14px; height: 14px; border: 2px solid var(--popup-paper); border-radius: 50%; background: var(--popup-accent); box-shadow: 0 1px 3px #754c3e33; }
+.practice-track-slider::-moz-range-thumb { width: 12px; height: 12px; border: 2px solid var(--popup-paper); border-radius: 50%; background: var(--popup-accent); }
+.practice-popover .practice-track-mute-btn { padding: 4px; border-radius: 8px; color: var(--popup-ink); }
+.practice-popover .practice-track-mute-btn[aria-pressed=true] { color: #b79482; }
+.practice-popover-dark .practice-tracks-mute-all { color: #c6a58a; }
+.practice-popover-dark .practice-track-slider { background: #5a493e; }
 .practice-popover-dark .practice-settings-group { background: #2c2722; }
 .practice-popover-dark .practice-settings-label small { color: #c6a58a; }
 .practice-popover-dark .practice-settings-pills button,

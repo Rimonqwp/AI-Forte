@@ -1,7 +1,7 @@
 import { useMotionPresence, useMotionSurface } from './Motion.jsx';
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
-import {CaretDown, Check, GameController, Gear, Metronome, Minus, Moon, MusicNote, PianoKeys, Play, Plus, Printer, Stop, Sun} from '@phosphor-icons/react';
+import {CaretDown, Check, GameController, Gear, Metronome, Minus, Moon, MusicNote, PianoKeys, Play, Plus, Printer, SpeakerHigh, SpeakerSlash, Stop, Sun} from '@phosphor-icons/react';
 
 function Popover({anchor,open,onClose,onBeforeEscape,dark,side='bottom',label,children,menu=false,className=''}) {
   const presence=useMotionPresence(open);
@@ -77,6 +77,11 @@ export function PracticeSettings({
   zoom, onZoomChange,
   auto, onAutoChange,
   dark, onDarkChange,
+  muteAll, onMuteAllChange,
+  instrumentVolume, onInstrumentVolumeChange,
+  instrumentMuted, onInstrumentMuteToggle,
+  metroVolume, onMetroVolumeChange,
+  metroMuted, onMetroMuteToggle,
   onPrint,
   openControl, setOpenControl,
 }) {
@@ -135,6 +140,29 @@ export function PracticeSettings({
             )}
           </div>
         )}
+        <div className="practice-settings-group practice-tracks-group">
+          <div className="practice-tracks-head">
+            <span className="practice-settings-label"><SpeakerHigh size={15}/>音轨</span>
+            <button type="button" className="practice-tracks-mute-all" role="switch" aria-checked={muteAll} onClick={()=>onMuteAllChange(!muteAll)}>
+              <span>全部静音</span>
+              <span className={`practice-switch ${muteAll?'on':''}`}/>
+            </button>
+          </div>
+          <div className="practice-track-row">
+            <span className="practice-track-name">{piano?'钢琴':'吉他'}</span>
+            <input type="range" className="practice-track-slider" aria-label={piano?'钢琴音量':'吉他音量'} min="0" max="100" step="1" value={muteAll||instrumentMuted?0:instrumentVolume} onChange={event=>onInstrumentVolumeChange(Number(event.target.value))}/>
+            <button type="button" className="practice-track-mute-btn" aria-label={muteAll||instrumentMuted?`取消静音${piano?'钢琴':'吉他'}`:`静音${piano?'钢琴':'吉他'}`} aria-pressed={muteAll||instrumentMuted} onClick={onInstrumentMuteToggle}>
+              {muteAll||instrumentMuted||instrumentVolume===0?<SpeakerSlash size={17}/>:<SpeakerHigh size={17}/>}
+            </button>
+          </div>
+          <div className="practice-track-row">
+            <span className="practice-track-name">节拍器</span>
+            <input type="range" className="practice-track-slider" aria-label="节拍器音量" min="0" max="100" step="1" value={muteAll||metroMuted?0:metroVolume} onChange={event=>onMetroVolumeChange(Number(event.target.value))}/>
+            <button type="button" className="practice-track-mute-btn" aria-label={muteAll||metroMuted?'取消静音节拍器':'静音节拍器'} aria-pressed={muteAll||metroMuted} onClick={onMetroMuteToggle}>
+              {muteAll||metroMuted||metroVolume===0?<SpeakerSlash size={17}/>:<SpeakerHigh size={17}/>}
+            </button>
+          </div>
+        </div>
         <div className="practice-settings-row">
           <span className="practice-settings-label">谱面缩放</span>
           <div className="practice-settings-zoom">
