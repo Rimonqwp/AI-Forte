@@ -27,7 +27,7 @@ export function hotSongs(songs) {
 export const hotSearches = songs => hotSongs(songs).map(song => song.title);
 
 // 新上架 lasts this long after publishing, then goes away by itself.
-export const NEW_DAYS = 14;
+export const NEW_DAYS = 3;
 export const isNewlyPublished = (createdAt, now = Date.now()) => {
   const published = Date.parse(createdAt || '');
   return !Number.isNaN(published) && now - published < NEW_DAYS * 24 * 60 * 60 * 1000;
