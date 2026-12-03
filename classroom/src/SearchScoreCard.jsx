@@ -1,5 +1,8 @@
 import React from 'react';
-import { Fire, Guitar, Heart, PianoKeys, Play, Star } from '@phosphor-icons/react';
+import { Guitar, Heart, PianoKeys, Play } from '@phosphor-icons/react';
+import { ScoreBadge } from './ScoreBadge.jsx';
+import { songBadge } from './home-scores.js';
+import { useCatalog } from './useCatalog.js';
 import './search-score-card.css';
 import { formatPracticeTotal, songPracticeStats } from './song-practice-stats.js';
 import { remoteCoverFallback, songCover } from './song-cover.js';
@@ -9,8 +12,7 @@ const assets = import.meta.env.BASE_URL + 'assets/';
 
 export function SearchScoreCard({song,saved,onSave,onOpen}) {
   const practice=()=>onOpen({type:'practice',song});
-  const color=song.color||(song.badge==='热门'?'coral':'purple');
-  const BadgeIcon=color==='purple'?Star:Fire;
+  const badge=songBadge(song,useCatalog().songs);
   const Instrument=song.instrument==='钢琴'?PianoKeys:Guitar;
   const metrics=useScoreMetrics(song.id);
   const practiceStats=songPracticeStats(withScoreMetrics(metrics, song));
@@ -20,7 +22,7 @@ export function SearchScoreCard({song,saved,onSave,onOpen}) {
     <div className="score-paper-surface" style={{maskImage:`url(${assets}score-library/paper-texture.png),url(${assets}score-card/paper-edge-visible.png)`}}>
     <button className="score-cover" onClick={practice} aria-label={`开始练习${song.title}`}>
       <img src={songCover(song)} loading="lazy" decoding="async" onError={event=>{if(remoteCoverFallback(event))return;if(!event.currentTarget.dataset.fallback){event.currentTarget.dataset.fallback='true';event.currentTarget.src=assets+`score-library/cover-${song.id}.png`;}}} alt={`${song.title}的插画与乐谱`}/>
-      {song.badge&&<span className={`score-badge ${color}`}><BadgeIcon size={12} weight="fill" aria-hidden="true"/>{song.badge}</span>}
+      <ScoreBadge badge={badge}/>
     </button>
     <div className="score-info">
       <div className="score-title"><h3>{song.title}</h3><button className={`save-button ${saved.includes(song.id)?'is-saved':''}`} aria-label={`${saved.includes(song.id)?'取消收藏':'收藏'}${song.title}`} aria-pressed={saved.includes(song.id)} onClick={()=>onSave(song.id)}><Heart size={18} weight={saved.includes(song.id)?'fill':'regular'}/></button></div>

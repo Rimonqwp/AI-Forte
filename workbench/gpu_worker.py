@@ -16,6 +16,7 @@ as WORKBENCH_GPU_URL and WORKBENCH_GPU_TOKEN.
 
 Every job keeps its audio and results in <worker home>/jobs/<id>/.
 """
+import importlib.util
 import json
 import os
 import platform
@@ -38,7 +39,7 @@ HOME = Path(os.environ.get('GPU_WORKER_HOME') or Path(os.environ.get('LOCALAPPDA
 SOURCE_WEIGHTS = Path(os.environ.get('MUSCRIPTOR_WEIGHTS', ROOT/'models'/'muscriptor-large'/'model.safetensors'))
 WEIGHTS = HOME/'models'/'muscriptor-large.safetensors'
 ANNOUNCE = Path(os.environ.get('GPU_WORKER_ANNOUNCE', ROOT/'.runtime'/'gpu-worker.json'))
-FILES = ('notes.json', 'muscriptor.mid', 'log.txt')
+FILES = ('notes.json', 'muscriptor.mid', 'dettato.mid', 'log.txt')
 MAX_UPLOAD = 400 << 20
 VERSION = 1
 
@@ -159,9 +160,9 @@ class Worker:
         with self.lock:
             return dict(self.jobs[job_id])
 
-    def create(self, label=''):
+    def create(self, label='', transcriber='muscriptor-large'):
         job_id = uuid.uuid4().hex[:12]
-        job = {'id': job_id, 'state': 'uploading', 'label': label[:120], 'created_at': time.time(), 'stage': '',
+        job = {'id': job_id, 'state': 'uploading', 'transcriber': transcriber, 'label': label[:120], 'created_at': time.time(), 'stage': '',
                'completed': 0, 'total': 0, 'load_seconds': None, 'started_at': None, 'finished_at': None,
                'notes': None, 'error': None, 'cancelled': False}
         self.folder(job_id).mkdir(parents=True)
@@ -202,8 +203,11 @@ class Worker:
         self.current = job_id
         self.update(job_id, state='running', stage='loading', started_at=time.time())
         env = dict(os.environ, PYTHONPATH=os.pathsep.join(filter(None, [str(ROOT), os.environ.get('PYTHONPATH')])))
+        command = [*self.command, str(self.weights)]
+        if self.get(job_id)['transcriber'] == 'dettato':
+            command = [sys.executable, '-m', 'workbench.dettato_runner']
         with (folder/'log.txt').open('w', encoding='utf-8') as log:
-            process = subprocess.Popen([*self.command, str(self.weights), str(folder/'song.wav'), str(folder)], cwd=str(ROOT), env=env,
+            process = subprocess.Popen([*command, str(folder/'song.wav'), str(folder)], cwd=str(ROOT), env=env,
                                        stdout=subprocess.PIPE, stderr=log, text=True, bufsize=1)
             self.process = process
             for line in process.stdout:
@@ -229,6 +233,9 @@ class Worker:
 
 def create_app(worker, secret, device):
     app = FastAPI(title='谱芽岛 GPU 转录服务')
+    transcribers = ['muscriptor-large']
+    if importlib.util.find_spec('dettato'):
+        transcribers.append('dettato')
 
     def authorised(authorization: str = Header(default='')):
         scheme, _, value = authorization.partition(' ')
@@ -244,11 +251,14 @@ def create_app(worker, secret, device):
     @app.get('/health', dependencies=[Depends(authorised)])
     def health():
         return {'ok': True, 'version': VERSION, 'device': device, 'host': platform.node(), 'weights': worker.weights.exists(),
-                'busy': worker.current is not None, 'waiting': worker.waiting(), 'model': 'muscriptor-large'}
+                'busy': worker.current is not None, 'waiting': worker.waiting(), 'model': 'muscriptor-large',
+                'transcribers': transcribers}
 
     @app.post('/jobs', status_code=201, dependencies=[Depends(authorised)])
-    async def create(request: Request, x_job_label: str = Header(default='')):
-        job_id = worker.create(x_job_label)
+    async def create(request: Request, x_job_label: str = Header(default=''), x_transcriber: str = Header(default='muscriptor-large')):
+        if x_transcriber not in transcribers:
+            raise HTTPException(422, '这台设备未安装所选转录模型。')
+        job_id = worker.create(x_job_label, x_transcriber)
         path = worker.folder(job_id)/'song.wav'
         size = 0
         try:

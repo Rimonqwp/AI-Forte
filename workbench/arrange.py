@@ -10,6 +10,7 @@ independent playability check.
 import collections
 import copy
 import itertools
+from bisect import bisect_right
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -776,9 +777,11 @@ def add_legato(placed, blocked):
             continue
         if any(e['step'] == b['step'] and e is not b for e in placed):
             continue
-        held = [e for e in placed if e is not a and e is not b and e['step'] < b['step'] < e['step']+e['steps'] and e['fret'] > 0 and e['tech'] != 'harmonic']
-        if a['fret'] and b['fret'] and use_slide and all(e['role'] != 'melody' for e in held):
-            for e in held: e['steps'] = b['step']-e['step']
+        other_fret_held = any(e['step'] < b['step'] < e['step'] + e['steps']
+                              and e['fret'] > 0 and e['tech'] != 'harmonic' for e in placed)
+        # A slide needs the fretting hand free. Keep already sounding voices
+        # and use a hammer-on or pull-off when a finger is still holding them.
+        if a['fret'] and b['fret'] and use_slide and not other_fret_held:
             b['tech'] = 'slide'
         elif delta > 0:
             b['tech'] = 'hammer'
@@ -994,14 +997,14 @@ def checked(placed, capo, bars, chords, g, title):
     return data, text, problems, fingering
 
 
-def arrange_rules(notes, analysis, title, log=print):
+def arrange_rules(notes, analysis, title, log=print, *, chord_estimator=None):
     """Rule-based draft with every technique the rules can place; returns everything later steps need."""
     notes = [n for n in notes if n['end'] > n['start']]
     g = Grid(analysis['bpm'], analysis['t0'], {k: tuple(v) for k, v in analysis['chords'].items()}, analysis['tonic_chord'],
              tuple(analysis.get('beats', ())))
     melody, played, melody_info = build_melody(notes, g)
     bars = (max(m['end'] for m in melody+played)+15)//16+1
-    chords = estimate_chords(notes, bars, g)
+    chords = (chord_estimator or estimate_chords)(notes, bars, g)
     results = []
     for capo in range(0, 6):
         events = build_events(melody, played, chords, capo, notes, g)
@@ -1096,6 +1099,26 @@ def embellishment_candidates(placed, g):
     return found
 
 
+def remove_ornaments(placed, drop):
+    """Recover the original note tails in gaps left by discarded ornaments."""
+    if not drop:
+        return placed
+    removed_steps = {placed[i]['step'] for i in drop}
+    kept = [e for i, e in enumerate(placed) if i not in drop]
+    attacks = sorted({e['step'] for e in kept})
+    vacated = removed_steps.difference(attacks)
+    for e in kept:
+        release = e['step'] + e['steps']
+        if release not in vacated or release >= e['end']:
+            continue
+        # Up to the next surviving attack, the hand can keep exactly the shape
+        # it already held. The source release still bounds intentional rests.
+        following = bisect_right(attacks, release)
+        end = min(e['end'], attacks[following]) if following < len(attacks) else e['end']
+        e['steps'] = end - e['step']
+    return kept
+
+
 def apply_selection(state, chosen_ids, title, log=print):
     """Drop the candidates not chosen; re-check and restore nearby candidates until the tab is playable."""
     g, capo, bars, chords = state['grid'], state['capo'], state['bars'], state['chords']
@@ -1121,7 +1144,7 @@ def apply_selection(state, chosen_ids, title, log=print):
                     e['tech'] = None
                 elif c['kind'] == 'vibrato':
                     e['vibrato'] = False
-        placed = [e for i, e in enumerate(placed) if i not in drop]
+        placed = remove_ornaments(placed, drop)
         mark_strums(placed)
         data, text, problems, fingering = checked(placed, capo, bars, chords, g, title)
         if not problems:

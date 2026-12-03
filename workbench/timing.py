@@ -84,7 +84,7 @@ def prepare_features(audio, cache_root):
     vocal_audio = folder/'vocals.wav'
     # Both models can reach the same audio evidence at once, including after a restart.
     with FileLock(folder/'prepare.lock'):
-        if not all(path.exists() for path in paths.values()):
+        if not vocal_audio.is_file() or not all(path.exists() for path in paths.values()):
             _write_features(audio, paths, vocal_audio)
     result = {name: load_features(paths[name]) for name in ('vocals', 'accompaniment')}
     with np.load(paths['vocals_f0']) as data:
@@ -108,7 +108,9 @@ def _write_features(audio, paths, vocal_audio):
         with partial.open('wb') as handle:
             np.savez_compressed(handle, **features)
         partial.replace(paths[name])
-    sf.write(str(vocal_audio), waves['vocals'].cpu().numpy().T, separator.samplerate, subtype='FLOAT')
+    partial = vocal_audio.with_suffix('.part.wav')
+    sf.write(str(partial), waves['vocals'].cpu().numpy().T, separator.samplerate, subtype='FLOAT')
+    partial.replace(vocal_audio)
 
 
 def attack_proposal(note, features, max_shift=.18):
@@ -207,7 +209,7 @@ def refine_onsets(notes, features):
                     'changes': changes, 'release_adjustments': releases}
 
 
-def write_transcription_midi(path, notes, template):
+def write_transcription_midi(path, notes, template, *, add_voice=False):
     """Keep all instrument programs from the original MIDI, and write corrected seconds directly."""
     original = mido.MidiFile(str(template))
     midi = mido.MidiFile(type=1, ticks_per_beat=480)
@@ -215,19 +217,30 @@ def write_transcription_midi(path, notes, template):
     grouped = collections.defaultdict(list)
     for n in notes:
         grouped[n['instrument']].append(n)
+    if add_voice and 'voice' in grouped and not any(track.name.lower() == 'voice' for track in original.tracks):
+        # A mix can contain no voice track at all; the separated vocal still needs
+        # its own program. A second MIDI port avoids changing an occupied channel.
+        used = {m.channel for track in original.tracks for m in track if hasattr(m, 'channel')}
+        channel = next((c for c in range(16) if c != 9 and c not in used), None)
+        voice = original.add_track('voice')
+        if channel is None:
+            voice.append(mido.MetaMessage('midi_port', port=1))
+            channel = 0
+        voice.append(mido.Message('program_change', channel=channel, program=52))
     for old in original.tracks:
-        instrument = old.name.replace(' ', '_')
+        instrument = old.name.lower().replace(' ', '_')
         if instrument not in grouped:
             continue
         track = mido.MidiTrack([mido.MetaMessage('track_name', name=old.name)])
-        setup = [m.copy(time=0) for m in old if m.type in ('program_change', 'control_change')]
+        setup = [m.copy(time=0) for m in old if m.type in ('program_change', 'control_change', 'midi_port')]
         track.extend(setup)
-        channel = next((m.channel for m in old if m.type == 'note_on'), 0)
+        channel = next((m.channel for m in old if m.type == 'note_on'),
+                       next((m.channel for m in old if m.type == 'program_change'), 0))
         velocity = next((m.velocity for m in old if m.type == 'note_on' and m.velocity), 80)
         points = []
         for n in grouped.pop(instrument):
             a, b = round(n['start']*960), round(n['end']*960)
-            points.append((max(0, a), 1, mido.Message('note_on', channel=channel, note=n['pitch'], velocity=velocity)))
+            points.append((max(0, a), 1, mido.Message('note_on', channel=channel, note=n['pitch'], velocity=n.get('velocity', velocity))))
             points.append((max(a+1, b), 0, mido.Message('note_off', channel=channel, note=n['pitch'], velocity=0)))
         previous = 0
         for tick, _, message in sorted(points, key=lambda p: (p[0], p[1])):

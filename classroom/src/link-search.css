@@ -1,0 +1,9 @@
+/* A pasted link whose song is public. */
+.score-search-page .results-panel.link-results { display: block; min-height: 0; padding: 8px var(--panel-inset) var(--panel-inset); }
+.score-search-page .link-results .results-heading-row { display: flex; min-height: 0; margin-bottom: 10px; }
+.score-search-page .link-results .results-heading-row h2 { min-height: 54px; }
+.score-search-page .link-results .results-heading-row strong { color: #d9694b; }
+.link-search-note { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; min-height: 120px; margin: 0; padding: 16px; border: 1px dashed #ecd0bd; border-radius: 16px; color: #7c4936; font-size: 14px; }
+.link-search-note .outline-button { gap: 5px; height: 34px; padding: 0 14px; font-size: 13px; }
+.link-search-note.is-error > svg { color: #c65b3d; }
+:root[data-theme=dark] .link-search-note { border-color: #6d5547; color: #ecd6c4; }

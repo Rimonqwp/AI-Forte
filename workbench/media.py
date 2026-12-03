@@ -49,13 +49,13 @@ def canonical_url(vid):
 
 
 CREDIT_PATTERNS = {
-    'lyricist': r'(?:作詞|作词|填詞|填词|詞|词|lyricists?|lyrics(?: by)?|written by)',
+    'lyricist': r'(?:作詞|作词|填詞|填词|詞|词|lyricists?|lyrics(?: by)?)',
     'composer': r'(?:作曲|曲|composers?|music(?: by)?|composed by)',
 }
 
 
 def credits_from(description):
-    """作词 / 作曲 lines exactly as the uploader wrote them; never guessed."""
+    """作词 / 作曲 lines exactly as the uploader wrote them; never guessed. "Written by" names no single role."""
     found = {}
     for line in (description or '').splitlines()[:80]:
         line = line.strip()
@@ -93,9 +93,10 @@ OST_TAG = re.compile(
 )
 EXTRA_PAREN = re.compile(
     r'[\(（\[【]\s*(?:(?:feat\.?|ft\.?|featuring|with|合唱|對唱|对唱)\s*[:：]?\s*[^\)）\]】]+|'
-    r'(?:cover|翻唱)[^\)）\]】]*|(?:19|20)\d{2}(?:年)?)\s*[\)）\]】]',
+    r'(?:19|20)\d{2}(?:年)?)\s*[\)）\]】]',
     re.I,
 )
+COVER_PAREN = re.compile(r'[\(（\[【]\s*(?:cover|翻唱)[^\)）\]】]*[\)）\]】]', re.I)
 UNBRACKETED_NOISE = re.compile(
     r'(?<![A-Za-z0-9])(?:'
     r'official(?:\s+(?:hd|4k|music|lyric|lyrics|live|audio|video|m/v|mv|visualizer|visualiser|version))+|'
@@ -117,10 +118,17 @@ UNBRACKETED_NOISE = re.compile(
 PAIRED_BRACKET = re.compile(
     r'《([^》]+)》|〈([^〉]+)〉|【([^】]+)】|「([^」]+)」|『([^』]+)』|\[([^\]]+)\]|\(([^)]+)\)|（([^）]+)）|“([^”]+)”|"([^"]+)"'
 )
-ROLE_PREFIX = re.compile(r'^(?:原唱|演唱|主唱|歌手|演唱者|翻唱|cover\s*by|by)\s*[:：]?\s*(.+)$', re.I)
+ROLE_PREFIX = re.compile(r'^(?:演唱者|演唱|主唱|歌手|翻唱|cover(?:ed)?\s*by|by)\s*[:：]?\s*(.+)$', re.I)
+# Who sang the song first, when the video says so. On a cover it is somebody else than the singer heard here.
+ORIGINAL_LABEL = r'(?:原唱者|原唱歌手|原唱|original(?:ly)?\s+(?:sung\s+)?(?:by|singer|artist))'
+ORIGINAL_PREFIX = re.compile(rf'^{ORIGINAL_LABEL}\s*[:：／/｜|\s]\s*(.+)$', re.I)
+COVER_OF = re.compile(r'^(?:翻唱自|cover\s*(?:自|of)|cover(?![a-z]|\s*by\b|\s*ver))\s*[:：]?\s*(.+)$', re.I)
+COVER_MARK = re.compile(r'^(?:原唱|翻唱|cover)(?:版|\s*ver(?:sion)?\.?)?$', re.I)
+INLINE_ORIGINAL = re.compile(
+    rf'(?:^|(?<=[\s｜|/・·》〉」』】）)\]]))原唱(?:者|歌手)?\s*[:：]\s*([^\s｜|()（）\[\]【】《》「」『』–—－]+(?:\s+(?!official\b|lyrics?\b|mv\b|cover\b)[A-Za-z][A-Za-z.\'-]*)*)', re.I)
 DASH_SEP = re.compile(r'\s+[-–—－]\s+|(?<=[\u4e00-\u9fff】」》』\]\)）])\s*[-–—－]\s*|\s*[-–—－]\s*(?=[\u4e00-\u9fff【「《『\[\(（])')
 
-KNOWN_ARTISTS = frozenset("""
+_ARTIST_NAMES = """
 周杰伦 周杰倫 林俊杰 林俊傑 陈奕迅 陳奕迅 梁静茹 梁靜茹 邓紫棋 鄧紫棋 五月天 孙燕姿 孫燕姿 蔡依林 张学友 張學友
 刘德华 劉德華 王菲 张惠妹 張惠妹 莫文蔚 李荣浩 李榮浩 薛之谦 薛之謙 毛不易 赵雷 趙雷 周深 周兴哲 周興哲 告五人
 逃跑计划 逃跑計劃 房东的猫 房東的貓 草东没有派对 草東沒有派對 买辣椒也用券 買辣椒也用券 队长 隊長 颜人中 顏人中
@@ -136,7 +144,12 @@ KNOWN_ARTISTS = frozenset("""
 黄丽玲 黃麗玲 吴映洁 吳映潔 戴爱玲 戴愛玲 家家 丁当 丁噹 徐佳莹 曾沛慈 郭静 郭靜 张栋梁 張棟樑 品冠 曹格 林志炫
 动力火车 飞儿乐团 飛兒樂團 苏见信 蘇見信 信 许美静 許美靜 辛晓琪 辛曉琪 万芳 萬芳 陈洁仪 陳潔儀 孙楠 孫楠 韩红 韓紅
 毛阿敏 刀郎 凤凰传奇 凤凰傳奇 筷子兄弟 隔壁老樊 王靖雯 程响 程響 任然 阿冗 海来阿木 海來阿木 大籽 小阿七
-""".split())
+""".split()
+KNOWN_ARTISTS = frozenset(_ARTIST_NAMES)
+# 周杰伦 周杰倫: characters that differ between the two forms of one listed name.
+NAME_CHARACTERS = str.maketrans({b: a for simplified, traditional in zip(_ARTIST_NAMES, _ARTIST_NAMES[1:])
+                                 if len(simplified) == len(traditional) and any(a == b for a, b in zip(simplified, traditional))
+                                 for a, b in zip(simplified, traditional) if a != b and a > '\u3400'})
 
 SURNAMES = frozenset(
     '陈陳林黄黃张張李王吴吳刘劉蔡杨楊许許郑鄭谢謝郭洪曾邱廖赖賴周徐苏蘇叶葉庄莊吕呂江何萧蕭罗羅高简簡朱钟鍾彭胡余卢盧潘'
@@ -155,7 +168,7 @@ def _clean_text(text):
 def _strip_noise(text):
     text = _clean_text(text)
     text = OST_TAG.sub(' ', text)
-    text = EXTRA_PAREN.sub(' ', text)
+    text = COVER_PAREN.sub(' ', EXTRA_PAREN.sub(' ', text))
     text = UNBRACKETED_NOISE.sub(' ', text)
     return re.sub(r'\s+', ' ', text).strip(EDGE_STRIP)
 
@@ -172,13 +185,17 @@ def _is_lyric_clause(text):
 
 
 def _description_hints(description):
-    hints = {'artist': '', 'title': '', 'lyrics': ''}
+    hints = {'artist': '', 'original': '', 'title': '', 'lyrics': ''}
     lyric_lines = []
     for raw_line in (description or '').splitlines()[:80]:
         line = raw_line.strip()
         if not line:
             continue
-        m_art = re.match(r'^(?:原唱|演唱|主唱|歌手|演唱者|vocal(?:s|ist)?|singer|artist|performed\s+by)\s*[:：／/｜|]\s*(.+)$', line, re.I)
+        m_original = re.match(rf'^{ORIGINAL_LABEL}\s*[:：／/｜|]\s*(.+)$', line, re.I)
+        if m_original:
+            hints['original'] = hints['original'] or _strip_noise(m_original[1])[:80]
+            continue
+        m_art = re.match(r'^(?:翻唱|演唱|主唱|歌手|演唱者|vocal(?:s|ist)?|singer|artist|performed\s+by)\s*[:：／/｜|]\s*(.+)$', line, re.I)
         if m_art and not hints['artist']:
             hints['artist'] = _strip_noise(m_art[1])[:80]
             continue
@@ -204,6 +221,11 @@ def _matches_name(part, ref):
         if tok.lower() in r_low:
             return True
     return False
+
+
+def _same_singer(a, b):
+    a, b = (name.translate(NAME_CHARACTERS) for name in (a, b))
+    return _matches_name(a, b) or _matches_name(b, a)
 
 
 def _artist_score(part, other=''):
@@ -245,7 +267,7 @@ def _pick_title_artist(left, right, *, hints=None, credits=None, topic_artist=''
     if label_before_sep:
         return left, right
 
-    known_artist_refs = [r for r in (hints.get('artist'), topic_artist, credits.get('composer'), credits.get('lyricist'), channel) if r]
+    known_artist_refs = [r for r in (hints.get('artist'), hints.get('original'), topic_artist, credits.get('composer'), credits.get('lyricist'), channel) if r]
     left_ref = any(_matches_name(left, ref) for ref in known_artist_refs)
     right_ref = any(_matches_name(right, ref) for ref in known_artist_refs)
     if left_ref and not right_ref:
@@ -303,7 +325,32 @@ def _split_space_cjk(plain, **ctx):
 
 
 def suggest_song(info):
-    """Extract clean song title and singer (never a random YouTube uploader channel)."""
+    """Clean song title and the singer heard in the video (never a random YouTube uploader channel).
+
+    original_artist is there only for a cover whose video says who sang the song first."""
+    found = _suggest_song(info)
+    artist, original = found['artist'], found.pop('original_artist', '')
+    if not artist:
+        found['artist'] = original  # Nobody else is named: it is the original recording.
+    elif original and not _same_singer(original, artist):
+        found['original_artist'] = original
+    return found
+
+
+def correct_suggestion(video):
+    """The suggestion of a video read before covers were told apart, when the original singer was taken for the performer."""
+    saved = video.get('suggestion') or {}
+    if 'original_artist' in saved or not saved.get('artist') or not re.search(r'原唱|cover|original', video.get('title') or '', re.I):
+        return video
+    labels = {'lyricist': '作词', 'composer': '作曲'}
+    credits = '\n'.join(f'{label}：{saved[field]}' for field, label in labels.items() if saved.get(field))
+    found = suggest_song({**video, 'description': video.get('description') or credits})
+    if not found.get('original_artist') or not _same_singer(found['original_artist'], saved['artist']):
+        return video
+    return {**video, 'suggestion': {**saved, 'artist': found['artist'], 'original_artist': found['original_artist']}}
+
+
+def _suggest_song(info):
     credits = credits_from(info.get('description'))
     hints = _description_hints(info.get('description'))
     raw_channel = (info.get('channel') or info.get('uploader') or '').strip()
@@ -317,7 +364,7 @@ def suggest_song(info):
     yt_title = _strip_noise(info.get('track') or '')
     yt_artist = _clean_text(info.get('artist') or info.get('creator') or '')
     if yt_title and yt_artist:
-        return {'title': yt_title[:100], 'artist': yt_artist[:100], **credits}
+        return {'title': yt_title[:100], 'artist': yt_artist[:100], 'original_artist': hints['original'], **credits}
 
     raw = OST_TAG.sub(' ', _clean_text(info.get('title') or ''))
     raw = EXTRA_PAREN.sub(' ', raw)
@@ -325,22 +372,40 @@ def suggest_song(info):
     title_brackets = []
     lyric_quotes = []
     bracket_artist = ''
+    original = ''
+    covered = False
     label_before_dash = False
+
+    def title_before_dash(start, end):
+        """A note between the first name and the dash belongs to the title: 晴天【歌词】- 周杰伦."""
+        before_raw = PAIRED_BRACKET.sub(' ', raw[:start]).strip()
+        return bool(before_raw and not DASH_SEP.search(before_raw) and re.match(r'^[-–—－]', raw[end:].lstrip()))
+
+    inline = INLINE_ORIGINAL.search(raw)
+    if inline:
+        original = _strip_noise(inline[1])
+        raw = raw[:inline.start()] + ' ' + raw[inline.end():]
 
     for m in PAIRED_BRACKET.finditer(raw):
         open_ch = m.group(0)[0]
         inner = next(g for g in m.groups() if g is not None).strip()
         if not inner:
             continue
-        m_role = re.match(r'^(?:原唱|演唱|主唱|歌手|演唱者)\s*[:：]\s*(.+)$', inner)
+        m_original = None if open_ch in '《〈' or COVER_MARK.match(inner) else ORIGINAL_PREFIX.match(inner) or COVER_OF.match(inner)
+        if m_original or (open_ch not in '《〈' and COVER_MARK.match(inner)):
+            if m_original:
+                original = original or _strip_noise(m_original[1])
+            label_before_dash = label_before_dash or title_before_dash(m.start(), m.end())
+            continue
+        m_role = re.match(r'^(?:(?:演唱者|演唱|主唱|歌手)\s*[:：]|翻唱\s*[:：\s])\s*(.+)$|^cover(?:ed)?\s*by\s*[:：]?\s*(.+)$', inner, re.I)
         if m_role:
-            bracket_artist = bracket_artist or _strip_noise(m_role[1])
+            bracket_artist = bracket_artist or _strip_noise(m_role[1] or m_role[2])
+            covered = covered or bool(re.match('翻唱|cover', inner, re.I))
+            continue
+        if COVER_PAREN.fullmatch(m.group(0)):
             continue
         if LABEL.match(inner):
-            before_raw = PAIRED_BRACKET.sub(' ', raw[:m.start()]).strip()
-            after_raw = raw[m.end():].lstrip()
-            if before_raw and not DASH_SEP.search(before_raw) and re.match(r'^[-–—－]', after_raw):
-                label_before_dash = True
+            label_before_dash = label_before_dash or title_before_dash(m.start(), m.end())
             continue
         if open_ch in ('(', '（', '“', '"'):
             if _is_lyric_clause(inner):
@@ -416,6 +481,8 @@ def suggest_song(info):
         dash_segs = [seg for seg in dash_segs if seg and not _is_lyric_clause(seg)]
         if len(dash_segs) >= 2:
             t_cand, a_cand = _pick_title_artist(dash_segs[0], dash_segs[1], **ctx)
+            if covered and not original and _artist_score(a_cand, t_cand) > 0:
+                original = a_cand  # 周杰倫 - 晴天 (cover by 小夏)
             title, artist = t_cand, artist or a_cand
         elif dash_segs:
             t_cand, a_cand = _split_space_cjk(dash_segs[0], **ctx)
@@ -430,7 +497,7 @@ def suggest_song(info):
         ):
             artist = clean_channel
     artist = _strip_noise(artist) if artist else ''
-    return {'title': title[:100], 'artist': artist[:100], **credits}
+    return {'title': title[:100], 'artist': artist[:100], 'original_artist': (original or hints['original'])[:100], **credits}
 
 
 def cover_url(vid):
@@ -590,7 +657,13 @@ def suggest_from_file(filename, tags):
     if not title:
         left, sep, right = stem.partition(' - ')
         title, artist = (right.strip(), artist or left.strip()) if sep else (stem, artist)
-    found = {'title': (title or stem)[:100], 'artist': artist[:100]}
+    title = title or stem
+    original = re.search(rf'\s*[\(（\[【]\s*{ORIGINAL_LABEL}\s*[:：]?\s*([^)）\]】]+)[\)）\]】]', title, re.I)
+    if original:
+        title = (title[:original.start()] + title[original.end():]).strip()
+    found = {'title': title[:100], 'artist': (artist or (original[1].strip() if original else ''))[:100]}
+    if original and artist and not _same_singer(original[1].strip(), artist):
+        found['original_artist'] = original[1].strip()[:100]
     for field, keys in (('lyricist', ('lyricist', 'lyrics_by', 'text')), ('composer', ('composer',))):
         value = next((tags[k] for k in keys if tags.get(k)), '')
         if value:

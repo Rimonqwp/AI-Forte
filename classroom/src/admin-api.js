@@ -105,7 +105,7 @@ export async function deleteAdminJob(jobId) {
 export async function cancelWorkbenchJob(jobId) {
   const response = await fetch(`${workbenchBase}/jobs/${encodeURIComponent(jobId)}/cancel`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: await authHeaders(),
   });
   const data = await response.json().catch(() => null);
   if (!response.ok) {

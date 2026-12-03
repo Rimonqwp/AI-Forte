@@ -1,10 +1,21 @@
 // Local transcription workbench (workbench/main.py on 127.0.0.1:8010, proxied by Vite).
+import { auth } from './firebase.js';
+
 const base = import.meta.env.VITE_WORKBENCH_API_BASE || '/api/workbench';
 
+// Drafts and hand corrections belong to an account, so a signed-in member's requests say who they are.
+async function accountHeader() {
+  await auth.authStateReady();
+  const user = auth.currentUser;
+  if (!user || user.isAnonymous) return {};
+  try { return {Authorization: `Bearer ${await user.getIdToken()}`}; } catch { return {}; }
+}
+
 export async function workbenchRequest(path, options = {}) {
+  const account = await accountHeader();
   let response;
   try {
-    response = await fetch(base + path, {...options, headers: {'Content-Type': 'application/json', ...options.headers}});
+    response = await fetch(base + path, {...options, headers: {'Content-Type': 'application/json', ...account, ...options.headers}});
   } catch {
     throw Object.assign(new Error('连接不到本机工作台服务，请先运行 scripts/start_workbench.sh。'), {offline: true});
   }
@@ -52,12 +63,18 @@ export function youtubeId(text) {
     if (host !== 'youtube.com') return null;
     if (url.pathname === '/watch') return url.searchParams.get('v')?.match(/^[\w-]{11}$/)?.[0] || null;
     const [kind, id] = url.pathname.split('/').filter(Boolean);
-    return ['shorts', 'live', 'embed'].includes(kind) && /^[\w-]{11}$/.test(id || '') ? id : null;
+    return ['shorts', 'live', 'embed', 'v'].includes(kind) && /^[\w-]{11}$/.test(id || '') ? id : null;
   } catch {
     return null;
   }
 }
 
+// A link in a search box: the results page first looks for what is already published or converted.
+export const searchLink = url => {
+  const value = url.trim();
+  if (youtubeId(value)) window.location.hash = 'scores?q=' + encodeURIComponent(value);
+  else openWorkbench(value);
+};
 export const openWorkbench = url => { window.location.hash = 'workbench?url=' + encodeURIComponent(url.trim()); };
 
 export const DEVICE_NAMES = {mac: '本机 Mac', gpu: 'RTX 4060 Ti', cloud: '云 GPU', gcp: 'Google Cloud GPU'};

@@ -13,13 +13,19 @@ import { applyEdits, useTabEdits } from './tab-edits.js';
 import { useAccount } from './account-context.js';
 import { UserAvatar } from './UserAvatar.jsx';
 import { writeContent } from './content-api.js';
-import { loadCatalog } from './useCatalog.js';
 import { useCloudState, localDay } from './useCloudState.js';
 import { useMotionPresence } from './Motion.jsx';
 import { lockPageScroll, restoreOverlayFocus } from './overlay-lifecycle.js';
+import { publisherLabel } from './account-name.js';
+import { originalSinger } from './original-singer.js';
+import { guitarDetails, pianoDetails } from './version-copy.js';
 import { AUDIO_ACCEPT, DEVICE_NAMES, MODEL_NAMES, isUpload, uploadAudio, videoCover, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
 import { familyVersions, versionInfo } from './workbench-versions.js';
 import { uploadCover } from './upload-cover.js';
+import { findVersion, publishedScore, reviewable } from './score-versions.js';
+import { readPublications, useScoreVersions } from './useScoreVersions.js';
+import { MakingStatus, PublishedDialog } from './ScoreVersions.jsx';
+import { loadCatalog, useCatalog } from './useCatalog.js';
 import './workbench.css';
 import './workbench-home.css';
 import './transcribe-page.css';
@@ -287,7 +293,7 @@ function Progress({job, onCancel}) {
   useEffect(() => { if (!active) return undefined; const timer = setInterval(() => setNow(Date.now() / 1000), 1000); return () => clearInterval(timer); }, [active]);
   return <section className="wb-progress glass-panel wb-stage-enter" aria-labelledby="wb-progress-heading" aria-live="polite">
     <div className="wb-section-heading"><h2 id="wb-progress-heading"><CircleNotch size={24} className={active ? 'wb-spin' : ''}/>处理进度 <small>{STATE_LABEL[job.state]}{active && ` · 已用 ${minutes(now - started)}`}</small></h2>
-      {active && <button type="button" className="outline-button" onClick={onCancel}><X size={14}/>取消任务</button>}</div>
+      {active && onCancel && <button type="button" className="outline-button" onClick={onCancel}><X size={14}/>取消任务</button>}</div>
     <ol className="wb-steps">
       {job.steps.map((step, index) => {
         const title = step.id === 'embellish' && job.options?.arranger !== 'rules'
@@ -314,6 +320,40 @@ function Progress({job, onCancel}) {
   </section>;
 }
 
+// What the pipeline did to this score, on one line beside the result's heading. Where the tags do not fit they get
+// shorter wording, then tighter, then a line of their own; only a phone-sized panel breaks that line.
+const LOG_FITS = ['', 'is-short', 'is-short is-tight', 'is-own', 'is-own is-short is-tight', 'is-own is-wrapped'];
+const SummaryLogs = ({logs}) => logs.length ? <FittedLogs key={logs.map(item => item.label + item.value).join('|')} logs={logs}/> : null;
+function FittedLogs({logs}) {
+  const list = useRef(null);
+  // A new object each time, so a resize measures again even from the first step.
+  const [{fit}, setFit] = useState({fit: 0});
+  useLayoutEffect(() => {
+    const head = list.current.parentElement;
+    let width = head.clientWidth, size = getComputedStyle(head).fontSize, alive = true;
+    const again = () => { if (alive) setFit({fit: 0}); };
+    const observer = new ResizeObserver(() => {
+      const next = getComputedStyle(head).fontSize;
+      if (Math.abs(head.clientWidth - width) < 1 && next === size) return;
+      width = head.clientWidth; size = next;
+      again();
+    });
+    observer.observe(head);
+    document.fonts?.ready.then(again);
+    return () => { alive = false; observer.disconnect(); };
+  }, []);
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (fit < LOG_FITS.length - 1 && node.scrollWidth > node.clientWidth + 1) setFit({fit: fit + 1});
+  });
+  const short = LOG_FITS[fit].includes('is-short');
+  return <ul ref={list} className={`wb-sum-logs ${LOG_FITS[fit]}`} aria-label="处理记录">
+    {logs.map(item => <li key={item.label + item.value} className={item.warn ? 'is-warn' : ''} title={item.full}>
+      {item.warn ? <Warning size={13} weight="fill"/> : <CheckCircle size={13} weight="fill"/>}<small>{item.label}</small>{short && item.short || item.value}
+      <span className="wb-visually-hidden">{item.full}</span></li>)}
+  </ul>;
+}
+
 function Summary({result}) {
   const {analysis, tab, check, embellish, job} = result;
   const vocalAlignment = analysis.vocal_alignment?.status === 'disabled'
@@ -332,15 +372,17 @@ function Summary({result}) {
   // Each processing step becomes one short tag; the full sentence stays in its tooltip.
   const review = analysis.model_review;
   const logs = [
-    review?.status === 'applied' && count(review.removed_notes) && {label: '模型复核', value: `移除 ${review.removed_notes} 个短错音`, full: `模型自动复核：移除 ${review.removed_notes} 个疑似接缝短错音，保留不确定音符。`},
+    review?.status === 'applied' && count(review.removed_notes) && {label: '模型复核', value: `移除 ${review.removed_notes} 个短错音`, short: `移除 ${review.removed_notes}`, full: `模型自动复核：移除 ${review.removed_notes} 个疑似接缝短错音，保留不确定音符。`},
     review?.status === 'unavailable' && {label: '模型复核', value: '未完成', warn: true, full: '模型自动复核未完成，已保留原转录。'},
     review?.status === 'not_needed' && {label: '模型复核', value: '无需复核', full: '模型自动复核：没有需要复核的接缝短音。'},
     count(review?.reference_edit_count) && {label: '人工修正', value: `${review.reference_edit_count} 处`, full: `人工参考修正：本版按确认的参考调整了 ${review.reference_edit_count} 处。`},
-    analysis.timing?.status === 'applied' && count(analysis.timing.changed_notes) && {label: '节奏校正', value: `${analysis.timing.changed_notes} 个音`, full: `节奏校正：本版调整了 ${analysis.timing.changed_notes} 个音符的起止时间。`},
+    analysis.timing?.status === 'applied' && count(analysis.timing.changed_notes) && {label: '节奏校正', value: `${analysis.timing.changed_notes} 个音`, short: `${analysis.timing.changed_notes} 音`, full: `节奏校正：本版调整了 ${analysis.timing.changed_notes} 个音符的起止时间。`},
     analysis.timing?.status === 'unavailable' && {label: '节奏校正', value: '未执行', warn: true, full: '音频节奏校正未执行，保留校正前的起止时间。'},
-    vocalAlignment?.status === 'applied' && count(vocalAlignment.changed_boundaries) && {label: '人声校时', value: `${vocalAlignment.changed_boundaries} 处换音`, full: `人声校时：调整了 ${vocalAlignment.changed_boundaries} 个换音边界。`},
+    vocalAlignment?.status === 'applied' && count(vocalAlignment.changed_boundaries) && {label: '人声校时', value: `${vocalAlignment.changed_boundaries} 处换音`, short: `${vocalAlignment.changed_boundaries} 处`, full: `人声校时：调整了 ${vocalAlignment.changed_boundaries} 个换音边界。`},
     vocalAlignment?.status === 'unavailable' && {label: '人声校时', value: '未完成', warn: true, full: '人声校时未完成，已保留原换音时间。'},
     analysis.piano_cleanup && {label: '保守纠错', value: `修正 ${analysis.piano_cleanup.corrected_notes ?? 0} · 移除 ${analysis.piano_cleanup.removed_notes ?? 0} · 保留 ${analysis.piano_cleanup.uncertain_notes ?? 0}`,
+      short: [['修正', 'corrected_notes'], ['移除', 'removed_notes'], ['保留', 'uncertain_notes']].filter(([, key]) => analysis.piano_cleanup[key] > 0)
+        .map(([name, key]) => `${name} ${analysis.piano_cleanup[key]}`).join(' · ') || '无改动',
       full: `钢琴保守纠错：修正 ${analysis.piano_cleanup.corrected_notes ?? 0} 个音，移除 ${analysis.piano_cleanup.removed_notes ?? 0} 个疑似多余音，保留 ${analysis.piano_cleanup.uncertain_notes ?? 0} 个不确定音。`},
     tab.melody_info?.octave_shift && {label: '旋律八度', value: tab.melody_info.octave_shift > 0 ? '整体升高' : '整体降低', full: `人声旋律整体${tab.melody_info.octave_shift > 0 ? '升高' : '降低'}一个八度，好让旋律落在低音之上。`},
     embellish.restored?.length > 0 && {label: '恢复加花', value: `${embellish.restored.length} 个`, full: `为了通过可弹性检查，自动恢复了 ${embellish.restored.length} 个模型没有选的加花。`},
@@ -356,6 +398,7 @@ function Summary({result}) {
     : `${job.options?.arranger === 'rules' || embellish.model === null ? '这个版本没有调用加花模型；' : (embellish.error || '没有调用加花模型；')}所有通过检查的规则加花都保留在谱里。`;
   return <section className="wb-summary wb-sum glass-panel" aria-labelledby="wb-summary-heading">
     <div className="wb-section-heading wb-sum-head"><h2 id="wb-summary-heading"><CheckCircle size={24}/>{transcriberName(job)} 转换结果</h2>
+      <SummaryLogs logs={logs}/>
       <span className={`wb-check ${check.problems.length ? 'bad' : 'good'}`}>{check.problems.length ? <Warning size={16}/> : <CheckCircle size={16} weight="fill"/>}
         可弹性检查：{check.problems.length ? `${check.problems.length} 个问题` : '0 个问题'}</span></div>
 
@@ -366,12 +409,6 @@ function Summary({result}) {
       </div>)}
       <div><dt>难度估计</dt><dd className="wb-sum-stars" aria-label={`${tab.level} 星`}>{Array.from({length: 5}, (_, i) => <Star key={i} size={14} weight={i < tab.level ? 'fill' : 'regular'}/>)}</dd></div>
     </dl>
-
-    {logs.length > 0 && <ul className="wb-sum-logs" aria-label="处理记录">
-      {logs.map(item => <li key={item.label + item.value} className={item.warn ? 'is-warn' : ''} title={item.full}>
-        {item.warn ? <Warning size={13} weight="fill"/> : <CheckCircle size={13} weight="fill"/>}<small>{item.label}</small>{item.value}
-        <span className="wb-visually-hidden">{item.full}</span></li>)}
-    </ul>}
 
     {/* Collapsed by default; the arranger's notes open only when the user asks for them. */}
     <details key={job.id} className={`wb-sum-ai${model ? '' : ' is-fallback'}`}>
@@ -387,13 +424,13 @@ function Summary({result}) {
   </section>;
 }
 
-function PianoSummary({result}) {
+function PianoSummary({result, levels, level, busy, onRemake}) {
   const {analysis, tab, check, job} = result;
   const source = check.source || {};
   const logs = [
     source.source === 'mix' ? {label: '钢琴来源', value: '整曲', full: '这是钢琴独奏录音，直接使用整曲的钢琴转录。'}
-      : {label: '钢琴来源', value: `分离声部 ${source.notes ?? 0} 个音`, full: `钢琴声部保留 ${source.notes ?? 0} 个音，去掉 ${source.removed ?? 0} 个疑似串音。`},
-    tab.mode === 'solo' && source.sung_notes > 0 && {label: '人声旋律', value: `${source.sung_notes} 个音`, full: `右手旋律里有 ${source.sung_notes} 个音来自人声。`},
+      : {label: '钢琴来源', value: `分离声部 ${source.notes ?? 0} 个音`, short: `分离 ${source.notes ?? 0} 音`, full: `钢琴声部保留 ${source.notes ?? 0} 个音，去掉 ${source.removed ?? 0} 个疑似串音。`},
+    tab.mode === 'solo' && source.sung_notes > 0 && {label: '人声旋律', value: `${source.sung_notes} 个音`, short: `${source.sung_notes} 音`, full: `右手旋律里有 ${source.sung_notes} 个音来自人声。`},
     tab.mode === 'solo' && source.recorded_bars > 0 && {label: '保留钢琴', value: `${source.recorded_bars} 小节`, full: `没有人声的 ${source.recorded_bars} 小节保留录音里的钢琴。`},
     check.moved > 0 && {label: '换手', value: `${check.moved} 个音`, full: `为了让手够得到，${check.moved} 个音换到了另一只手。`},
     check.removed > 0 && {label: '省略', value: `${check.removed} 个音`, full: `为了让手弹得到，省略了 ${check.removed} 个音。`},
@@ -405,6 +442,7 @@ function PianoSummary({result}) {
   ];
   return <section className="wb-summary wb-sum glass-panel" aria-labelledby="wb-summary-heading">
     <div className="wb-section-heading wb-sum-head"><h2 id="wb-summary-heading"><CheckCircle size={24}/>钢琴谱转换结果 · {MODE_LABEL[tab.mode]}</h2>
+      <SummaryLogs logs={logs}/>
       <span className={`wb-check ${check.problems.length ? 'bad' : 'good'}`}>{check.problems.length ? <Warning size={16}/> : <CheckCircle size={16} weight="fill"/>}
         可弹性检查：{check.problems.length ? `${check.problems.length} 个问题` : '0 个问题'}</span></div>
     <dl className="wb-sum-stats">
@@ -414,9 +452,7 @@ function PianoSummary({result}) {
       </div>)}
       <div><dt>难度估计</dt><dd className="wb-sum-stars" aria-label={`${tab.level} 星`}>{Array.from({length: 5}, (_, i) => <Star key={i} size={14} weight={i < tab.level ? 'fill' : 'regular'}/>)}</dd></div>
     </dl>
-    <ul className="wb-sum-logs" aria-label="处理记录">
-      {logs.map(item => <li key={item.label} title={item.full}><CheckCircle size={13} weight="fill"/><small>{item.label}</small>{item.value}<span className="wb-visually-hidden">{item.full}</span></li>)}
-    </ul>
+    <PianoLevels jobId={job.id} mode={tab.mode} levels={levels} value={level} busy={busy} onRemake={onRemake}/>
     {job.options?.piano_mode && job.options.piano_mode !== tab.mode && !result.piano_modes.find(mode => mode.id === job.options.piano_mode)?.ready
       && <p className="wb-note">{result.piano_modes.find(mode => mode.id === job.options.piano_mode)?.reason}</p>}
   </section>;
@@ -426,23 +462,35 @@ function PianoModes({modes, value, busy, error, onChange}) {
   return <div className="piano-modes" role="group" aria-label="选择钢琴谱">
     {modes.map(mode => <button type="button" key={mode.id} aria-pressed={mode.id === value} disabled={!mode.ready || !!busy} title={mode.reason || undefined}
       className={mode.id === value ? 'coral-button' : 'outline-button'} onClick={() => { if (mode.id !== value) onChange(mode.id); }}>
-      {mode.id === value ? <CheckCircle size={16}/> : busy === mode.id ? <CircleNotch size={16} className="wb-spin"/> : null}<strong>{mode.label}</strong></button>)}
+      {mode.id === value ? <CheckCircle size={16}/> : busy === mode.id ? <CircleNotch size={16} className="wb-spin"/> : null}<strong>{mode.label}</strong>
+      {!mode.ready && <MakingStatus status="missing"/>}</button>)}
     {modes.filter(mode => !mode.ready && mode.reason).map(mode => <p className="wb-note" key={mode.id}>{mode.reason}</p>)}
     {error && <p className="wb-error" role="alert">{error}</p>}
   </div>;
 }
 
 // Who planned the levels, beside the way to have them planned again.
-function PianoLevels({levels, value, busy, onRemake}) {
+function PianoLevels({jobId, mode, levels, value, busy, onRemake}) {
   // A service started before this feature sends no levels; saying so beats a selector that is simply not there.
-  if (!levels) return <div className="piano-levels-note"><p className="wb-note"><b>难易度</b>转谱服务需要重启后才能选择难易度。请重新打开「启动网站.command」，再刷新本页。</p></div>;
+  if (!levels) return <details key={`${jobId}-${mode}-missing`} className="wb-sum-ai is-fallback">
+    <summary><Robot size={17} weight="duotone"/><strong>难易度说明</strong><CaretRight size={13} weight="bold" className="wb-sum-ai-caret" aria-hidden="true"/></summary>
+    <div className="wb-sum-ai-body"><p><b>难易度</b>转谱服务需要重启后才能选择难易度。请重新打开「启动网站.command」，再刷新本页。</p></div>
+  </details>;
   if (!levels.status) return null;
-  const by = levels.status === 'model' ? `三档难易度的力度、织体和表情由 ${MODEL_NAMES[levels.model] || levels.model} 设计。`
+  const model = levels.status === 'model';
+  const title = model ? `${MODEL_NAMES[levels.model] || levels.model} 编排思路` : '难易度与流畅度说明';
+  const by = model ? `三档难易度的力度、织体和表情由 ${MODEL_NAMES[levels.model] || levels.model} 设计。`
     : levels.error || '三档难易度的力度、织体和表情按规则编排。';
-  return <div className="piano-levels-note">
-    <p className="wb-note">{value === 'none' && levels.flow && <><b>流畅度</b>{levels.flow.text}{levels.flow.model && `，由 ${MODEL_NAMES[levels.flow.model] || levels.flow.model} 检查`}。{levels.flow.summary}<br/></>}
-      <b>{value === 'none' ? '难易度' : `难易度 ${LEVEL_LABEL[value]}`}</b>{by}{levels.status === 'model' && levels.summary}</p>
-    <button type="button" className="outline-button" disabled={busy} onClick={onRemake}>{busy ? <CircleNotch size={14} className="wb-spin"/> : <Sparkle size={14}/>}重新设计</button></div>;
+  return <details key={`${jobId}-${mode}`} className={`wb-sum-ai${model ? '' : ' is-fallback'}`}>
+    <summary><Robot size={17} weight="duotone"/><strong>{title}</strong><CaretRight size={13} weight="bold" className="wb-sum-ai-caret" aria-hidden="true"/></summary>
+    <div className="wb-sum-ai-body">
+      {value === 'none' && levels.flow && <p><b>流畅度</b>{levels.flow.text}{levels.flow.model && `，由 ${MODEL_NAMES[levels.flow.model] || levels.flow.model} 检查`}。{levels.flow.summary}</p>}
+      <p><b>{value === 'none' ? '难易度' : `难易度 ${LEVEL_LABEL[value]}`}</b>{by}{model && levels.summary}</p>
+      <div className="wb-sum-ai-actions">
+        <button type="button" className="outline-button" disabled={busy} onClick={onRemake}>{busy ? <CircleNotch size={14} className="wb-spin"/> : <Sparkle size={14}/>}重新设计</button>
+      </div>
+    </div>
+  </details>;
 }
 
 function Downloads({job, files, level = 'none'}) {
@@ -456,29 +504,34 @@ function Downloads({job, files, level = 'none'}) {
 }
 
 // Publish-form fields shared by every run of the same song; the rest belong to one arrangement.
-const SONG_FIELDS = ['title', 'artist', 'lyricist', 'composer', 'language', 'style', 'tags'];
-const ARRANGEMENT_FIELDS = ['subtitle', 'description', 'level', 'reviewed'];
+const SONG_FIELDS = ['title', 'artist', 'original_artist', 'lyricist', 'composer', 'language', 'style', 'tags'];
+const ARRANGEMENT_FIELDS = ['subtitle', 'level'];
 const DRAFT_FIELDS = [...SONG_FIELDS, ...ARRANGEMENT_FIELDS];
 const pick = (source, names) => Object.fromEntries(names.filter(name => source?.[name] !== undefined).map(name => [name, source[name]]));
-const SAVE_LABEL = {pending: '正在保存…', saving: '正在保存…', saved: '已自动保存', error: '保存失败'};
+const SAVE_LABEL = {pending: '正在保存…', saving: '正在保存…', saved: '已自动保存', error: '保存失败', login: '登录后可自动保存'};
 
-function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
+const SING_STYLES = {auto: '自动分段', arpeggio: '分解和弦', strum: '轻扫弦'};
+
+// The form belongs to one score: it is keyed by that score's identity, and publishes exactly what is on show.
+function PublishForm({result, versionId, versionLabel, singStyle, edited, waiting, drafts, onPublished, onSongMetaChange}) {
   const {video, tab, analysis, embellish, job} = result;
   const account = useAccount();
   const signedIn = !!account.user && !account.user.isAnonymous;
   const songRoot = job.comparison_parent || job.id;
   const pianoMode = isPiano(job) ? tab.mode : null;
   const pianoLevel = pianoMode && levelOf(tab);
-  const draftKey = 'job:' + job.id + (pianoMode ? ':' + pianoName(tab) : '');
+  const draftKey = 'version:' + (versionId || job.id + (pianoMode ? ':' + pianoName(tab) : ''));
   const pianoTitle = pianoMode && `钢琴谱（${MODE_LABEL[pianoMode]}${pianoLevel === 'none' ? '' : ' · ' + LEVEL_LABEL[pianoLevel]}）`;
-  // Each kind of piano score has its own description and difficulty; the saved draft may belong to the other one.
-  const savedArrangement = !pianoMode || job.arrangement_draft?.subtitle === pianoTitle ? job.arrangement_draft : null;
+  const defaultTitle = pianoTitle || (singStyle ? `${editionName(job)} 弹唱版（${SING_STYLES[singStyle]}）`
+    : `${editionName(job)} 指弹版（${embellish.status === 'none' ? '不' : embellish.status === 'model' ? MODEL_NAMES[embellish.model] || 'AI' : '规则'}加花）`);
+  // Each version has its own difficulty; its details are written by the system when it is published. A draft from before versions were told apart may belong to another one.
+  const savedArrangement = job.version_drafts?.[versionId] || (job.arrangement_draft?.subtitle === defaultTitle ? job.arrangement_draft : null);
   // Saved edits win over the recognition: the server copy first, then anything typed in this visit that is still on its way.
   const [form, setForm] = useState(() => ({
-    title: video.suggestion?.title || video.title, artist: video.suggestion?.artist || '',
+    title: video.suggestion?.title || video.title, artist: video.suggestion?.artist || '', original_artist: video.suggestion?.original_artist || '',
     lyricist: video.suggestion?.lyricist || '', composer: video.suggestion?.composer || '', language: '华语', style: '流行',
-    tags: pianoMode ? '官方 AI 乐谱, 钢琴, 流行' : '官方 AI 乐谱, 指弹, 流行', subtitle: pianoTitle || `${editionName(job)} 指弹版（${embellish.status === 'model' ? MODEL_NAMES[embellish.model] || 'AI' : '规则'}加花）`,
-    description: pianoMode === 'solo' ? '右手弹旋律与和音，左手弹低音和伴奏。' : pianoMode ? '还原录音里的钢琴，分左右手。' : '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。', level: tab.level, reviewed: false,
+    tags: pianoMode ? '官方 AI 乐谱, 钢琴, 流行' : '官方 AI 乐谱, 指弹, 流行', subtitle: defaultTitle,
+    level: tab.level || 3,
     ...pick(job.song_draft, SONG_FIELDS), ...pick(savedArrangement, ARRANGEMENT_FIELDS),
     ...drafts.current.get('song:' + songRoot), ...drafts.current.get(draftKey),
   }));
@@ -486,6 +539,12 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
     onSongMetaChange?.({title: form.title, artist: form.artist});
   }, [form.title, form.artist, onSongMetaChange]);
   const [state, setState] = useState({busy: false, error: ''});
+  // The check is for the notes on show and the account looking at them, and is never kept: other notes or another person check anew.
+  const [checked, setChecked] = useState(null);
+  const uid = signedIn ? account.user.uid : null;
+  const reviewed = !!checked && checked.tab === tab && checked.uid === uid;
+  const touched = useRef(new Set());
+  const sending = useRef(false);
   const [saveState, setSaveState] = useState('idle');
   const mounted = useRef(true);
   const initialForm = useRef(form);
@@ -497,12 +556,30 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
     if (!leaving) setSaveState('saving');
     try {
       await workbenchRequest(`/jobs/${job.id}/draft`, {method: 'PUT', keepalive: leaving, body: JSON.stringify({
-        ...pick(draft, DRAFT_FIELDS), level: Number(draft.level) || 3, reviewed: !!draft.reviewed,
+        ...pick(draft, DRAFT_FIELDS), level: Number(draft.level) || 3, ...(versionId && {version_id: versionId}),
       })});
       if (mounted.current && !unsaved.current) setSaveState('saved');
-    } catch {
-      if (mounted.current) { unsaved.current = true; setSaveState('error'); }
+    } catch (error) {
+      if (mounted.current) { unsaved.current = true; setSaveState(error.status === 401 ? 'login' : 'error'); }
     }
+  }, [job.id, versionId]);
+  // Blank song facts are looked up once. Whatever is there by the time the answer comes, or was typed and cleared, stays.
+  useEffect(() => {
+    const suggestion = video.suggestion || {};
+    if (suggestion.title?.trim() && suggestion.artist?.trim()) return undefined;
+    const controller = new AbortController();
+    workbenchRequest(`/jobs/${encodeURIComponent(job.id)}/metadata`, {signal: controller.signal}).then(({fields}) => {
+      if (controller.signal.aborted) return;
+      setForm(previous => {
+        const filled = Object.fromEntries(Object.entries(fields || {}).filter(([name, value]) => ['title', 'artist'].includes(name) && value
+          && !touched.current.has(name) && (!previous[name].trim() || (name === 'title' && previous.title === video.title))));
+        if (!Object.keys(filled).length) return previous;
+        const next = {...previous, ...filled};
+        if (previous === initialForm.current) initialForm.current = next;
+        return next;
+      });
+    }).catch(() => { /* Reviewing and publishing go on without it. */ });
+    return () => controller.abort();
   }, [job.id]);
   // Every edit is kept right away for this visit (switching the melody source or model reopens it) and saved shortly after.
   useEffect(() => {
@@ -521,49 +598,63 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
   }, [persist]);
   const reviewBox = useRef(null);
   const change = (name, value) => {
+    touched.current.add(name);
     setForm(previous => ({...previous, [name]: value}));
-    if (name === 'reviewed' && value) setState(current => ({...current, error: ''}));
+  };
+  const check = value => {
+    setChecked(value ? {tab, uid} : null);
+    if (value) setState(current => ({...current, error: ''}));
   };
   const submit = async event => {
     event.preventDefault();
     if (!signedIn) { account.openLogin(); return; }
+    // A second click lands before the button is drawn disabled.
+    if (sending.current || waiting) return;
+    sending.current = true;
     setState({busy: true, error: ''});
+    let published;
     try {
       const parsedTags = form.tags.split(/[,，、\s]+/).map(tag => tag.trim()).filter(Boolean);
       const body = {
-        song: {title: form.title, artist: form.artist, lyricist: form.lyricist, composer: form.composer, language: form.language, style: form.style,
+        song: {title: form.title, artist: form.artist, ...(original && {original_artist: original}), lyricist: form.lyricist, composer: form.composer, language: form.language, style: form.style,
           tags: ['官方 AI 乐谱', ...parsedTags.filter(tag => tag !== '官方 AI 乐谱')].slice(0, 8)},
         source: isUpload(video)
           ? {platform: 'upload', video_id: video.upload_id, video_title: video.file_name || video.title, channel: video.channel || '',
             duration: Math.max(1, Math.round(video.duration)), upload_date: null}
           : {video_id: video.video_id, video_title: video.title, channel: video.channel, channel_url: video.channel_url,
             duration: Math.round(video.duration), upload_date: video.upload_date, thumbnail: video.thumbnail},
-        arrangement: {subtitle: form.subtitle.trim().slice(0, 60), description: form.description, level: Number(form.level), key: analysis.key.name},
-        score: tab,
+        arrangement: {subtitle: form.subtitle.trim().slice(0, 60), description: (pianoMode ? pianoDetails(form.subtitle) : guitarDetails(form.subtitle)).slice(0, 120), level: Number(form.level), key: analysis.key.name},
+        score: publishedScore(tab),
+        ...(versionId && {version: {id: versionId, label: (versionLabel || form.subtitle).slice(0, 120), edited: !!edited}}),
         models: {transcription: pianoMode ? 'muscriptor-large + transkun-2.0.1' : job.options?.transcriber || 'muscriptor-large', arrangement: pianoMode ? (pianoLevel !== 'none' && result.levels?.status === 'model' ? result.levels.model : 'rules') : embellish.status === 'model' ? embellish.model : 'rules'},
         ...(isUpload(video) && {cover: await uploadCover(video, form.title, form.artist)}),
       };
-      const published = await writeContent('/workbench/publish', 'POST', body);
+      published = await writeContent('/workbench/publish', 'POST', body);
       await workbenchRequest(`/jobs/${job.id}/published`, {method: 'POST', body: JSON.stringify({song_id: published.song_id, arrangement_id: published.arrangement_id, ...(pianoMode && {piano_mode: pianoMode, piano_level: pianoLevel})})}).catch(() => {});
-      await loadCatalog();
-      onPublished(published);
     } catch (error) {
+      sending.current = false;
       setState({busy: false, error: error.status === 401 || error.status === 403 ? '请先登录正式账号再发布。'
         : error.status === 404 ? '曲库服务暂时不能接收发布，修改已自动保存，请稍后再试。'
         : error.status === 422 ? '曲库服务没有接受这份谱面，修改已自动保存，请稍后再试。' : error.message});
       return;
     }
+    // Written: whatever happens from here on, this score is public.
+    sending.current = false;
     setState({busy: false, error: ''});
+    void loadCatalog();
+    onPublished(published, versionLabel || form.subtitle);
   };
   const authorName = signedIn ? (() => {
     const username = account.user.displayName || account.user.providerData?.find(item => item.displayName)?.displayName || account.user.email?.split('@')[0] || '我的账号';
     return account.user.email ? `${account.user.email} / ${username}` : username;
   })() : '';
   const [editing, setEditing] = useState(null);
+  // Only a cover has another original singer.
+  const original = originalSinger(form.artist, form.original_artist);
   const missing = SONG_FACTS.find(({name, required}) => required && !String(form[name]).trim());
   const submitChecked = event => {
     if (missing) { event.preventDefault(); setState({busy: false, error: `请先填写${missing.label}。`}); setEditing(missing.name); return; }
-    if (!form.reviewed) {
+    if (!reviewed) {
       event.preventDefault();
       setState({busy: false, error: '请先试听并检查谱面，再勾选“我已试听并检查过谱面”。'});
       reviewBox.current?.focus();
@@ -576,27 +667,28 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
     return <button type="button" key={name} className={`wb-fact-chip${value ? '' : ' is-empty'}`} onClick={() => setEditing(name)} aria-label={`修改${label}`} title={`修改${label}`}>
       <small>{label}</small>{value || '未填写'}</button>;
   };
-  const needsReview = !form.reviewed && state.error.startsWith('请先试听');
+  const needsReview = !reviewed && state.error.startsWith('请先试听');
   return <form className="wb-song-publish wb-stage-enter" onSubmit={submitChecked} noValidate aria-label="识别结果与发布">
+    <p className="wb-pub-version"><span>当前版本</span><strong>{versionLabel || form.subtitle}</strong>{waiting ? <small role="status">{waiting}</small> : null}</p>
     <div className="wb-recog">
       <MusicNotes size={18} weight="duotone" aria-hidden="true"/><span className="wb-recog-label">识别为</span>
       <button type="button" className="wb-recog-title" onClick={() => setEditing('title')} title="修改歌名">《{form.title.trim() || '未填写歌名'}》</button>
-      <button type="button" className={`wb-recog-artist${form.artist.trim() ? '' : ' is-empty'}`} onClick={() => setEditing('artist')} title="修改原唱 / 演出者">{form.artist.trim() || '未填写原唱'}</button>
+      <button type="button" className={`wb-recog-artist${form.artist.trim() ? '' : ' is-empty'}`} onClick={() => setEditing('artist')} title="修改演唱者">{form.artist.trim() || '未填写演唱者'}</button>
       <button type="button" className="wb-facts-edit" onClick={() => setEditing('title')}><PencilSimple size={14}/>修改信息</button>
     </div>
     <div className="wb-fact-chips" title="自动识别可能有误，点击即可修改">
-      {chip('lyricist', '作词')}{chip('composer', '作曲')}{chip('language', '语言')}{chip('style', '风格')}
+      {original && chip('original_artist', '原唱')}{chip('lyricist', '作词')}{chip('composer', '作曲')}{chip('language', '语言')}{chip('style', '风格')}
       <button type="button" className="wb-fact-chip" onClick={() => setEditing('level')} aria-label={`修改难度，当前 ${form.level} 星`} title="修改难度">
         <small>难度</small><span className="wb-facts-stars">{[1, 2, 3, 4, 5].map(level => <Star key={level} size={12} weight={level <= form.level ? 'fill' : 'regular'}/>)}</span></button>
     </div>
     {state.error && <p className="wb-error" role="alert"><Warning size={16}/>{state.error}</p>}
     <div className="wb-song-publish-bar">
-      <label className={`wb-pub-check${form.reviewed ? ' is-checked' : ''}${needsReview ? ' is-required' : ''}`}><input ref={reviewBox} type="checkbox" checked={form.reviewed} onChange={event => change('reviewed', event.target.checked)}/>我已试听并检查过谱面</label>
+      <label className={`wb-pub-check${reviewed ? ' is-checked' : ''}${needsReview ? ' is-required' : ''}`}><input ref={reviewBox} type="checkbox" checked={reviewed} disabled={!!waiting} onChange={event => check(event.target.checked)}/>我已试听并检查过谱面</label>
       <span className="wb-pub-author" title={signedIn ? authorName : undefined}>
         {signedIn ? <UserAvatar className="wb-author-avatar" user={account.user} assets={assets} alt=""/> : <UserCircle size={16}/>}
-        {signedIn ? `编配：${authorName}` : '登录后以你的账号署名'}</span>
+        {signedIn ? `转换作者：${authorName}` : '登录后以你的账号署名为转换作者'}</span>
       {saveState !== 'idle' && <SaveStatus state={saveState} onRetry={() => persist(latestForm.current)}/>}
-      <button type="submit" className={`coral-button wb-pub-submit${form.reviewed ? '' : ' is-waiting'}`} disabled={state.busy}>{state.busy ? <CircleNotch size={17} className="wb-spin"/> : <CloudArrowUp size={17}/>}{signedIn ? '发布到曲库' : '登录后发布'}</button>
+      <button type="submit" className={`coral-button wb-pub-submit${reviewed ? '' : ' is-waiting'}`} disabled={state.busy || !!waiting}>{state.busy ? <CircleNotch size={17} className="wb-spin"/> : <CloudArrowUp size={17}/>}{signedIn ? '发布到曲库' : '登录后发布'}</button>
     </div>
     <SongEditDialog open={!!editing} focus={editing} form={form} authorName={signedIn ? authorName : ''} onChange={change}
       saveState={saveState} onRetry={() => persist(latestForm.current)} onClose={() => { setEditing(null); setState(current => ({...current, error: ''})); }}/>
@@ -605,7 +697,7 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
 
 function SaveStatus({state, onRetry}) {
   return <span className={`wb-save-status is-${state}`} role="status" aria-live="polite">
-    {state === 'error' ? <Warning size={14}/> : state === 'saved' ? <CheckCircle size={14} weight="fill"/> : <CircleNotch size={14} className="wb-spin"/>}
+    {['error', 'login'].includes(state) ? <Warning size={14}/> : state === 'saved' ? <CheckCircle size={14} weight="fill"/> : <CircleNotch size={14} className="wb-spin"/>}
     {SAVE_LABEL[state]}
     {state === 'error' && <button type="button" onClick={onRetry}>重试</button>}
   </span>;
@@ -613,10 +705,9 @@ function SaveStatus({state, onRetry}) {
 
 // Song fields checked before publishing; a missing required one opens the editor at that field.
 const SONG_FACTS = [
-  {name: 'title', label: '歌名', required: true}, {name: 'artist', label: '原唱 / 演出者', required: true},
+  {name: 'title', label: '歌名', required: true}, {name: 'artist', label: '演唱者', required: true},
   {name: 'lyricist', label: '作词'}, {name: 'composer', label: '作曲'},
   {name: 'language', label: '语言'}, {name: 'style', label: '风格', required: true}, {name: 'level', label: '难度'},
-  {name: 'description', label: '版本简介', wide: true},
 ];
 
 // Edits apply to the form as they are typed and save automatically; closing the dialog keeps them.
@@ -653,7 +744,8 @@ function SongEditDialog({open, focus, form, authorName, onChange, saveState, onR
         <h3>歌曲信息</h3>
         <div className="wb-edit-grid">
           {input('title', '歌名', {required: true, maxLength: 100})}
-          {input('artist', '原唱 / 演出者', {required: true, maxLength: 100})}
+          {input('artist', '演唱者', {required: true, maxLength: 100})}
+          {input('original_artist', '原唱', {maxLength: 100, placeholder: '翻唱歌曲才需要填写'})}
           {input('lyricist', '作词', {maxLength: 100, placeholder: '视频说明没有写，可留空'})}
           {input('composer', '作曲', {maxLength: 100, placeholder: '视频说明没有写，可留空'})}
           <div className="wb-edit-field" data-field="language"><span>语言</span><CustomSelect label="语言" value={form.language} onChange={value => onChange('language', value)} options={LANGUAGES}/></div>
@@ -661,13 +753,11 @@ function SongEditDialog({open, focus, form, authorName, onChange, saveState, onR
         </div>
         <h3>这份编配</h3>
         <div className="wb-edit-grid">
-          <label className="wb-edit-field is-wide" data-field="description"><span>版本简介</span>
-            <textarea name="description" value={form.description} maxLength={120} rows={2} onChange={event => onChange('description', event.target.value)}/></label>
           <div className="wb-edit-field" data-field="level"><span>难度</span>
             <div className="wb-edit-level" role="radiogroup" aria-label="难度">{[1, 2, 3, 4, 5].map(level =>
               <button type="button" key={level} role="radio" aria-checked={Number(form.level) === level} aria-label={`${level} 星`} onClick={() => onChange('level', level)}>
                 <Star size={20} weight={level <= form.level ? 'fill' : 'regular'}/></button>)}<small>{form.level} 星</small></div></div>
-          <div className="wb-edit-field"><span>编配作者</span><p className="wb-edit-author">{authorName || '登录后自动使用你的账号名'}</p></div>
+          <div className="wb-edit-field"><span>转换作者</span><p className="wb-edit-author">{authorName || '登录后自动使用你的账号名'}</p></div>
         </div>
       </div>
       <footer className="wb-edit-foot">
@@ -700,6 +790,7 @@ function VersionSwitcher({job, jobs, onOpen}) {
 }
 
 function ModelComparison({group, current, onSelect, busy, error, embellishment}) {
+  const mark = run => <MakingStatus status={{missing: 'missing', queued: 'active', running: 'active', failed: 'failed'}[run.state]}/>;
   if (!group && !embellishment) return null;
   const inputs = group?.dettato_inputs || [];
   const showInputs = inputs.some(input => input.id === current);
@@ -711,7 +802,7 @@ function ModelComparison({group, current, onSelect, busy, error, embellishment})
         const label = run.state === 'missing' ? '生成此谱' : restart ? '重试' : run.state === 'done' ? '' : STATE_LABEL[run.state];
         return <button type="button" key={run.model} aria-pressed={selected} disabled={busy}
           className={selected ? 'coral-button' : 'outline-button'} onClick={() => { if (!selected || restart) onSelect(run); }}>
-          {selected && <CheckCircle size={16}/>}<strong>{MODEL_NAMES[run.model]}</strong>{label && <small>{label}</small>}
+          {selected && <CheckCircle size={16}/>}<strong>{MODEL_NAMES[run.model]}</strong>{label && <small>{label}</small>}{mark(run)}
         </button>;
       })}
     </div>}
@@ -724,7 +815,7 @@ function ModelComparison({group, current, onSelect, busy, error, embellishment})
             const retry = ['failed', 'cancelled'].includes(input.state);
             const status = retry ? '重试' : input.state === 'missing' ? '生成' : input.state === 'done' ? '' : STATE_LABEL[input.state];
             return <button type="button" key={input.mode} aria-pressed={selected} className={selected ? 'active' : ''} disabled={busy}
-              onClick={() => { if (!selected || retry) onSelect(input); }}>{DETTATO_INPUTS[input.mode]}{status && ` · ${status}`}</button>;
+              onClick={() => { if (!selected || retry) onSelect(input); }}>{DETTATO_INPUTS[input.mode]}{status && ` · ${status}`}{mark(input)}</button>;
           })}
         </div>
       </div>}
@@ -737,6 +828,7 @@ function ModelComparison({group, current, onSelect, busy, error, embellishment})
             return {value: option.id, disabled: !option.ready && !option.key,
               status: option.ready ? 'ready' : option.key ? 'pending' : 'unavailable',
               title: option.ready ? '已生成' : option.key ? '未生成' : '缺少密钥',
+              mark: <MakingStatus status={option.ready ? null : embellishment.busy?.id === option.id ? 'active' : 'missing'}/>,
               label: option.ready || option.key ? name : `${name}（缺少密钥）`};
           })}/>
         {embellishment.busy && <span className="tab-embellish-note" role="status">
@@ -752,6 +844,12 @@ const isActiveJob = job => job.state === 'running' || job.state === 'queued';
 
 const RECENT_PAGE = 6;
 function RecentJobs({jobs, current, currentSourceJob, onOpen}) {
+  // What is public comes from the catalogue, never from what this page remembers of a publish.
+  const {songs, versions} = useCatalog();
+  const inCatalog = video => {
+    const id = video?.upload_id || video?.video_id, song = id && songs.find(item => item.source?.video_id === id);
+    return song ? versions.filter(item => item.song_id === song.id).length : 0;
+  };
   const list = useRef(null);
   // On desktop the panel matches the main column's height, so each page holds exactly the rows that fit:
   // no half-hidden entries and no empty gap above the pager. Row padding flexes between 2px and 8px, so a
@@ -803,7 +901,7 @@ function RecentJobs({jobs, current, currentSourceJob, onOpen}) {
         <span className="wb-recent-body">
           <strong>{job.video.suggestion?.title || job.video.title}</strong>
           <small>{mode}</small>
-          <small>{time}{job.published ? ' · 已发布' : ''}</small>
+          <small>{time}{inCatalog(job.video) ? ` · 曲库已发布 ${inCatalog(job.video)} 版` : ''}</small>
         </span>
       </button></li>;
     })}</ul>
@@ -851,7 +949,12 @@ export default function Workbench({hash, onUnavailable}) {
   const [jobId, setJobId] = useState(query.get('job') || null);
   const [job, setJob] = useState(null);
   const [result, setResult] = useState(null);
-  const [published, setPublished] = useState(null);
+  const [invite, setInvite] = useState(null);
+  const [existing, setExisting] = useState(null);
+  const [again, setAgain] = useState(false);
+  const [sheet, setSheet] = useState(null);
+  const [target, setTarget] = useState(null);
+  const [sheetKey, setSheetKey] = useState(0);
   const [recent, setRecent] = useState([]);
   const [variant, setVariant] = useState({job: null, id: 'final', data: null, busy: null, error: ''});
   const resultJob = useRef(null);
@@ -986,7 +1089,7 @@ export default function Workbench({hash, onUnavailable}) {
   const resetForSource = () => {
     activeId.current = null; listening.current = {}; readyScores.current.clear();
     setGroup(null); setCompareError(''); setCompareBusy(false);
-    setVideo(null); setJob(null); setJobId(null); setResult(null); setPublished(null);
+    setVideo(null); setJob(null); setJobId(null); setResult(null); setExisting(null); setAgain(false); setInvite(null); setTarget(null);
   };
   const upload = async file => {
     if (!file || uploading) return;
@@ -1030,11 +1133,12 @@ export default function Workbench({hash, onUnavailable}) {
       const created = await workbenchRequest('/jobs', {method: 'POST', body: JSON.stringify({
         ...(isUpload(video) ? {upload_id: video.upload_id} : {url: video.url}), instrument,
         ...(instrument === 'piano' ? {piano_mode: pianoMode, arranger, device: 'gcp'} : {transcriber, dettato_input: dettatoInput, arranger, device}),
-        relay_key: relayKey || null,
+        relay_key: relayKey || null, again,
         owner_uid: signedIn ? account.user.uid : null,
         owner_name: ownerName || null,
       })});
       setRelayKey('');
+      if (created.reused) window.dispatchEvent(new CustomEvent('classroom:toast', {detail: {message: '这首歌已有相同的转换，已为你打开。', tone: 'info'}}));
       activeId.current = created.id;
       setJob(created); setJobId(created.id); setHashQuietly('job=' + created.id); refreshRecent();
     } catch (error) { setVideoState({busy: false, error: error.message}); }
@@ -1053,13 +1157,12 @@ export default function Workbench({hash, onUnavailable}) {
         // A song kept on screen while switching gives way once the new run turns out not to be finished.
         if (current.state !== 'done') { keepScroll.current = null; setResult(previous => previous && previous.job.id !== jobId ? null : previous); }
         if (keepScroll.current === null) setVideo(current.video);
-        if (current.published) setPublished(current.published);
         if (current.state === 'done') {
           const cached = readyScores.current.get(jobId);
           const data = cached && cached.job.finished_at === current.finished_at ? cached
             : await workbenchRequest(`/jobs/${jobId}/result`);
           if (!stopped && activeId.current === jobId) {
-            readyScores.current.set(jobId, data); setResult(data); setVideo(data.video); setPublished(current.published || null); refreshRecent();
+            readyScores.current.set(jobId, data); setResult(data); setVideo(data.video); refreshRecent();
           }
           return;
         }
@@ -1168,9 +1271,33 @@ export default function Workbench({hash, onUnavailable}) {
     }
   };
 
-  const [pianoPublished, setPianoPublished] = useState({});
-  const shownPublished = piano ? pianoPublished[`${result.job.id}/${pianoName(shown.tab)}`] || result.job.piano_published?.[pianoName(shown.tab)] : published;
   const pianoLevels = piano ? result.piano_modes.find(mode => mode.id === shown.tab.mode)?.levels : null;
+
+  // The score on show: an accompaniment edition when that is what is played, else the tab with its hand corrections.
+  const uid = account.user && !account.user.isAnonymous ? account.user.uid : null;
+  const versions = useScoreVersions(result?.job.id || jobId, uid, [job?.state, group && [...group.models, ...(group.dettato_inputs || [])].map(run => run.state).join(),
+    result?.embellishments?.filter(item => item.ready).length, result?.piano_modes?.map(mode => mode.levels?.items.filter(item => item.ready).length).join(), picked?.data?.version_id].join('|'));
+  const resultId = result?.job.id;
+  const onEdition = useCallback(edition => setSheet({job: resultId, edition}), [resultId]);
+  const edition = !piano && sheet?.job === resultId ? sheet?.edition : null;
+  const shownId = edition ? edition.tab?.version_id : picked?.data ? picked.data.version_id : result?.version_id;
+  const publishTab = edition ? edition.tab : editedTab;
+  const place = result && (piano ? {job_id: resultId, mode: shown.tab.mode, level: levelOf(shown.tab)}
+    : edition ? {job_id: resultId, variant: 'final', style: edition.style} : {job_id: resultId, variant: picked?.data ? picked.id : 'final', style: null});
+  const shownVersion = versions.items?.find(item => item.version_id && item.version_id === shownId) || (place && findVersion(versions.items, place));
+  const publication = shownId ? versions.published?.get(shownId) : null;
+  const waiting = reviewable(versions.items, versions.published, shownId);
+  const editsLoading = !piano && !edition && ['idle', 'loading'].includes(tabEdits.status);
+  const onPublished = async (record, label) => {
+    const toast = message => window.dispatchEvent(new CustomEvent('classroom:toast', {detail: {message, tone: 'success'}}));
+    const title = record.duplicate && !record.owned ? `「${label}」已由 ${record.publisherName} 发布` : `已发布「${label}」`;
+    refreshRecent();
+    const at = activeId.current;
+    const fresh = await versions.refresh();
+    const others = fresh ? reviewable(fresh.items, fresh.published, record.version_id) : [];
+    if (others.length && activeId.current === at) setInvite({title, items: others});
+    else toast(title);
+  };
 
   // The previous song or version stays on screen while the one just opened loads.
   const switching = !!result && result.job.id !== jobId;
@@ -1198,12 +1325,38 @@ export default function Workbench({hash, onUnavailable}) {
     keepScroll.current = holding ? window.scrollY : null;
     // While held, the current song stays on screen (dimmed) until the other one arrives, so the page never collapses.
     if (!(holding && !cached)) {
-      setVideo(cached?.video || null); setResult(cached || null); setPublished(cached?.job.published || null);
+      setVideo(cached?.video || null); setResult(cached || null);
       setJob(cached?.job || null);
     }
     setJobId(id);
     setHashQuietly('job=' + id + (listening.current.bar ? '&bar=' + (listening.current.bar + 1) : ''));
   };
+  // Opens one score of the song: its job first if it belongs to another one, then the version itself.
+  const openVersion = next => {
+    setTarget(next);
+    if (next.job_id !== activeId.current) openJob(next.job_id);
+  };
+  useEffect(() => {
+    if (!target || !result || result.job.id !== target.job_id || activeId.current !== target.job_id) return;
+    setTarget(null);
+    if (target.mode) void choosePiano(target.mode, target.level || 'none');
+    else {
+      listening.current = {...listening.current, source: target.style ? 'accompaniment' : 'tab', style: target.style || 'auto'};
+      setSheetKey(value => value + 1);
+      void chooseEmbellishment(target.style ? 'final' : target.variant || 'final');
+    }
+    scoreRef.current?.scrollIntoView({block: 'start'});
+  }, [target, result]);
+  // A link that already has a conversion or public scores says so beside the settings.
+  useEffect(() => {
+    if (!video || isUpload(video) || jobId) { setExisting(null); return undefined; }
+    const controller = new AbortController();
+    Promise.allSettled([workbenchRequest('/source?url=' + encodeURIComponent(video.url), {signal: controller.signal}),
+      readPublications('youtube', video.video_id, {signal: controller.signal})]).then(([source, catalog]) => {
+      if (!controller.signal.aborted) setExisting({job: source.value?.done || source.value?.active || null, done: !!source.value?.done, song: catalog.value?.song || null, versions: catalog.value?.versions?.length || 0});
+    });
+    return () => controller.abort();
+  }, [videoKey, jobId]);
   useEffect(() => {
     const requested = params(hash).get('job');
     if (requested && requested !== activeId.current) openJob(requested);
@@ -1318,15 +1471,25 @@ export default function Workbench({hash, onUnavailable}) {
         {videoState.error && <p className="wb-error wb-banner" role="alert"><Warning size={18}/>{videoState.error}</p>}
         <div className={`wb-columns${hasSide ? '' : ' is-centered'}`}>
           <div className={`wb-main${switching ? ' is-switching' : ''}`} aria-busy={switching || undefined}>
-            {video && <VideoCard video={video} cardRef={videoCardRef}>{result ? (shownPublished
-              ? <div key={`published-${result.job.id}-${piano ? pianoName(shown.tab) : ''}`} className="wb-song-published wb-stage-enter" role="status"><CheckCircle size={26} weight="fill"/>
-                <div><strong>已发布到曲库</strong><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份{piano ? '钢琴谱' : '六线谱'}。</p></div>
-                <button type="button" className="coral-button" onClick={() => window.dispatchEvent(new CustomEvent('classroom:open-song', { detail: { id: shownPublished.song_id } }))}>查看曲谱</button></div>
-              : <PublishForm key={`${result.job.id}-${piano ? pianoName(shown.tab) : ''}`} result={{...result, tab: editedTab, levels: pianoLevels}} drafts={publishDrafts} onPublished={value => { setPublished(value); if (piano) setPianoPublished(current => ({...current, [`${result.job.id}/${pianoName(shown.tab)}`]: value})); refreshRecent(); }} onSongMetaChange={setSongMeta}/>) : null}</VideoCard>}
+            {video && <VideoCard video={video} cardRef={videoCardRef}>{result ? (publication
+              ? <div key={`published-${shownId}`} className="wb-song-published wb-stage-enter" role="status"><CheckCircle size={26} weight="fill"/>
+                <div><strong>已发布「{shownVersion?.label || publication.subtitle}」</strong><p>转换作者：{publisherLabel(publication, account.user)}。{waiting.length > 0 && `这首歌还有 ${waiting.length} 个版本等待审核。`}</p></div>
+                {waiting.length > 0 && <button type="button" className="outline-button" onClick={() => setInvite({title: `已发布「${shownVersion?.label || publication.subtitle}」`, items: waiting})}>审核其他版本</button>}
+                <button type="button" className="coral-button" onClick={() => window.dispatchEvent(new CustomEvent('classroom:open-song', { detail: { id: publication.song_id } }))}>查看曲谱</button></div>
+              : publishTab ? <PublishForm key={`${resultId}-${shownId || (piano ? pianoName(shown.tab) : picked?.id || 'final')}`} result={{...result, ...(edition ? {} : {embellish: shown.embellish}), tab: publishTab, levels: pianoLevels}}
+                versionId={shownId} versionLabel={shownVersion?.label} singStyle={edition?.style} edited={!!publishTab.edited} drafts={publishDrafts} onPublished={onPublished} onSongMetaChange={setSongMeta}
+                waiting={switching || picked?.busy ? '正在打开所选版本…' : editsLoading ? '正在载入你对这份谱的修改…' : ''}/>
+              : <p className="wb-note" role="status">正在准备弹唱伴奏谱面…</p>) : null}</VideoCard>}
+            {video && !jobId && existing && (existing.job || existing.versions > 0) && <section className="wb-existing glass-panel" aria-label="已有的谱面">
+              <p>{existing.versions > 0 && `这首歌在曲库已发布 ${existing.versions} 个版本。`}{existing.job && (existing.done ? '已有完成的转换，可以直接试听、审核和发布。' : '已有转换正在进行，可以直接查看进度。')}</p>
+              {existing.versions > 0 && <button type="button" className="outline-button" onClick={() => window.dispatchEvent(new CustomEvent('classroom:open-song', {detail: {id: existing.song.id}}))}>查看曲库版本</button>}
+              {existing.job && <button type="button" className="coral-button" onClick={() => openJob(existing.job)}>{existing.done ? '打开已有谱面' : '查看进度'}</button>}
+              {existing.job && <label><input type="checkbox" checked={again} onChange={event => setAgain(event.target.checked)}/>仍要重新转换一份</label>}
+            </section>}
             {video && !jobId && <OptionsCard health={health} instrument={instrument} setInstrument={setInstrument} pianoMode={pianoMode} setPianoMode={setPianoMode} device={device} setDevice={pickDevice} transcriber={transcriber} setTranscriber={setTranscriber} dettatoInput={dettatoInput} setDettatoInput={setDettatoInput} arranger={arranger} setArranger={pickArranger}
               relayKey={relayKey} setRelayKey={setRelayKey} onStart={start} starting={starting} disabled={!video.allowed || !!offline}/>}
-            {!result && job && <Progress job={job} onCancel={cancel}/>}
-            {result && (piano ? <PianoSummary result={{...result, ...shown}}/> : <Summary key={`summary-${result.job.id}`} result={{...result, ...shown, tab: editedTab}}/>)}
+            {!result && job && <Progress job={job} onCancel={!job.owner_uid || job.owner_uid === uid ? cancel : null}/>}
+            {result && (piano ? <PianoSummary result={{...result, ...shown}} levels={pianoLevels} level={levelOf(shown.tab)} busy={!!picked?.busy} onRemake={() => makeLevels(shown.tab.mode, levelOf(shown.tab))}/> : <Summary key={`summary-${result.job.id}`} result={{...result, ...shown, tab: editedTab}}/>)}
             {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { activeId.current = null; listening.current = {}; readyScores.current.clear(); setGroup(null); setJob(null); setJobId(null); setHashQuietly(isUpload(video) ? 'upload=' + video.upload_id : 'url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
             {!video && !jobId && !videoState.busy && <section className="wb-start-panel glass-panel" aria-labelledby="wb-start-title">
               <div className="section-heading wb-start-head"><h2 id="wb-start-title"><Guitar size={28} weight="duotone"/>从一首喜欢的歌开始</h2>
@@ -1347,10 +1510,9 @@ export default function Workbench({hash, onUnavailable}) {
         {!result && group && <section className="wb-tab glass-panel"><h2><Guitar size={24}/>吉他谱对比</h2>{comparison}</section>}
         {!result && <VersionSwitcher job={job} jobs={recent} onOpen={id => openJob(id, false, true)}/>}
         {result && <div className={`wb-result${switching ? ' is-switching' : ''}`} aria-busy={switching || undefined}>
-          <section ref={scoreRef} className="wb-tab glass-panel" aria-labelledby="wb-tab-heading">
+          <section ref={scoreRef} tabIndex={-1} className="wb-tab glass-panel" aria-labelledby="wb-tab-heading">
             <h2 id="wb-tab-heading">{piano ? <PianoKeys size={24}/> : <Guitar size={24}/>}{piano ? '双手钢琴谱' : '吉他谱对比'} <small>点击小节跳播，按住拖动可选段试听</small></h2>
-            {piano ? <><PianoModes modes={result.piano_modes} value={shown.tab.mode} busy={picked?.busy} error={picked?.error} onChange={mode => choosePiano(mode, levelOf(shown.tab))}/>
-              <PianoLevels levels={pianoLevels} value={levelOf(shown.tab)} busy={!!picked?.busy} onRemake={() => makeLevels(shown.tab.mode, levelOf(shown.tab))}/></> : comparison}
+            {piano ? <PianoModes modes={result.piano_modes} value={shown.tab.mode} busy={picked?.busy} error={picked?.error} onChange={mode => choosePiano(mode, levelOf(shown.tab))}/> : comparison}
             {result.analysis.dettato_vocal_pass && <p className="wb-comparison-note">
               {result.analysis.dettato_vocal_pass.lead_notes ? `人声主旋律 ${result.analysis.dettato_vocal_pass.lead_notes} 个音，含原曲混音核实补回的 ${result.analysis.dettato_vocal_pass.added_from_mix} 个音。` : '这段录音没有检测到可靠的主唱音符，谱面沿用原曲的器乐旋律。'}
             </p>}
@@ -1359,10 +1521,10 @@ export default function Workbench({hash, onUnavailable}) {
               {result.analysis.harmony_refined?.used_audio_chroma ? `；伴奏音频融合和弦${result.analysis.harmony_refined.non_diatonic_chords?.length ? `（含借用/转调：${result.analysis.harmony_refined.non_diatonic_chords.slice(0, 6).join(' / ')}）` : ''}` : ''}。
             </p>}
             {result.analysis.model_review?.reference_edit_count > 0 && <p className="wb-comparison-note">{transcriberName(result.job)} {versionInfo(result.job)?.name} 包含 {result.analysis.model_review.reference_edit_count} 处人工参考修正。</p>}
-            {piano ? <PianoSheet key={`${result.job.id}-${shown.tab.mode}`} score={shown.tab} levels={pianoLevels && {items: pianoLevels.items, value: levelOf(shown.tab), busy: picked?.level}}
+            {piano ? <PianoSheet key={`${result.job.id}-${shown.tab.mode}`} score={shown.tab} levels={pianoLevels && {items: pianoLevels.items.map(item => ({...item, mark: <MakingStatus status={picked?.level === item.id && !item.ready ? 'active' : item.ready ? null : 'missing'}/>})), value: levelOf(shown.tab), busy: picked?.level}}
               onLevelChange={level => { if (level !== levelOf(shown.tab)) choosePiano(shown.tab.mode, level, true); }} visibleRows={3} title={result.video.suggestion?.title} artist={result.video.suggestion?.artist}
               audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} initialListening={listening.current} onListeningChange={rememberListening}/>
-            : <TabSheet key={result.job.id} jobId={result.job.id} tab={editedTab} marks={marks} editor={tabEdits} visibleRows={4}
+            : <TabSheet key={`${result.job.id}-${sheetKey}`} onEdition={onEdition} jobId={result.job.id} tab={editedTab} marks={marks} editor={tabEdits} visibleRows={4}
               audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} title={result.video.suggestion?.title}
               initialListening={listening.current} onListeningChange={rememberListening}/>}
           </section>
@@ -1372,6 +1534,7 @@ export default function Workbench({hash, onUnavailable}) {
       </div>
     </main>
     <ClassroomFooter onOpen={openFromHeader} onScores={() => search('')} onCommunity={community}/>
-    <SongIsland visible={videoOutOfView} video={video} songMeta={songMeta} job={job} published={published} onJumpTop={jumpToVideo}/>
+    <SongIsland visible={videoOutOfView} video={video} songMeta={songMeta} job={job} published={publication} onJumpTop={jumpToVideo}/>
+    <PublishedDialog invite={invite} onOpen={openVersion} onClose={() => setInvite(null)} fallback={scoreRef}/>
   </>;
 }

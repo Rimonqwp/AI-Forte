@@ -27,6 +27,8 @@ import { writeContent } from './content-api.js';
 import { uploadCover } from './upload-cover.js';
 import { loadCatalog } from './useCatalog.js';
 import { workbenchRequest } from './workbench-api.js';
+import { originalSinger } from './original-singer.js';
+import { guitarDetails } from './version-copy.js';
 import './admin-job-runs.css';
 
 const RUN_FILTERS = [
@@ -426,6 +428,7 @@ export function AdminJobRuns({
         const arrDraft = resultJob?.arrangement_draft || {};
         const title = String(songDraft.title || video.suggestion?.title || video.title || currentRun.title || '未命名曲谱').trim().slice(0, 100);
         const artist = String(songDraft.artist || video.suggestion?.artist || video.channel || currentRun.artist || '未知歌手').trim().slice(0, 100);
+        const original = originalSinger(artist, songDraft.original_artist ?? video.suggestion?.original_artist).slice(0, 100);
         const lyricist = String(songDraft.lyricist || video.suggestion?.lyricist || '').trim().slice(0, 100);
         const composer = String(songDraft.composer || video.suggestion?.composer || '').trim().slice(0, 100);
         const allowedLanguages = new Set(['华语', '粤语', '英语', '日语', '韩语', '其他']);
@@ -438,7 +441,7 @@ export function AdminJobRuns({
         const tags = ['官方 AI 乐谱', ...rawTags.filter(t => t !== '官方 AI 乐谱')].slice(0, 8);
         const rawSubtitle = String(arrDraft.subtitle || `${modeLabel(currentRun, info)} 指弹版`).trim().slice(0, 60);
         const subtitle = rawSubtitle.length >= 2 ? rawSubtitle : 'AI 指弹版';
-        const description = String(arrDraft.description || '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。').trim().slice(0, 120);
+        const description = guitarDetails(subtitle).slice(0, 120);
         const level = Math.max(1, Math.min(5, Math.round(Number(arrDraft.level ?? tab.level ?? 3) || 3)));
         const keyName = String(analysis?.key?.name || 'C').trim().slice(0, 12) || 'C';
         const duration = Math.max(1, Math.min(600, Math.round(Number(video.duration || 1) || 1)));
@@ -464,7 +467,7 @@ export function AdminJobRuns({
                 : `https://i.ytimg.com/vi/${video.video_id}/hqdefault.jpg`,
             };
         const body = {
-          song: { title, artist, lyricist, composer, language, style, tags },
+          song: { title, artist, ...(original && { original_artist: original }), lyricist, composer, language, style, tags },
           source,
           arrangement: { subtitle, description, level, key: keyName },
           score: tab,

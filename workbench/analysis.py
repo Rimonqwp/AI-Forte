@@ -167,7 +167,7 @@ def strong_weight(note):
         (note['instrument'] not in ('drums', 'voice') and not is_bass(note['instrument']) and note['pitch'] < 55)*.4
 
 
-def half_time(notes, beats, floor=60.):
+def half_time(notes, beats, floor=60., *, respect_vocals=False):
     """True when the tracked beat is twice as fast as the song is counted.
 
     《晴天》 tracked at 136 BPM: the guitar, bass and drums never play between its eighths and the
@@ -178,6 +178,10 @@ def half_time(notes, beats, floor=60.):
     beats = np.asarray(beats)
     if len(beats) < 8 or 60/float(np.median(np.diff(beats)))/2 < floor:
         return False
+    if respect_vocals:
+        from .vocal_refined import vocal_needs_fine_grid
+        if vocal_needs_fine_grid(notes, beats):
+            return False
     steps = np.arange(len(beats))*4.
     played = odd = 0
     snares = [0]*4
@@ -276,7 +280,7 @@ def diatonic_chords(key):
     return chords, tonic_name
 
 
-def analyse(notes):
+def analyse(notes, *, respect_vocals=False):
     notes = [n for n in notes if n['end'] > n['start']]
     if len(notes) < 20:
         raise ValueError('识别到的音符太少，无法估计节拍。')
@@ -287,9 +291,16 @@ def analyse(notes):
     if len(tracked) < 8:
         # Too few onsets to track: one steady grid through the tempo's own phase.
         tracked = list(np.arange(phase, max(n['start'] for n in notes)+60/bpm, 60/bpm))
-    if half_time(notes, tracked):
+    if half_time(notes, tracked, respect_vocals=respect_vocals):
         tracked = [float(t) for t in every_other_beat(notes, tracked)]
         bpm /= 2
+    elif respect_vocals and bpm <= 72.5:
+        from .vocal_refined import vocal_needs_fine_grid
+        if vocal_needs_fine_grid(notes, tracked, after_halving=False):
+            doubled = list(track_beats(notes, bpm * 2.0))
+            if len(doubled) >= 8:
+                tracked = doubled
+                bpm *= 2.0
     downbeat, downbeat_share = beat_downbeat(notes, tracked)
     # Grid origin: the last downbeat at or before the first note. Beats added in front keep the
     # tracked bar phase, and beats run on a bar past the last note.

@@ -3,6 +3,9 @@
 # torch 2.5.x is very slow on Apple MPS for this model; keep 2.15 or newer.
 torch==2.15.0
 muscriptor==0.4.0
+dettato==2.0.0
+# Runs the mix-only RMVPE pitch pass locally on the workbench.
+onnxruntime==1.32.0
 numpy==2.5.4
 fastapi==0.162.2
 uvicorn[standard]==0.54.0

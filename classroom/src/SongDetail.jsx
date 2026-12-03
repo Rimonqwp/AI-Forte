@@ -2,6 +2,9 @@ import { lockPageScroll, restoreOverlayFocus } from './overlay-lifecycle.js';
 import { MotionPresence, MotionSwap, useMotionPresence, useMotionSurface } from './Motion.jsx';
 import { loadCatalog, useCatalog } from './useCatalog.js';
 import { useAccount } from './account-context.js';
+import { publisherLabel } from './account-name.js';
+import { PublisherAvatar } from './PublisherAvatar.jsx';
+import { isNewlyPublished } from './home-scores.js';
 import { recordScoreVisit } from './score-history.js';
 import { useTrackScorePreview } from './recent-preview-stats.js';
 import { useCloudState } from './useCloudState.js';
@@ -14,13 +17,15 @@ import { PageLayout, RouteFallbackHeader } from './PageLayout.jsx';
 import { DatabaseSearchPage } from './DatabaseSearchPage.jsx';
 import './song-detail.css';
 import { CustomSelect } from './CustomSelect.jsx';
+import { singerCredits } from './original-singer.js';
 import './singer-versions.css';
 import SongDiscussions from './SongDiscussions.jsx';
+import { youtubeId } from './workbench-api.js';
 import { isRemoteCover, remoteCoverFallback } from './song-cover.js';
 import { PublishedTabPreview, VersionKeys } from './PublishedTabPreview.jsx';
-import { archiveVersionTitle, isPublishedAiTab, isPublishedPiano } from './published-tab.js';
+import { archiveVersionTitle, isPublishedAiTab, isPublishedPiano, versionDetails } from './published-tab.js';
 import { ScoreRatingControl } from './ScoreRatingControl.jsx';
-import { recordPracticeOpening, refreshScoreMetrics, useScoreMetrics, withScoreMetrics } from './score-metrics.js';
+import { newPracticeEventId, recordPracticeOpening, refreshScoreMetrics, useScoreMetrics, withScoreMetrics } from './score-metrics.js';
 import './tab-practice.css';
 const ScorePractice = lazy(()=>import('./ScorePractice.jsx'));
 const TabPractice = lazy(()=>import('./TabPractice.jsx'));
@@ -60,8 +65,8 @@ function SupportedInstruments({versions}) {
 }
 
 const OFFICIAL_AI_TAG = '官方 AI 乐谱';
-const AI_PUBLISHER_TAG = '转译发布者';
-const AI_PUBLISHER_DESCRIPTION = '由该用户提交音源、发起 AI 转谱并审核发布';
+const AI_PUBLISHER_TAG = '转换作者';
+const AI_PUBLISHER_DESCRIPTION = '由该用户试听、审核并首次发布这一版';
 const versionBadgeStyles = {
   '官方 AI 乐谱': {tone:'teal', Icon:Sparkle},
   '官方推荐': {tone:'sage', Icon:CheckSquare},
@@ -73,6 +78,7 @@ const versionBadgeStyles = {
   '轻松练习': {tone:'blue', Icon:MusicNote},
 };
 function VersionBadge({label}) {
+  if (!label) return null;
   const {tone,Icon}=versionBadgeStyles[label]||versionBadgeStyles['精选'];
   return <span className={`detail-version-badge ${tone}`}><Icon size={14} aria-hidden="true"/>{label}</span>;
 }
@@ -86,22 +92,67 @@ function parseSongHash(value) {
   return { id, versionId: params.get('version') || undefined };
 }
 
+function buildSongHash(id, versionId) {
+  const params = new URLSearchParams({ id });
+  if (versionId) params.set('version', versionId);
+  return `#song?${params.toString()}`;
+}
+
+// Keep the dialog on the page that launched it, including across a reload.
+function currentSongOverlay() {
+  const overlay = window.history.state?.songOverlay;
+  if (!overlay) return null;
+  const parsed = parseSongHash(window.location.hash);
+  if (parsed && parsed.id === overlay.id) return overlay;
+  return overlay.backgroundHash === window.location.hash ? overlay : null;
+}
+
+function writeSongOverlay(overlay, backgroundHash, push = false) {
+  const state = {...window.history.state};
+  if (overlay) {
+    state.songOverlay = {...overlay, backgroundHash};
+    if (overlay.versionId && !overlay.practiceEventId) state.songOverlay.practiceEventId = newPracticeEventId();
+  } else {
+    delete state.songOverlay;
+  }
+  const url = new URL(window.location.href);
+  url.hash = overlay ? buildSongHash(overlay.id, overlay.versionId) : backgroundHash;
+  if (push) window.history.pushState(state, '', url);
+  else window.history.replaceState(state, '', url);
+  return state.songOverlay || null;
+}
+
 export function ClassroomApp() {
   const catalog = useCatalog();
   const songCatalog = catalog.songs;
   const initialSong = parseSongHash(window.location.hash);
-  const [hash,setHash]=useState(()=>(initialSong ? '' : window.location.hash));
-  const [overlayId,setOverlayId]=useState(initialSong);
+  const initialBackground = initialSong ? (window.history.state?.songOverlay?.backgroundHash || '') : window.location.hash;
+  const [hash,setHash]=useState(initialBackground);
+  const [overlayId,setOverlayId]=useState(() => initialSong || currentSongOverlay());
   const [toast,setToast]=useState(null);
   const toastTimer=useRef(null);
-  const lastNonSongHash=useRef(initialSong ? '' : window.location.hash);
+  const lastNonSongHash=useRef(initialBackground);
 
-  useEffect(()=>{
-    if (!window.location.hash.startsWith('#song?')) return;
-    const url = new URL(window.location.href);
-    url.hash = '';
-    window.history.replaceState(window.history.state, '', url);
-  },[]);
+  const closeOverlay = useCallback(() => {
+    const active = currentSongOverlay();
+    if (active?.canGoBack) {
+      window.history.back();
+    } else {
+      writeSongOverlay(null, active?.backgroundHash ?? lastNonSongHash.current);
+      setOverlayId(null);
+    }
+  }, []);
+
+  const changeVersion = useCallback(versionId => {
+    const overlay = currentSongOverlay();
+    if (overlay) {
+      setOverlayId(writeSongOverlay({
+        ...overlay,
+        versionId: versionId || undefined,
+        practiceEventId: undefined,
+      }, overlay.backgroundHash));
+    }
+  }, []);
 
   const showToastMessage=useCallback((message,tone='info')=>{
     if(!message)return;
@@ -114,7 +165,7 @@ export function ClassroomApp() {
     if(window.location.hash!==fromHash)return;
     const url=new URL(window.location.href);
     url.hash=link ? 'transcribe?url='+encodeURIComponent(link) : 'transcribe';
-    window.history.replaceState(window.history.state,'',url);
+    writeSongOverlay(null, url.hash);
     lastNonSongHash.current=url.hash;
     setHash(url.hash);
     setOverlayId(null);
@@ -122,27 +173,41 @@ export function ClassroomApp() {
   },[showToastMessage]);
 
   useEffect(()=>{
-    const update=()=>{
-      const next=window.location.hash;
-      if(next.startsWith('#song?')){
-        const parsed=parseSongHash(next);
-        const url=new URL(window.location.href);
-        url.hash=lastNonSongHash.current;
-        window.history.replaceState(window.history.state,'',url);
-        if(parsed)setOverlayId(parsed);
-        return;
+    const update = () => {
+      const next = window.location.hash;
+      const song = parseSongHash(next);
+      if (song) {
+        const stateOverlay = window.history.state?.songOverlay;
+        const background = stateOverlay?.backgroundHash ?? lastNonSongHash.current;
+        const canGoBack = stateOverlay ? Boolean(stateOverlay.canGoBack) : true;
+        setOverlayId(writeSongOverlay({...song, canGoBack}, background));
+        setHash(background);
+      } else {
+        lastNonSongHash.current = next;
+        setHash(next);
+        setOverlayId(currentSongOverlay());
       }
-      lastNonSongHash.current=next;
-      setHash(next);
-      setOverlayId(null);
     };
-    const open=event=>setOverlayId({id:event.detail.id,versionId:event.detail.versionId});
+    const open = event => {
+      if (!event.detail?.id) return;
+      const existing = currentSongOverlay();
+      const background = existing ? existing.backgroundHash : lastNonSongHash.current;
+      const overlay = {id: event.detail.id, versionId: event.detail.versionId, canGoBack: existing ? Boolean(existing.canGoBack) : true};
+      setOverlayId(writeSongOverlay(overlay, background, !existing));
+    };
+    const directSong = parseSongHash(window.location.hash);
+    if (directSong) {
+      const existing = window.history.state?.songOverlay;
+      setOverlayId(writeSongOverlay({...directSong, canGoBack: Boolean(existing?.canGoBack)}, lastNonSongHash.current));
+    }
     const showToast=event=>showToastMessage(event.detail?.message,event.detail?.tone||'info');
     window.addEventListener('hashchange',update);
+    window.addEventListener('popstate',update);
     window.addEventListener('classroom:open-song',open);
     window.addEventListener('classroom:toast',showToast);
     return()=>{
       window.removeEventListener('hashchange',update);
+      window.removeEventListener('popstate',update);
       window.removeEventListener('classroom:open-song',open);
       window.removeEventListener('classroom:toast',showToast);
       clearTimeout(toastTimer.current);
@@ -153,7 +218,7 @@ export function ClassroomApp() {
   const overlaySong = overlayId ? songCatalog.find(song=>song.id===overlayId.id) || null : null;
   useEffect(()=>{
     if(!overlayId){ retriedOverlayId.current=''; return; }
-    if(catalog.loading) return;
+    if(catalog.loading || catalog.error) return;
     if(overlaySong){ retriedOverlayId.current=''; return; }
     const key=`${overlayId.id}:${overlayId.versionId||''}`;
     if(retriedOverlayId.current!==key){
@@ -162,11 +227,12 @@ export function ClassroomApp() {
       return;
     }
     retriedOverlayId.current='';
+    writeSongOverlay(null, lastNonSongHash.current);
     setOverlayId(null);
     setToast({message:'歌曲不存在或已下架。',tone:'warning'});
     clearTimeout(toastTimer.current);
     toastTimer.current=setTimeout(()=>setToast(null),3000);
-  },[overlayId,catalog.loading,overlaySong]);
+  },[overlayId,catalog.loading,catalog.error,overlaySong]);
 
   const isWorkbench=hash.startsWith('#workbench');
   const isTranscribe=hash.startsWith('#transcribe');
@@ -191,12 +257,12 @@ export function ClassroomApp() {
     <MotionSwap motionKey={routeKey} motionOrder={routeKey === 'home' ? 0 : routeKey === 'scores' ? 1 : 2} preset="route" onReady={()=>window.scrollTo({top:0,behavior:'instant'})}>
       <div className="classroom-route" inert={overlayPresence.present?true:undefined}>{content}</div>
     </MotionSwap>
-    <MotionPresence show={overlayVisible}>{overlayVisible&&<SongDetail key={`overlay-${overlayId.id}-${overlayId.versionId || 'list'}`} song={overlaySong} initialVersionId={overlayId.versionId} returnLabel={returnLabel} onClose={()=>setOverlayId(null)}/>}</MotionPresence>
+    <MotionPresence show={overlayVisible}>{overlayVisible&&<SongDetail key={overlayId.id} song={overlaySong} selectedId={overlayId.versionId} practiceEventId={overlayId.practiceEventId} onVersionChange={changeVersion} returnLabel={returnLabel} onClose={closeOverlay}/>}</MotionPresence>
     {createPortal(<MotionPresence show={!!toast} preset="toast">{toast&&<div className={`toast toast--${toast.tone||'info'}`} role={toast.tone==='error'||toast.tone==='warning'?'alert':'status'}>{toast.tone==='error'||toast.tone==='warning'?<Warning size={20} weight="duotone"/>:<CheckCircle size={20} weight="duotone"/>}{toast.message}</div>}</MotionPresence>, document.body)}
   </PageLayout>;
 }
 
-function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返回搜索结果'}) {
+function SongDetail({song: catalogSong,onClose,selectedId,practiceEventId,onVersionChange,returnLabel='返回搜索结果'}) {
   const motion = useMotionSurface('dialog');
   const catalog = useCatalog();
   const metrics = useScoreMetrics(catalogSong.id);
@@ -221,7 +287,6 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
   const setSongSaved=next=>setSongFavorites(values=>(typeof next==='function'?next(values.includes(song.id)):next)?[...new Set([...values,song.id])]:values.filter(id=>id!==song.id));
   const [section,setSection]=useState('versions');
   const [discussionCount,setDiscussionCount]=useState(0);
-  const [selectedId,setSelectedId]=useState(initialVersionId || null);
   const selected = versions.find(version => version.id === selectedId);
   const activeVersionId = selected?.id;
   const activeOpening = useRef(null);
@@ -239,20 +304,21 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
   useEffect(() => {
     const versionId = selected?.id;
     if (!versionId) { activeOpening.current = null; return; }
-    if (activeOpening.current === versionId) return;
-    activeOpening.current = versionId;
-    void recordPracticeOpening(song.id, versionId).catch(() => {
+    if (!practiceEventId || activeOpening.current === practiceEventId) return;
+    activeOpening.current = practiceEventId;
+    void recordPracticeOpening(song.id, versionId, practiceEventId).catch(() => {
       window.dispatchEvent(new CustomEvent('classroom:toast', {detail: {message: '暂时未能同步这次练习次数。', tone: 'warning'}}));
     });
-  }, [song.id, selected?.id]);
+  }, [song.id, selected?.id, practiceEventId]);
   const [tempo,setTempo]=useState(80);
+  const [videoOpen,setVideoOpen]=useState(false);
   const [playing,setPlaying]=useState(false);
   const [toast,setToast]=useState('');
   const overlayDialog=useRef(null);
   const dialog=useRef(null),audio=useRef(null),nodes=useRef([]),timer=useRef(null),toastTimer=useRef(null);
   const stop=()=>{nodes.current.forEach(node=>{try{node.stop();}catch{}});nodes.current=[];clearTimeout(timer.current);setPlaying(false);};
   const notify=text=>{setToast(text);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),3200);};
-  const close=()=>{stop();setSelectedId(null);};
+  const close=()=>{stop();onVersionChange(null);};
   const back=()=>{onClose();};
   useEffect(()=>{const previousTitle=document.title;document.title=`${song.title} · 玩家编配版本 · 谱芽岛`;return()=>{document.title=previousTitle;};},[song.title]);
   useEffect(()=>()=>{nodes.current.forEach(node=>{try{node.stop();}catch{}});clearTimeout(timer.current);clearTimeout(toastTimer.current);audio.current?.close();},[]);
@@ -261,7 +327,7 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
   useEffect(()=>{if(!practicePresence.present)return;const previous=document.activeElement, closingRoot=dialog.current;dialog.current?.focus();const escape=event=>{if(event.key==='Escape')close();if(event.key==='Tab'){const controls=[...(overlayDialog.current?.querySelectorAll('button,input,select')||[])].filter(el=>!el.disabled&&el.getClientRects().length);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&(document.activeElement===first||document.activeElement===dialog.current)){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}};document.addEventListener('keydown',escape);return()=>{document.removeEventListener('keydown',escape);restoreOverlayFocus(previous,closingRoot);};},[practicePresence.present]);
   const play=async()=>{if(playing){stop();return;}audio.current ||= new (window.AudioContext||window.webkitAudioContext)();await audio.current.resume();const start=audio.current.currentTime+.05,beat=60/tempo;[60,64,67,72,67,64,62,60].forEach((note,i)=>{const osc=audio.current.createOscillator(),gain=audio.current.createGain();osc.type=selected?.instrument==='钢琴'?'sine':'triangle';osc.frequency.value=440*Math.pow(2,(note-69)/12);gain.gain.setValueAtTime(0,start+i*beat);gain.gain.linearRampToValueAtTime(.12,start+i*beat+.015);gain.gain.exponentialRampToValueAtTime(.001,start+(i+.95)*beat);osc.connect(gain);gain.connect(audio.current.destination);osc.start(start+i*beat);osc.stop(start+(i+1)*beat);nodes.current.push(osc);});setPlaying(true);timer.current=setTimeout(()=>setPlaying(false),beat*8000);notify('正在播放练习音色。');};
   const change=(key,value)=>setFilters(previous=>({...previous,[key]:value}));
-  const performances=demoPerformances.map(performance=>({...performance,singer:performance.singer||song.artist,count:versions.filter(version=>version.performanceId===performance.id).length})).filter(performance=>performance.count>0);
+  const performances=demoPerformances.map(performance=>({...performance,kind:performance.id==='original'&&singerCredits(song).length>1?'翻唱':performance.kind,singer:performance.singer||song.artist,count:versions.filter(version=>version.performanceId===performance.id).length})).filter(performance=>performance.count>0);
   const performanceLabel=version=>{const performance=performances.find(item=>item.id===version.performanceId);return `${performance.kind} · ${performance.singer}`;};
   const visible=versions.filter(version=>(filters.singer==='all'||version.performanceId===filters.singer)&&(filters.instrument==='全部乐器'||version.instrument===filters.instrument)&&(filters.level==='难度'||version.level===Number(filters.level))&&(filters.type==='谱子类型'||version.type===filters.type)&&(filters.key==='调性'||version.key===filters.key));
   visible.sort((a,b)=>sort==='最新发布'?b.created_at.localeCompare(a.created_at):sort==='评分最高'?(b.rating||0)-(a.rating||0)||(b.ratingCount||0)-(a.ratingCount||0)||versionRank(a)-versionRank(b):sort==='最适合新手'?a.level-b.level:(b.practiceCount||0)-(a.practiceCount||0)||versionRank(a)-versionRank(b));
@@ -274,16 +340,33 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
   const ytSourceUrl = song.source && song.source.platform !== 'upload'
     ? (song.source.source_url || (song.source.video_id ? `https://www.youtube.com/watch?v=${song.source.video_id}` : ''))
     : '';
-  const versionBadgeLabel = version => (isPublishedAiTab(version) && (!version.badge || version.badge === '新上架') ? OFFICIAL_AI_TAG : version.badge);
-  const openVersion = version => {stop();setSelectedId(version.id);};
+  const videoId = song.source?.platform === 'upload' ? null
+    : youtubeId(ytSourceUrl) || (/^[\w-]{11}$/.test(song.source?.video_id || '') ? song.source.video_id : null);
+  const versionBadgeLabel = version => (isPublishedAiTab(version) && (!version.badge || version.badge === '新上架') ? OFFICIAL_AI_TAG
+    : version.badge === '新上架' && !isNewlyPublished(version.created_at) ? '' : version.badge);
+  const openVersion = version => {stop();setVideoOpen(false);onVersionChange(version.id);};
   return <div {...motion} className="song-detail-mode detail-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)onClose();}}>
     <div className={'detail-overlay-frame'+(practicePresence.present?' has-practice':'')} role="dialog" aria-modal="true" aria-label={`${song.title} · 选择乐谱版本`} tabIndex={-1} ref={overlayDialog}><div className="detail-overlay-header">{!practicePresence.present&&<><button className="detail-back" onClick={back}><ArrowLeft size={16}/>{returnLabel}</button>{sectionNav}</>}<button className="detail-overlay-close" aria-label="关闭版本选择" onClick={onClose}><X size={21}/></button></div>
     <main data-motion="page" data-motion-state={practicePresence.present?'exit':'enter'} className="song-detail-page" hidden={practicePresence.present}>
-      <div className="detail-main"><section className="detail-summary" id="detail-song-info" aria-label="歌曲信息"><button className="detail-cover" onClick={play} aria-label={`试听${song.title}`}><img src={isRemoteCover(song.cover)?song.cover:song.cover?detailAssets+song.cover:assets+`score-library/cover-${song.id}.png`} onError={event=>{if(remoteCoverFallback(event))return;if(!event.currentTarget.dataset.fallback){event.currentTarget.dataset.fallback='true';event.currentTarget.src=assets+`score-${song.id}.png`;}}} alt={`${song.title}歌曲封面`}/><span>{playing?<Pause size={20} weight="fill"/>:<Play size={20} weight="fill"/>}</span></button>
+      <div className="detail-main"><section className="detail-summary" id="detail-song-info" aria-label="歌曲信息">
+        <div className="detail-cover detail-media">
+          {videoOpen && <iframe className="detail-video" title={`《${song.title}》 · YouTube`}
+            src={`https://www.youtube.com/embed/${videoId}?autoplay=1&playsinline=1`}
+            allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowFullScreen
+            referrerPolicy="strict-origin-when-cross-origin"/>}
+          <button type="button" className={videoOpen ? 'detail-video-close' : 'detail-cover'}
+            onClick={videoId ? () => setVideoOpen(open => !open) : play}
+            aria-label={videoId ? (videoOpen ? '关闭影片' : '播放 YouTube 原曲') : `试听${song.title}`}>
+            {videoOpen ? <X size={15}/> : <>
+              <img src={isRemoteCover(song.cover)?song.cover:song.cover?detailAssets+song.cover:assets+`score-library/cover-${song.id}.png`} onError={event=>{if(remoteCoverFallback(event))return;if(!event.currentTarget.dataset.fallback){event.currentTarget.dataset.fallback='true';event.currentTarget.src=assets+`score-${song.id}.png`;}}} alt={`${song.title}歌曲封面`}/>
+              <span>{playing ? <Pause size={20} weight="fill"/> : <Play size={20} weight="fill"/>}</span>
+            </>}
+          </button>
+        </div>
         <div className="detail-song-copy">
           <h2>《{song.title}》</h2>
           <p className="detail-credits">
-            <span><FileText size={14}/>原唱：{song.artist}</span>
+            {singerCredits(song).map(([role, name], index) => <span key={role}>{index === 0 && <FileText size={14}/>}{role}：{name}</span>)}
             {song.source ? <>
               {song.source.lyricist && <span>作词：{song.source.lyricist}</span>}
               {song.source.composer && <span>作曲：{song.source.composer}</span>}
@@ -328,6 +411,7 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
               const isSaved=saved.includes(version.id);
               const ai = isPublishedAiTab(version);
               const title = archiveVersionTitle(song, version);
+              const details = versionDetails(version);
               const open = () => openVersion(version);
               return <div className="detail-list-row" role="row" key={version.id} onClick={event=>{if(!event.target.closest('button, details'))open();}}>
                 <div className="detail-list-version" role="cell">
@@ -340,13 +424,13 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
                       <VersionBadge label={versionBadgeLabel(version)}/>
                     </div>
                     <div className="detail-list-byline">
-                      <img src={detailAssets+`avatar-${version.avatar}.png`} alt=""/>
-                      <strong>{version.publisherName || version.author}</strong>
+                      {ai ? <PublisherAvatar version={version} user={user}/> : <img src={detailAssets+`avatar-${version.avatar}.png`} alt=""/>}
+                      <strong>{publisherLabel(version, user)}</strong>
                       {ai ? <span className="detail-publisher-tag" title={AI_PUBLISHER_DESCRIPTION}>{AI_PUBLISHER_TAG}</span>
                         : version.certified&&<CheckCircle size={13} weight="fill" className="detail-list-certified" aria-label="认证作者"/>}
                       <span className="detail-list-dot" aria-hidden="true"/>
                       <span className="detail-list-performer"><Microphone size={12}/>{performanceLabel(version)}</span>
-                      {version.description&&<><span className="detail-list-dot is-desc" aria-hidden="true"/><span className="detail-list-desc" title={version.description}>{version.description}</span></>}
+                      {details&&<><span className="detail-list-dot is-desc" aria-hidden="true"/><span className="detail-list-desc" title={details}>{details}</span></>}
                     </div>
                   </div>
                 </div>
@@ -360,7 +444,7 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
                 <div className="detail-list-cell" role="cell"><ScoreRatingControl songId={song.id} versionId={version.id} rating={version.rating} ratingCount={version.ratingCount}/></div>
                 <div className="detail-list-cell detail-list-date" role="cell">{new Date(version.created_at).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})}<small>{new Date(version.created_at).getFullYear()}</small></div>
                 <div className="detail-list-actions" role="cell">
-                  <button type="button" className="detail-list-save" aria-label={`${isSaved?'取消收藏':'收藏'}${version.author}的${version.subtitle}`} aria-pressed={isSaved} onClick={()=>setSaved(previous=>previous.includes(version.id)?previous.filter(id=>id!==version.id):[...previous,version.id])}><Heart size={17} weight={isSaved?'fill':'regular'}/></button>
+                  <button type="button" className="detail-list-save" aria-label={`${isSaved?'取消收藏':'收藏'}${version.author}的${ai ? title : version.subtitle}`} aria-pressed={isSaved} onClick={()=>setSaved(previous=>previous.includes(version.id)?previous.filter(id=>id!==version.id):[...previous,version.id])}><Heart size={17} weight={isSaved?'fill':'regular'}/></button>
                   <button type="button" className="detail-list-practice" onClick={open}><Play size={12} weight="fill"/>开始练习</button>
                 </div>
               </div>;
@@ -370,13 +454,14 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
           <div className="detail-version-grid">{visible.map(version => {
             const ai = isPublishedAiTab(version);
             const title = archiveVersionTitle(song, version);
-            const publisher = version.publisherName || version.author;
+            const details = versionDetails(version);
+            const publisher = publisherLabel(version, user);
             const isSaved = saved.includes(version.id);
             const open = () => openVersion(version);
             return <article className={`detail-version-card${ai ? ' has-tab-preview' : ''}`} key={version.id} onClick={event => {if (!event.target.closest('button, details')) open();}}>
               <VersionBadge label={versionBadgeLabel(version)}/>
               <button className="detail-version-save" aria-label={`${isSaved ? '取消收藏' : '收藏'}${title}`} aria-pressed={isSaved} onClick={() => setSaved(previous => isSaved ? previous.filter(id => id !== version.id) : [...previous, version.id])}><Heart size={20} weight={isSaved ? 'fill' : 'regular'}/></button>
-              <div className="detail-author"><img src={detailAssets + `avatar-${version.avatar}.png`} alt=""/><strong>{publisher}</strong>
+              <div className="detail-author">{ai ? <PublisherAvatar version={version} user={user}/> : <img src={detailAssets + `avatar-${version.avatar}.png`} alt=""/>}<strong>{publisher}</strong>
                 {ai ? <span className="detail-publisher-tag" title={AI_PUBLISHER_DESCRIPTION}>{AI_PUBLISHER_TAG}</span> : <span>{version.certified ? '认证作者' : '编配作者'}</span>}
               </div>
               <h3><button className="detail-version-open" onClick={open} aria-label={`打开${title}`} title={title}>{title}</button></h3>
@@ -388,7 +473,7 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
               </div>
               {ai ? <PublishedTabPreview songId={song.id} versionId={version.id} piano={isPublishedPiano(version)} onOpen={open}/>
                 : <div className="detail-sheet-strip" role="img" aria-label={`${version.instrument}编配谱面预览`}>{[0,1].map(row => <img key={row} className="detail-sheet-row" src={detailAssets + `sheet-${version.sheet}.png`} alt=""/>)}</div>}
-              <p className="detail-version-description">{version.description}</p>
+              <p className="detail-version-description" title={details}>{details}</p>
               <div className="detail-version-stats"><span><SpeakerHigh size={16}/>{formatPracticeTotal(version.practiceCount)}次练习</span><ScoreRatingControl songId={song.id} versionId={version.id} rating={version.rating} ratingCount={version.ratingCount}/><small>收录：{new Date(version.created_at).toLocaleDateString()}</small></div>
             </article>;
           })}</div>

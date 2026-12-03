@@ -194,8 +194,10 @@ class Client:
     def health(self, timeout=(1, 3)):
         return self.call('GET', '/health', timeout=timeout).json()
 
-    def upload(self, wav, label, progress):
+    def upload(self, wav, label, progress, transcriber='muscriptor-large'):
         headers = {'Content-Type': 'audio/wav', 'X-Job-Label': label.encode('ascii', 'ignore').decode()[:120]}
+        if transcriber != 'muscriptor-large':
+            headers['X-Transcriber'] = transcriber
         with wav.open('rb') as handle:
             return self.call('POST', '/jobs', timeout=(5, 600), data=Upload(handle, wav.stat().st_size, progress), headers=headers).json()
 
@@ -217,7 +219,7 @@ def describe(client, health, where):
     device = health.get('device') or {}
     queue = '空闲' if not health.get('busy') else f"正在转录，另有 {health.get('waiting', 0)} 首排队"
     return {'available': bool(health.get('weights')), 'configured': True, 'client': client, 'url': client.url,
-            'device': device, 'host': health.get('host'),
+            'device': device, 'host': health.get('host'), 'transcribers': health.get('transcribers', ['muscriptor-large']),
             'detail': f"{device.get('name', client.label)} · {where} · {queue}" if health.get('weights') else '那边缺少 MuScriptor 权重'}
 
 

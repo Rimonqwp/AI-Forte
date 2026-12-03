@@ -6,7 +6,7 @@ import pytest
 pytest.importorskip('guitarpro')
 pytest.importorskip('mido')
 
-from workbench import arrange, embellish, media, song_titles  # noqa: E402
+from workbench import arrange, embellish, jobs, media, song_titles  # noqa: E402
 from workbench.analysis import analyse  # noqa: E402
 from workbench.playability import check  # noqa: E402
 
@@ -428,6 +428,52 @@ def test_lyric_video_titles():
     assert (guess['title'], guess['artist']) == ('情歌', '')
     guess = media.suggest_song({'title': '《情歌》', 'channel': '梁靜茹 - Topic'})
     assert (guess['title'], guess['artist']) == ('情歌', '梁靜茹')
+
+
+ALASKA = '藍心羽 - 阿拉斯加海灣【原唱：菲道爾】【動態歌詞】「上天啊 難道你看不出我很愛她...」♪'
+
+
+@pytest.mark.parametrize(('video', 'title', 'artist', 'original'), [
+    # A cover: the singer heard, and who sang it first.
+    ({'title': ALASKA, 'description': '作詞：菲道爾/李康寧\n作曲：菲道爾'}, '阿拉斯加海灣', '藍心羽', '菲道爾'),
+    ({'title': '阿拉斯加海灣 - 藍心羽（原唱 菲道爾）'}, '阿拉斯加海灣', '藍心羽', '菲道爾'),
+    ({'title': '晴天（原唱：周杰倫）- 小夏'}, '晴天', '小夏', '周杰倫'),
+    ({'title': '小夏《晴天》原唱：周杰倫 Jay Chou Official MV'}, '晴天', '小夏', '周杰倫 Jay Chou'),
+    ({'title': '單依純 - 永不失聯的愛 | 原唱：周興哲 | 純享版'}, '永不失聯的愛', '單依純', '周興哲'),
+    ({'title': '周深 - 大魚 (cover 雙笙)'}, '大魚', '周深', '雙笙'),
+    ({'title': '周杰倫 - 晴天 (Cover by 小夏)'}, '晴天', '小夏', '周杰倫'),
+    ({'title': '梁靜茹 - 情歌', 'description': '演唱：梁靜茹\n原唱：某歌手'}, '情歌', '梁靜茹', '某歌手'),
+    ({'title': '《晴天》【翻唱：小夏】', 'description': '原唱：周杰倫'}, '晴天', '小夏', '周杰倫'),
+    ({'title': 'x', 'track': '大魚', 'artist': '周深', 'description': '原唱：雙笙'}, '大魚', '周深', '雙笙'),
+    # The original recording: nothing to add, and the other way of writing the name is the same person.
+    ({'title': '周杰伦 - 晴天【原唱：周杰倫】'}, '晴天', '周杰伦', None),
+    ({'title': '林憶蓮 Sandy Lam - 至少還有你', 'description': '原唱：林憶蓮'}, '至少還有你', '林憶蓮 Sandy Lam', None),
+    ({'title': '阿拉斯加海灣【原唱：菲道爾】【動態歌詞】'}, '阿拉斯加海灣', '菲道爾', None),
+    ({'title': '《阿拉斯加海灣》原唱：菲道爾 完整版'}, '阿拉斯加海灣', '菲道爾', None),
+    # Nobody is named as the first singer, so nobody is put down as one.
+    ({'title': '小夏 - 晴天（翻唱版）'}, '晴天', '小夏', None),
+    ({'title': '晴天（cover by 小夏）'}, '晴天', '小夏', None),
+    ({'title': '《晴天》【翻唱 小夏】'}, '晴天', '小夏', None),
+    ({'title': '嘉宾 - 张远「我放下所有回忆 来成全你的爱情」【动态歌词/Moonlight Tunes】'}, '嘉宾', '张远', None),
+])
+def test_a_cover_names_its_singer_and_the_original_singer(video, title, artist, original):
+    guess = media.suggest_song({'channel': 'Angelic Music World', **video})
+    assert (guess['title'], guess['artist'], guess.get('original_artist')) == (title, artist, original)
+
+
+def test_an_uploaded_cover_names_both_singers():
+    assert media.suggest_from_file('藍心羽 - 阿拉斯加海灣(原唱：菲道爾).mp3', {}) == {
+        'title': '阿拉斯加海灣', 'artist': '藍心羽', 'original_artist': '菲道爾'}
+
+
+def test_a_job_from_before_names_the_singer_of_the_cover(tmp_path):
+    store = jobs.Store(tmp_path)
+    saved = {'title': '阿拉斯加海灣', 'artist': '菲道爾', 'composer': '菲道爾'}
+    store.save({'id': 'old', 'created_at': 1, 'video': {'title': ALASKA, 'suggestion': saved}})
+    store.save({'id': 'plain', 'created_at': 2, 'video': {'title': '晴天 - 周杰伦', 'suggestion': {'title': '晴天', 'artist': '周杰伦'}}})
+    wanted = {**saved, 'artist': '藍心羽', 'original_artist': '菲道爾'}
+    assert store.get('old')['video']['suggestion'] == wanted
+    assert [job['video']['suggestion']['artist'] for job in store.list()] == ['周杰伦', '藍心羽']
 
 
 def test_each_model_uses_its_own_relay_address(monkeypatch):

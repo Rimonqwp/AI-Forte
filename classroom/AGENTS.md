@@ -90,6 +90,8 @@ The user clarified that Start Practice opens only the song detail content panel 
 
 Arrangement status tags use compact paper labels with a thin outline, an ink-colored left edge, pale semantic backgrounds and dark readable text. Give official recommendations sage, popular coral, new arrivals teal, advanced lilac, featured sand, beginner leaf and light practice blue. Use matching outline icons instead of the repeated filled crown. Keep labels clear of author portraits on desktop and phone.
 
+Keep version filters and sorting controls grouped on the left with consistent compact gaps. Do not distribute sort buttons across the available row width; narrow screens may wrap the whole group onto another line.
+
 In the song information panel, show supported instruments derived from all available arrangement versions, independent of active filters. Show full instrument names for up to three instruments; for more, show icons with accessible names and hover labels. Keep this information visible in both the standalone detail page and practice dialog.
 
 Version status labels must sit inside the card with a visible gap below the top border. Shift the rest of the card content down with them and preserve space between labels and author portraits on desktop and phone.
@@ -359,3 +361,13 @@ Administrators can create shared named/color tags, rename or delete them, and as
 Use the same catalog song title in search results, search suggestions, and song details. Show published AI versions as song title followed by AI 转译, with the verified publishing account and a label that credits the user for reviewing and publishing the transcription. Preview the first two bars of the actual tab on one row and scale the notation to the card width. Show the loaded notation on its own in a labeled button that opens the full score. In compact rows show the available transposition count. On cards show only the score key followed by an ellipsis when transposition is available. Keep the full list available when expanded. Put the source link on a themed button and keep the AI badge out of the song metadata tags.
 
 For practice counts, ratings, and favourites, follow `docs/classroom/score-statistics.md` from the repository root. Count each opening of a specific version once for both guests and signed-in users.
+
+In song details, activating a YouTube song cover plays the original video within the existing cover bounds at every breakpoint, with the surrounding layout stationary. Entering an arrangement or leaving the dialog stops the video.
+
+Opening a song or arrangement keeps it in the shared detail dialog. Refresh restores the selected song and version on the originating page; closing returns to that page.
+
+Vertically center the song cover and the arrangement advice panel in their grid row alongside the song information.
+
+## Hover submenu prediction cone
+
+Any hover-triggered submenu added in `classroom/src/` must reuse `src/submenu-aim.js` and `src/useSubmenuAim.js` instead of switching immediately on raw hover events. When a submenu is open, form a triangle from the mouse's recent previous position and the two corners of the submenu's near edge: keep the open submenu alive while the mouse moves inside the triangle without switching on sibling items along the way, switch immediately when the mouse exits the triangle, and switch after 300ms (`DEFAULT_HOLD_DELAY_MS`) if the mouse stops inside the triangle. Restrict prediction-cone gating to `pointerType === 'mouse'` and keep keyboard and touch interactions unchanged (calling `activateImmediately` on keyboard/click/touch activation to cancel any pending hover timer).

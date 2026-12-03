@@ -93,8 +93,12 @@ const PianoRow = memo(function PianoRow({score, hands, chords, first, count, act
         <span className="tab-bar-number">{bar + 1}</span>
       </button>;
     })}
-    {layout && layout.map((box, i) => chords[first + i].map(chord =>
-      <span key={`${i}-${chord.offset}`} className="piano-chord" style={{left: `${positionIn(box, chord.offset)}%`}}>{chord.name}</span>))}
+    {layout && layout.map((box, i) => {
+      const bar = first + i;
+      const numClear = bar >= 99 ? 34 : bar >= 9 ? 28 : 24;
+      return chords[bar].map(chord =>
+        <span key={`${i}-${chord.offset}`} className="piano-chord" style={{left: `max(${positionIn(box, chord.offset)}%, calc(${box.left}% + ${numClear}px))`}}>{chord.name}</span>);
+    })}
     {layout && cursor !== null && active >= first && active < first + count &&
       <span className="tab-cursor piano-cursor" style={{left: `${positionIn(layout[active - first], cursor - active * 16)}%`}}/>}
   </div>;
@@ -143,7 +147,7 @@ export function printPiano(score, title, artist) {
   return true;
 }
 
-export function PianoSheet({score, audioUrl, title, artist, initialListening = {}, onListeningChange, visibleRows, levels, onLevelChange, hideToolbar = false, autoScroll = true, followHighlight = true, zoom = 100, controlRef, onPlaybackState}) {
+export function PianoSheet({score, audioUrl, title, artist, initialListening = {}, onListeningChange, visibleRows, levels, onLevelChange, hideToolbar = false, autoScroll = true, followHighlight = true, zoom = 100, volume = 100, controlRef, onPlaybackState}) {
   const host = useRef(null);
   const perRow = useBarsPerRow(host);
   const [playing, setPlaying] = useState(false);
@@ -187,6 +191,12 @@ export function PianoSheet({score, audioUrl, title, artist, initialListening = {
   };
   useEffect(() => () => { stop(); context.current?.close(); }, []);
   useEffect(() => { stop(); setCursor(null); setPlayError(''); }, [rate, source, hands, score, audioUrl]);
+  const masterGainRef = useRef(0.8);
+  masterGainRef.current = Math.max(0, Math.min(1, volume / 100)) * 0.8;
+  useEffect(() => {
+    if (!master.current || !context.current) return;
+    master.current.gain.setValueAtTime(masterGainRef.current, context.current.currentTime);
+  }, [volume]);
 
   const playFrom = async (fromStep, last) => {
     stop();
@@ -219,12 +229,12 @@ export function PianoSheet({score, audioUrl, title, artist, initialListening = {
       const scoreTimeAt = time => fromTime + (time - startAt) * rate;
       if (bank) {
         run.piano = createPianoPlayer(ctx, master.current, bank, score, timing, hands);
-        const volume = master.current.gain;
-        volume.cancelScheduledValues(ctx.currentTime);
-        volume.setValueAtTime(.8, ctx.currentTime);
+        const volumeNode = master.current.gain;
+        volumeNode.cancelScheduledValues(ctx.currentTime);
+        volumeNode.setValueAtTime(masterGainRef.current, ctx.currentTime);
         if (last != null) { // A ringing note must not run past the last selected bar.
-          volume.setValueAtTime(.8, Math.max(startAt, endAt - .008));
-          volume.linearRampToValueAtTime(0, endAt);
+          volumeNode.setValueAtTime(masterGainRef.current, Math.max(startAt, endAt - .008));
+          volumeNode.linearRampToValueAtTime(0, endAt);
         }
         let scheduled = fromStep;
         const ahead = () => {
@@ -237,8 +247,8 @@ export function PianoSheet({score, audioUrl, title, artist, initialListening = {
         ahead();
         run.scheduler = setInterval(ahead, 400);
         run.extend = () => {
-          volume.cancelScheduledValues(ctx.currentTime);
-          volume.setValueAtTime(.8, ctx.currentTime);
+          volumeNode.cancelScheduledValues(ctx.currentTime);
+          volumeNode.setValueAtTime(masterGainRef.current, ctx.currentTime);
           ahead();
         };
       }
@@ -457,7 +467,7 @@ export function PianoSheet({score, audioUrl, title, artist, initialListening = {
       <CustomSelect label="试听速度" className="tab-rate" value={String(rate)} onChange={value => setRate(Number(value))}
         options={[.5, .75, 1].map(value => ({value: String(value), label: `速度 ${Math.round(value * 100)}%`}))}/>
       {levels && <CustomSelect label="难易度" className="piano-level" value={levels.value} onChange={onLevelChange} disabled={!!levels.busy}
-        options={levels.items.map(({id, label, ready}) => ({value: id, label: levels.busy === id ? (ready ? '正在打开…' : '正在生成…') : `难易度 ${label}`}))}/>}
+        options={levels.items.map(({id, label, ready, mark}) => ({value: id, mark, label: levels.busy === id ? (ready ? '正在打开…' : '正在生成…') : `难易度 ${label}`}))}/>}
       {audioUrl && <div className="tab-source" role="radiogroup" aria-label="试听内容">
         {[['tab', '谱面', PianoKeys], ['original', '原曲', Waveform], ['both', '对照', SpeakerHigh]].map(([value, label, Icon]) =>
           <button type="button" key={value} role="radio" aria-checked={source === value} className={source === value ? 'active' : ''} onClick={() => setSource(value)}><Icon size={14}/>{label}</button>)}

@@ -185,6 +185,21 @@ test('starting on a slide target plays that note instead of skipping an offscree
   assert.equal(source.playbackRate.events.filter(event => event.type === 'exponential').length, 0);
 });
 
+test('seeking inside a tied note plays its decay once across scheduling windows', () => {
+  const held = note({step: 15, steps: 6, string: 3, fret: 0});
+  for (const rate of [1, 0.75]) {
+    const {ctx, engine} = player([held]);
+    engine.schedule(16, 19, 10, 16, rate);
+    engine.schedule(19, 24, 10, 16, rate);
+    const [source] = sources(ctx);
+    assert.equal(sources(ctx).length, 1);
+    const factor = hz(soundingPitch(held)) / bank.get(ctx, held.string, soundingPitch(held)).frequency;
+    near(source.starts[0][0], 10);
+    near(source.starts[0][1], (timing.time(16) - timing.time(15)) * factor / rate);
+    near(releaseStart(ctx), 10 + (timing.time(21) - timing.time(16)) / rate);
+  }
+});
+
 test('ending and stopping voices disconnects sources, envelopes, harmonic filters and vibrato', () => {
   const {ctx, output, engine} = player([
     note({tech: 'harmonic', fret: 12, vibrato: true}),

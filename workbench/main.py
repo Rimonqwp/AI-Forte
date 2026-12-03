@@ -8,18 +8,21 @@ Keys are never written to disk by this service or returned by it.
 import hashlib
 import importlib.util
 import os
+import threading
 import time
 import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Literal
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from starlette.concurrency import run_in_threadpool
 
-from . import admin, embellish, jobs, media, piano_cloud, remote, settings, user_tags
+from sql_service.score_identity import VERSION_ID
+
+from . import admin, embellish, jobs, media, piano_cloud, remote, score_versions, settings, song_titles, user_tags
 from .embellish import MODELS, EmbellishError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,6 +72,58 @@ async def private(request, call_next):
     response = await call_next(request)
     response.headers.setdefault('Cache-Control', 'no-store')
     return response
+
+
+_viewers, _viewers_lock = {}, threading.Lock()
+
+
+def claims_of(request: Request):
+    """The verified account behind a request, or None. The review page polls, so a checked token is remembered."""
+    token = request.headers.get('authorization', '')
+    if not token:
+        return None
+    key = hashlib.sha256(token.encode()).digest()
+    with _viewers_lock:
+        known = _viewers.get(key)
+    if known and known[0] > time.time():
+        return known[1]
+    try:
+        claims = admin.verify_bearer(request)
+    except HTTPException:
+        return None
+    if (claims.get('firebase') or {}).get('sign_in_provider') == 'anonymous':
+        return None
+    with _viewers_lock:
+        if len(_viewers) > 500:
+            _viewers.clear()
+        _viewers[key] = (min(time.time()+300, claims.get('exp') or time.time()+300), claims)
+    return claims
+
+
+class Viewer:
+    def __init__(self, claims):
+        self.uid = claims.get('uid') if claims else None
+        self.name = (claims.get('name') or None) if claims else None
+        self.admin = bool(claims) and admin.is_admin_claims(claims)
+
+    def owns(self, job):
+        # Conversions from before accounts belong to nobody in particular and stay open, as they were.
+        return not job.get('owner_uid') or job['owner_uid'] == self.uid
+
+    def see(self, job):
+        return jobs.visible(app.state.store, job, self.uid, self.admin)
+
+    def account(self, job):
+        """Where this person's corrections of the job are kept: None beside the job, a key of their own otherwise."""
+        if self.owns(job):
+            return None
+        if not self.uid:
+            raise HTTPException(401, '请先登录账号，再保存对这份谱的修改。')
+        return jobs.account_key(self.uid)
+
+
+def viewer(request: Request):
+    return Viewer(claims_of(request))
 
 
 @app.get('/api/workbench/health')
@@ -180,14 +235,17 @@ class JobRequest(BaseModel):
     relay_key: str | None = Field(default=None, max_length=300)
     owner_uid: str | None = Field(default=None, max_length=128)
     owner_name: str | None = Field(default=None, max_length=120)
+    again: bool = False  # Convert once more although this very conversion already exists.
 
 
 @app.post('/api/workbench/jobs', status_code=201)
-def create(body: JobRequest):
+def create(body: JobRequest, response: Response, who: Viewer = Depends(viewer)):
+    if who.uid:  # The signed-in account, rather than whatever the page says it is.
+        body.owner_uid, body.owner_name = who.uid, body.owner_name if body.owner_uid == who.uid else who.name
     if body.instrument not in jobs.INSTRUMENTS:
         raise HTTPException(422, '暂时只支持吉他指弹六线谱和钢琴双手谱。')
     if body.instrument == 'piano':
-        return create_piano(body)
+        return create_piano(body, response, who)
     body.arranger = body.arranger or settings.default_arranger()
     body.device = body.device or settings.default_device()
     if body.arranger not in settings.arranger_labels(enabled_only=True):
@@ -195,6 +253,11 @@ def create(body: JobRequest):
     if body.device not in {d['id'] for d in settings.devices(enabled_only=True)}:
         raise HTTPException(422, '这个转录设备不存在或已停用。')
     selected = list(jobs.TRANSCRIBERS) if body.transcriber == 'both' else [body.transcriber]
+    wanted = {'instrument': 'guitar', 'arranger': body.arranger, 'models': selected, 'dettato_input': body.dettato_input,
+              'model_review': body.model_review}
+    existing = reusable(body, wanted, response, who)
+    if existing:
+        return existing
     if body.device in remote.TARGETS:
         found = remote.find(body.device, max_age=0)
         if not found['available']:
@@ -202,6 +265,22 @@ def create(body: JobRequest):
         if any(m not in found.get('transcribers', ['muscriptor-large']) for m in selected):
             raise HTTPException(422, '所选设备未安装所需的转录模型。')
     info = source_info(body)
+    with app.state.store.lock:  # Two people sending one link together start one conversion.
+        existing = reusable(body, wanted, response, who)
+        if existing:
+            return existing
+        return start_guitar(body, info, selected)
+
+
+def reusable(body, wanted, response, who):
+    vid = None if body.again or not body.url else media.video_id(body.url)
+    job = vid and score_versions.same_conversion(app.state.store, ('youtube', vid), wanted)
+    if job:
+        response.status_code = 200
+        return dict(who.see(job), reused=True)
+
+
+def start_guitar(body, info, selected):
     job = jobs.new_job(app.state.store, info, {'instrument': body.instrument, 'arranger': body.arranger,
                                                'transcriber': selected[0], 'device': body.device,
                                                'model_review': body.model_review, 'dettato_input': body.dettato_input},
@@ -216,11 +295,15 @@ def create(body: JobRequest):
     return job
 
 
-def create_piano(body):
+def create_piano(body, response, who):
     """A piano job: its models run on Google Cloud only, so no other device is accepted or fallen back to."""
     body.arranger = body.arranger or settings.default_arranger()
     if body.arranger not in settings.arranger_labels(enabled_only=True):
         raise HTTPException(422, '这个加花模型不存在或已停用。')
+    wanted = {'instrument': 'piano', 'arranger': body.arranger}
+    existing = reusable(body, wanted, response, who)
+    if existing:
+        return existing
     body.device = body.device or 'gcp'
     if body.device != 'gcp':
         raise HTTPException(422, '钢琴谱只在 Google Cloud 上转录。')
@@ -228,10 +311,15 @@ def create_piano(body):
         piano_cloud.find()
     except RuntimeError as exc:
         raise HTTPException(422, str(exc)) from None
-    job = jobs.new_job(app.state.store, source_info(body), {
-        'instrument': 'piano', 'piano_mode': body.piano_mode, 'arranger': body.arranger, 'transcriber': 'muscriptor-large',
-        'device': 'gcp', 'model_review': False}, owner_uid=body.owner_uid or None, owner_name=body.owner_name or None)
-    app.state.runner.submit(job['id'], body.relay_key)
+    info = source_info(body)
+    with app.state.store.lock:
+        existing = reusable(body, wanted, response, who)
+        if existing:
+            return existing
+        job = jobs.new_job(app.state.store, info, {
+            'instrument': 'piano', 'piano_mode': body.piano_mode, 'arranger': body.arranger, 'transcriber': 'muscriptor-large',
+            'device': 'gcp', 'model_review': False}, owner_uid=body.owner_uid or None, owner_name=body.owner_name or None)
+        app.state.runner.submit(job['id'], body.relay_key)
     return job
 
 
@@ -248,8 +336,33 @@ def source_info(body):
 
 
 @app.get('/api/workbench/jobs')
-def list_jobs(limit: int = Query(12, ge=1, le=200), owner_uid: str | None = Query(default=None, max_length=128)):
-    return {'items': app.state.store.list(limit, owner_uid=owner_uid)}
+def list_jobs(limit: int = Query(12, ge=1, le=200), owner_uid: str | None = Query(default=None, max_length=128), who: Viewer = Depends(viewer)):
+    return {'items': [who.see(job) for job in app.state.store.list(limit, owner_uid=owner_uid)]}
+
+
+@app.get('/api/workbench/source')
+def source_state(url: str = Query(max_length=500)):
+    """What already exists for a public link: a finished conversion, one under way, or neither."""
+    vid = media.video_id(url)
+    if vid is None:
+        raise HTTPException(400, '只支持单个 YouTube 视频链接。')
+    found = score_versions.for_source(app.state.store, ('youtube', vid))
+    return {'platform': 'youtube', 'video_id': vid, 'done': found['done'] and found['done']['id'], 'active': found['active'] and found['active']['id'],
+            'title': next((job['video'].get('title') for job in found.values() if job), None)}
+
+
+@app.get('/api/workbench/jobs/{job_id}/metadata')
+def song_metadata(job_id: str):
+    """Blank song facts from the Apple catalog. Never an error: the review page goes on without them."""
+    return song_titles.missing_facts(get_job(job_id)['video'])
+
+
+@app.get('/api/workbench/jobs/{job_id}/versions')
+def score_version_list(job_id: str):
+    """Every score of this recording, with the identity the catalogue knows it by once it is published."""
+    job = get_job(job_id)
+    source = score_versions.source_of(job)
+    return {'platform': source and source[0], 'video_id': source and source[1], 'items': score_versions.versions(app.state.store, job)}
 
 
 def get_job(job_id):
@@ -278,9 +391,9 @@ def piano_job(job_id):
 
 
 @app.get('/api/workbench/jobs/{job_id}')
-def read(job_id: str):
+def read(job_id: str, who: Viewer = Depends(viewer)):
     job = get_job(job_id)
-    return dict(job, comparison=None if jobs.is_piano(job) else jobs.comparison(app.state.store, job))
+    return dict(who.see(job), comparison=None if jobs.is_piano(job) else jobs.comparison(app.state.store, job))
 
 
 @app.get('/api/workbench/jobs/{job_id}/piano/{mode}')
@@ -289,7 +402,7 @@ def read_piano(job_id: str, mode: Literal['solo', 'original'], level: Literal['n
     out = jobs.piano().version(app.state.store.folder(job_id), mode, level)
     if out is None:
         raise HTTPException(404, '这首歌没有这种钢琴谱。' if level == 'none' else '这个难易度还没有生成。')
-    return out
+    return dict(out, version_id=score_versions.identity(out['tab']))
 
 
 class LevelsRequest(BaseModel):
@@ -318,21 +431,23 @@ def model_states(job_id: str):
 
 
 @app.post('/api/workbench/jobs/{job_id}/models/{model}')
-def start_model(job_id: str, model: Literal['muscriptor-large', 'dettato']):
-    return jobs.queue_model(app.state.runner, guitar_job(job_id), model)
+def start_model(job_id: str, model: Literal['muscriptor-large', 'dettato'], who: Viewer = Depends(viewer)):
+    return who.see(jobs.queue_model(app.state.runner, guitar_job(job_id), model))
 
 
 @app.post('/api/workbench/jobs/{job_id}/dettato/{mode}')
-def dettato_edition(job_id: str, mode: Literal['vocal', 'mix', 'mix-refined', 'vocal-refined']):
-    return jobs.queue_model(app.state.runner, guitar_job(job_id), 'dettato', input_mode=mode)
+def dettato_edition(job_id: str, mode: Literal['vocal', 'mix', 'mix-refined', 'vocal-refined'], who: Viewer = Depends(viewer)):
+    return who.see(jobs.queue_model(app.state.runner, guitar_job(job_id), 'dettato', input_mode=mode))
 
 
 @app.get('/api/workbench/jobs/{job_id}/result')
-def read_result(job_id: str):
+def read_result(job_id: str, who: Viewer = Depends(viewer)):
     job = get_job(job_id)
     if job['state'] != 'done':
         raise HTTPException(409, '任务还没有完成。')
     out = jobs.result(app.state.store, job_id)
+    out['job'], out['versions'] = who.see(out['job']), [who.see(item) for item in out['versions']]
+    out['version_id'] = score_versions.identity(out['tab'])
     out['embellishments'] = [] if jobs.is_piano(job) else jobs.embellishment_options(app.state.store.folder(job_id), relay_keys())
     return out
 
@@ -344,7 +459,7 @@ def read_embellishment(job_id: str, variant: str):
     out = jobs.embellishment_version(app.state.store.folder(job_id), variant)
     if out is None:
         raise HTTPException(404, '这个加花版本还没有生成。')
-    return out
+    return dict(out, version_id=score_versions.identity(out['tab']))
 
 
 @app.post('/api/workbench/jobs/{job_id}/embellishments/{model}')
@@ -358,7 +473,8 @@ def make_embellishment(job_id: str, model: str):
     if not MODELS[model]['enabled']:
         raise HTTPException(409, '这个加花模型已被管理员停用。')
     try:
-        return jobs.embellish_with_model(app.state.store, job, model, relay_keys())
+        out = jobs.embellish_with_model(app.state.store, job, model, relay_keys())
+        return dict(out, version_id=score_versions.identity(out['tab']))
     except jobs.EmbellishmentUnavailable as exc:
         raise HTTPException(409, str(exc)) from None
     except EmbellishError as exc:
@@ -372,7 +488,7 @@ def read_accompaniment(job_id: str, style: Literal['auto', 'strum', 'arpeggio'] 
     tab = jobs.accompaniment_tab(app.state.store.folder(job_id), style)
     if tab is None:
         raise HTTPException(404, '找不到这份任务的六线谱。')
-    return tab
+    return dict(tab, version_id=score_versions.identity(tab))
 
 
 class EditedNote(BaseModel):
@@ -398,22 +514,27 @@ class TabEdits(BaseModel):
     add: list[EditedNote] = Field(default_factory=list, max_length=20_000)
 
 
-def edit_folder(job_id, variant):
-    if guitar_job(job_id)['state'] != 'done':
+def edit_job(job_id, variant):
+    job = guitar_job(job_id)
+    if job['state'] != 'done':
         raise HTTPException(409, '任务还没有完成。')
     if not jobs.edit_variant_ok(variant):
         raise HTTPException(404, '没有这个加花版本。')
-    return app.state.store.folder(job_id)
+    return job
 
 
 @app.get('/api/workbench/jobs/{job_id}/edits/{variant}')
-def read_edits(job_id: str, variant: str):
-    return jobs.read_edits(edit_folder(job_id, variant), variant)
+def read_edits(job_id: str, variant: str, who: Viewer = Depends(viewer)):
+    job = edit_job(job_id, variant)
+    if not who.owns(job) and not who.uid:
+        return {'remove': [], 'add': [], 'updated_at': None}
+    return jobs.read_edits(app.state.store.folder(job_id), variant, who.account(job))
 
 
 @app.put('/api/workbench/jobs/{job_id}/edits/{variant}')
-def save_edits(job_id: str, variant: str, body: TabEdits):
-    folder = edit_folder(job_id, variant)
+def save_edits(job_id: str, variant: str, body: TabEdits, who: Viewer = Depends(viewer)):
+    account = who.account(edit_job(job_id, variant))
+    folder = app.state.store.folder(job_id)
     slots = [slot for slot in body.remove if slot.count(':') == 1 and all(part.isdigit() for part in slot.split(':'))]
     if len(slots) != len(body.remove):
         raise HTTPException(422, '删除的音符位置格式不对。')
@@ -423,12 +544,17 @@ def save_edits(job_id: str, variant: str, body: TabEdits):
             raise HTTPException(422, f'第 {note.step // 16 + 1} 小节同一根弦的同一位置有两个音。')
         taken.add((note.step, note.string))
     edits = {'remove': sorted(set(slots)), 'add': [note.model_dump() for note in sorted(body.add, key=lambda n: (n.step, n.string))]}
-    return jobs.save_edits(folder, variant, edits)
+    saved = jobs.save_edits(folder, variant, edits, account)
+    if account:
+        jobs.remember_visitor(app.state.store, job_id, who.uid)
+    return saved
 
 
 @app.post('/api/workbench/jobs/{job_id}/cancel')
-def cancel(job_id: str):
+def cancel(job_id: str, who: Viewer = Depends(viewer)):
     job = get_job(job_id)
+    if not (who.owns(job) or who.admin):
+        raise HTTPException(403, '这个任务由其他账号发起，只有发起者可以取消。')
     if job['state'] not in ('queued', 'running'):
         raise HTTPException(409, '任务已经结束。')
     app.state.runner.cancel(job_id)
@@ -444,7 +570,8 @@ class Published(BaseModel):
 
 
 @app.post('/api/workbench/jobs/{job_id}/published')
-def mark_published(job_id: str, body: Published):
+def mark_published(job_id: str, body: Published, who: Viewer = Depends(viewer)):
+    """A shortcut for lists on this machine; whether a version is public is answered by the catalogue."""
     get_job(job_id)
     entry = body.model_dump(exclude={'piano_mode', 'piano_level'})
 
@@ -453,7 +580,10 @@ def mark_published(job_id: str, body: Published):
         if body.piano_mode and jobs.is_piano(job):  # Both kinds of score of one song can be published, at each level.
             name = body.piano_mode if body.piano_level == 'none' else f'{body.piano_mode}-{body.piano_level}'
             job['piano_published'] = {**(job.get('piano_published') or {}), name: entry}
-    return app.state.store.update(job_id, change)
+    app.state.store.update(job_id, change)
+    if who.uid:
+        jobs.remember_visitor(app.state.store, job_id, who.uid)
+    return who.see(get_job(job_id))
 
 
 class SongDraft(BaseModel):
@@ -461,6 +591,7 @@ class SongDraft(BaseModel):
     model_config = ConfigDict(extra='forbid')
     title: str = Field(default='', max_length=100)
     artist: str = Field(default='', max_length=100)
+    original_artist: str | None = Field(default=None, max_length=100)
     lyricist: str = Field(default='', max_length=100)
     composer: str = Field(default='', max_length=100)
     language: str = Field(default='', max_length=20)
@@ -469,13 +600,20 @@ class SongDraft(BaseModel):
     subtitle: str = Field(default='', max_length=120)
     description: str = Field(default='', max_length=120)
     level: int = Field(default=3, ge=1, le=5)
-    reviewed: bool = False
+    version_id: str | None = Field(default=None, pattern=VERSION_ID)
+    reviewed: bool = False  # Sent by older pages. A check is never kept: it is made anew for each score.
 
 
 @app.put('/api/workbench/jobs/{job_id}/draft')
-def save_draft(job_id: str, body: SongDraft):
-    get_job(job_id)
-    return jobs.save_song_draft(app.state.store, job_id, body.model_dump())
+def save_draft(job_id: str, body: SongDraft, who: Viewer = Depends(viewer)):
+    job = get_job(job_id)
+    draft = body.model_dump(exclude={'reviewed', 'version_id'})
+    if who.account(job):
+        jobs.save_account_draft(app.state.store, job, who.uid, draft, body.version_id)
+        jobs.remember_visitor(app.state.store, job_id, who.uid)
+    else:
+        jobs.save_song_draft(app.state.store, job_id, draft, body.version_id)
+    return who.see(get_job(job_id))
 
 
 @app.get('/api/workbench/jobs/{job_id}/files/{name}')

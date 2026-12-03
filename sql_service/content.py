@@ -13,11 +13,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, field_validator, model_validator
-from sqlalchemy import func, select
+from sqlalchemy import func, inspect, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
+from app import relational_schema as relational
+
 from . import content_schema as s
+from .score_identity import VERSION_ID, version_id
 
 OFFICIAL_AI_TAG = '官方 AI 乐谱'
 CATEGORIES = {'乐谱选择', '练习方法', '学歌指导', '指法技巧', '演奏分享',
@@ -121,6 +124,7 @@ LANGUAGES = {'华语', '粤语', '英语', '日语', '韩语', '其他'}
 class SongMeta(CleanBody):
     title: str = Field(min_length=1, max_length=100)
     artist: str = Field(min_length=1, max_length=100)
+    original_artist: str = Field(default='', max_length=100)
     lyricist: str = Field(default='', max_length=100)
     composer: str = Field(default='', max_length=100)
     language: str = '华语'
@@ -196,6 +200,8 @@ class ScoreEvent(BaseModel):
     strum_order: int | None = Field(default=None, ge=0, le=5)
     strum_steps: float | None = Field(default=None, gt=0, le=4)
     manual: bool = False
+    # How loud a note of an accompaniment edition is played.
+    gain: float | None = Field(default=None, gt=0, le=2)
 
 
 class ScoreBody(BaseModel):
@@ -318,16 +324,40 @@ class PianoScoreBody(BaseModel):
         return self
 
 
-# How a published score shows up in the catalogue: instrument, kind, sheet, search words and its usual description.
+# How a published score shows up in the catalogue: instrument, kind, sheet and search words.
 KINDS = {
-    'guitar-tab-v1': ('吉他', '吉他谱', 'workbench-tab', '吉他谱 六线谱 指弹 乐谱', '由 MuScriptor 转录、经可弹性检查的指弹六线谱。'),
-    'piano-score-v1': ('钢琴', '钢琴谱', 'workbench-piano', '钢琴谱 五线谱 双手 乐谱', '由 MuScriptor 和 Transkun 转录、经可弹性检查的双手钢琴谱。'),
+    'guitar-tab-v1': ('吉他', '吉他谱', 'workbench-tab', '吉他谱 六线谱 指弹 乐谱'),
+    'piano-score-v1': ('钢琴', '钢琴谱', 'workbench-piano', '钢琴谱 五线谱 双手 乐谱'),
 }
+GUITAR_SUBTITLE = re.compile(r'(.*?)\s*(指弹版|弹唱版)(?:（(.*?)）?)?')
+
+
+def system_details(subtitle: str, score_format: str) -> str:
+    """The details of an AI score say how it was made; what a publisher typed is never shown.
+    Same wording as classroom/src/version-copy.js."""
+    if score_format == 'piano-score-v1':
+        return '右手弹旋律与和音，左手弹低音和伴奏。' if '独奏改编' in subtitle else '还原录音里的钢琴，分左右手。'
+    match = GUITAR_SUBTITLE.fullmatch(subtitle.strip())
+    source, kind, making = match.groups(default='') if match else ('', '', '')
+    lines = [f'主旋律：{source}'] if source else []
+    if kind == '指弹版' and (fancy := making.removesuffix('加花').strip()):
+        short = re.sub(r'\s*\d+(?:\.\d+)*\s*', ' ', re.sub(r'^(?:Claude|Gemini)\s+', '', fancy)).strip()
+        lines.append('加花：'+('无' if fancy == '不' else short or fancy))
+    elif kind == '弹唱版' and making:
+        lines.append('伴奏：'+making)
+    return ' · '.join(lines) or '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。'
 
 
 class ModelCredits(CleanBody):
     transcription: str = Field(min_length=1, max_length=60)
     arrangement: str = Field(min_length=1, max_length=60)
+
+
+class WorkbenchVersion(CleanBody):
+    # The generated score the publisher reviewed. Hand corrections are published with it but keep its identity.
+    id: str = Field(pattern=VERSION_ID)
+    label: str = Field(default='', max_length=120)
+    edited: bool = False
 
 
 class WorkbenchPublish(CleanBody):
@@ -336,8 +366,19 @@ class WorkbenchPublish(CleanBody):
     arrangement: ArrangementMeta
     score: ScoreBody | PianoScoreBody = Field(discriminator='format')
     models: ModelCredits
+    version: WorkbenchVersion | None = None
     cover: str | None = Field(default=None, max_length=COVER_BYTES*4//3+8)
     _cover_bytes: bytes = PrivateAttr(b'')
+
+    @model_validator(mode='after')
+    def version_matches_score(self):
+        if self.version is None:
+            return self
+        if self.version.id.partition('-')[0] != ('piano' if self.score.format == 'piano-score-v1' else 'guitar'):
+            raise ValueError('版本与谱面的乐器不一致')
+        if not self.version.edited and self.version.id != version_id(self.score.model_dump()):
+            raise ValueError('提交的谱面与所选版本不一致')
+        return self
 
     @model_validator(mode='after')
     def cover_for_uploads(self):
@@ -359,12 +400,23 @@ def cover_path(song_id):
     return f'/api/account/content/covers/{song_id}.jpg'
 
 
-def public_source(row):
-    return {key: value for key, value in dict(row).items() if key not in ('song_id', 'published_by')}
+def public_source(row, original_artist=None):
+    source = {key: value for key, value in dict(row).items() if key not in ('song_id', 'published_by')}
+    return {**source, 'original_artist': original_artist} if original_artist else source
 
 
 def publisher_name(uid, name):
     return name.strip()[:100] if name and name.strip() not in ('', '音乐同学') else '谱友 ' + sha256(uid.encode()).hexdigest()[:8]
+
+
+def publisher_profiles(db, uids):
+    """The public name and picture of each account that has a profile. Its email stays private."""
+    table = relational.account_profiles
+    if not uids or not inspect(db).has_table(table.name):
+        return {}
+    rows = db.execute(select(table.c.uid, table.c.display_name, table.c.photo_url).where(table.c.uid.in_(uids)))
+    return {row.uid: ('' if '@' in row.display_name else row.display_name.strip(),
+                      row.photo_url if row.photo_url.startswith('https://') else '') for row in rows}
 
 
 def public_versions(db, song_id=None, user=None):
@@ -374,14 +426,42 @@ def public_versions(db, song_id=None, user=None):
         query = query.where(s.arrangements.c.song_id == song_id)
     member_uid = user['uid'] if user and user.get('firebase', {}).get('sign_in_provider') != 'anonymous' else None
     versions = []
-    for record in db.execute(query.order_by(s.arrangements.c.song_id, s.arrangements.c.id)).mappings():
+    records = db.execute(query.order_by(s.arrangements.c.song_id, s.arrangements.c.id)).mappings().all()
+    people = publisher_profiles(db, {record['publisher_uid'] for record in records if record['publisher_uid']})
+    for record in records:
         version = dict(record)
         uid = version.pop('publisher_uid')
         version['owned'] = bool(uid and uid == member_uid)
         if uid:
-            version['publisherName'] = publisher_name(uid, version['author'])
+            profile_name, photo = people.get(uid, ('', ''))
+            version['publisherName'] = publisher_name(uid, profile_name or version['author'])
+            if photo:
+                version['publisherPhoto'] = photo
         versions.append(version)
     return versions
+
+
+def publication_list(db, platform, source_id, user=None):
+    """The catalogue song for one source and which workbench version each of its scores is."""
+    records = {(row['song_id'], row['arrangement_id']): row for row in db.execute(select(s.publications).where(
+        s.publications.c.platform == platform, s.publications.c.source_id == source_id)).mappings()}
+    song_id = next((key[0] for key in records), None) or db.scalar(select(s.song_sources.c.song_id).where(
+        s.song_sources.c.platform == platform, s.song_sources.c.video_id == source_id))
+    if song_id is None:
+        return None, []
+    recorded = set(db.scalars(select(s.publications.c.arrangement_id).where(s.publications.c.song_id == song_id)))
+    stored = dict(db.execute(select(s.scores.c.arrangement_id, s.scores.c.body).where(s.scores.c.song_id == song_id)).all())
+    versions = []
+    for version in public_versions(db, song_id, user):
+        record = records.get((song_id, version['id']))
+        # A score without a record predates it: its content says which version it is. A score recorded under
+        # another source of the same song belongs to that source.
+        if record is None and version['id'] not in recorded and version['id'] in stored:
+            identity = version_id(stored[version['id']])
+        else:
+            identity = record['version_id'] if record else None
+        versions.append(dict(version, version_id=identity, label=record['label'] if record else ''))
+    return song_id, versions
 
 
 def total_practice():
@@ -397,6 +477,15 @@ def rating_fields(rating, count):
     return {'rating': round(float(rating), 2) if count else None, 'ratingCount': count}
 
 
+def favorite_counts(db, ids):
+    """How many accounts saved each song or any of its versions, or None where accounts are not stored."""
+    items = relational.account_items
+    if not inspect(db).has_table(items.name):
+        return None
+    return dict(db.execute(select(items.c.target_id, func.count(items.c.uid.distinct()))
+        .where(items.c.state_key.in_(('favorites', 'practice-favorites')), items.c.target_id.in_(ids)).group_by(items.c.target_id)).all())
+
+
 def attach_metrics(db, songs, versions=None):
     if not songs:
         return
@@ -409,8 +498,11 @@ def attach_metrics(db, songs, versions=None):
     song_ratings = s.song_ratings
     averages = {song_id: (rating, count) for rating, count, song_id in db.execute(
         rating_query(song_ratings).add_columns(song_ratings.c.song_id).where(song_ratings.c.song_id.in_(ids)).group_by(song_ratings.c.song_id))}
+    favorites = favorite_counts(db, ids)
     for song in songs:
         song['totalPracticeCount'] = totals.get(song['id'], 0)
+        if favorites is not None:
+            song['favoriteCount'] = favorites.get(song['id'], 0)
         song.update(rating_fields(*averages.get(song['id'], (None, 0))))
     if versions is None:
         return
@@ -483,7 +575,8 @@ def create_router(identity):
         with request.app.state.engine.connect() as db:
             songs = [dict(row) for row in db.execute(select(s.songs).order_by(s.songs.c.position, s.songs.c.id)).mappings()]
             versions = public_versions(db, user=user)
-            sources = {row['song_id']: public_source(row) for row in db.execute(select(s.song_sources)).mappings()}
+            originals = dict(db.execute(select(s.original_artists.c.song_id, s.original_artists.c.name)).all())
+            sources = {row['song_id']: public_source(row, originals.get(row['song_id'])) for row in db.execute(select(s.song_sources)).mappings()}
             attach_metrics(db, songs, versions)
         for song in songs:
             song.pop('search_text', None)
@@ -493,9 +586,11 @@ def create_router(identity):
 
     @router.get('/songs')
     def search_songs(request: Request, q: str = Query('', max_length=120),
-                     type: str = Query('全部', max_length=30), sort: str = '综合推荐',
+                     type: str = Query('全部', max_length=30), sort: str = '综合推荐', published: bool = False,
                      limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0, le=100000)):
         query = select(s.songs)
+        if published:
+            query = query.where(s.songs.c.demo.is_(False))
         if normalize(q):
             query = query.where(s.songs.c.search_text.contains(normalize(q), autoescape=True))
         if type != '全部':
@@ -512,7 +607,7 @@ def create_router(identity):
             attach_metrics(db, items)
         for item in items:
             item.pop('search_text', None)
-        return {'items': items, 'total': total, 'offset': offset, 'limit': limit}
+        return {'items': items, 'total': total, 'offset': offset, 'limit': limit, 'published': published}
 
     @router.get('/songs/{song_id}')
     def song_detail(song_id: str, request: Request, user=Depends(optional_identity)):
@@ -523,8 +618,9 @@ def create_router(identity):
             attach_metrics(db, [song], versions)
             count = db.scalar(select(func.count()).select_from(s.posts).where(s.posts.c.song_id == song_id))
             source = db.execute(select(s.song_sources).where(s.song_sources.c.song_id == song_id)).mappings().first()
+            original = db.scalar(select(s.original_artists.c.name).where(s.original_artists.c.song_id == song_id))
         if source:
-            song['source'] = public_source(source)
+            song['source'] = public_source(source, original)
         return {'song': song, 'versions': versions, 'discussionCount': count}
 
     @router.post('/songs/{song_id}/versions/{version_id}/practice')
@@ -563,32 +659,44 @@ def create_router(identity):
             return rating_result(db, table, target, user['uid'])
 
     @router.post('/workbench/publish', status_code=201)
-    def publish_workbench(body: WorkbenchPublish, request: Request, user=Depends(member)):
+    def publish_workbench(body: WorkbenchPublish, request: Request, response: Response, user=Depends(member)):
         """A reviewed workbench tab joins the public catalogue; the same video reuses its song entry.
-        An uploaded file reuses the song published from the same file, else a song with the same title and artist."""
+        An uploaded file reuses the song published from the same file, else a song with the same title and artist.
+        Each version is published once: a repeat answers with the first record and keeps its publisher."""
+        version = body.version.id if body.version else version_id(body.score.model_dump())
         upload = body.source.platform == 'upload'
         song_id = ('up-' if upload else 'yt-')+body.source.video_id
         arrangement_id = 'ws-'+uuid4().hex[:12]
         created = now()
-        name = publisher_name(user['uid'], user.get('name'))
         meta, source = body.song, body.source
-        instrument, kind, sheet, words, usual = KINDS[body.score.format]
+        instrument, kind, sheet, words = KINDS[body.score.format]
         song_tags = [OFFICIAL_AI_TAG, *[tag for tag in meta.tags if tag != OFFICIAL_AI_TAG]][:8]
         with request.app.state.engine.begin() as db:
+            # A sign-in without a name in its token still has the name of its profile.
+            name = publisher_name(user['uid'], user.get('name') or publisher_profiles(db, {user['uid']}).get(user['uid'], ('', ''))[0])
             if upload and db.scalar(select(s.songs.c.id).where(s.songs.c.id == song_id)) is None:
                 wanted = (normalize(meta.title), normalize(meta.artist))
                 song_id = next((row.id for row in db.execute(select(s.songs.c.id, s.songs.c.title, s.songs.c.artist))
                                 if (normalize(row.title), normalize(row.artist)) == wanted), song_id)
+            position = (db.scalar(select(func.max(s.songs.c.position))) or 0)+1
+            # Two first publishes of one song meet here: the second waits for the first, then joins its song.
+            created_song = db.execute(upsert(db, s.songs).values(
+                id=song_id, title=meta.title, artist=meta.artist, instrument=instrument, level=body.arrangement.level,
+                key=body.arrangement.key, bpm=round(body.score.bpm), cover=cover_path(song_id) if upload else source.thumbnail, date=None, badge=OFFICIAL_AI_TAG,
+                color='purple', style=meta.style, language=meta.language, tags=song_tags, types=[kind],
+                home=False, demo=False, position=position,
+                search_text=normalize(' '.join([meta.title, meta.artist, meta.original_artist, instrument, meta.lyricist, meta.composer, source.channel,
+                                                name, *song_tags, words]))).on_conflict_do_nothing().returning(s.songs.c.id)).first() is not None
             existing = db.execute(select(s.songs.c.id, s.songs.c.search_text, s.songs.c.tags, s.songs.c.types).where(s.songs.c.id == song_id).with_for_update()).first()
-            if existing is None:
-                position = (db.scalar(select(func.max(s.songs.c.position))) or 0)+1
-                db.execute(s.songs.insert().values(
-                    id=song_id, title=meta.title, artist=meta.artist, instrument=instrument, level=body.arrangement.level,
-                    key=body.arrangement.key, bpm=round(body.score.bpm), cover=cover_path(song_id) if upload else source.thumbnail, date=None, badge=OFFICIAL_AI_TAG,
-                    color='purple', style=meta.style, language=meta.language, tags=song_tags, types=[kind],
-                    home=False, demo=False, position=position,
-                    search_text=normalize(' '.join([meta.title, meta.artist, instrument, meta.lyricist, meta.composer, source.channel,
-                                                    name, *song_tags, words]))))
+            if not created_song:
+                # The song row is locked, so nobody else can publish this version before the check is acted on.
+                _, published = publication_list(db, source.platform, source.video_id, user)
+                same = next((item for item in published if item['version_id'] == version), None)
+                if same:
+                    response.status_code = 200
+                    return {'song_id': same['song_id'], 'arrangement_id': same['id'], 'created_song': False, 'duplicate': True,
+                            'version_id': version, 'publisherName': same.get('publisherName', same['author']), 'owned': same['owned']}
+            else:
                 if upload:
                     db.execute(s.song_covers.insert().values(song_id=song_id, content_type='image/jpeg', body=body._cover_bytes, created_at=created))
                 db.execute(s.song_sources.insert().values(
@@ -597,7 +705,9 @@ def create_router(identity):
                     channel=source.channel, channel_url=source.channel_url, duration_seconds=source.duration,
                     upload_date=source.upload_date, thumbnail=source.thumbnail, lyricist=meta.lyricist,
                     composer=meta.composer, published_by=user['uid'], published_by_name=name, created_at=created))
-            else:
+                if meta.original_artist and normalize(meta.original_artist) != normalize(meta.artist):
+                    db.execute(s.original_artists.insert().values(song_id=song_id, name=meta.original_artist))
+            if not created_song:
                 updates = {}
                 existing_tags = list(existing.tags or [])
                 if OFFICIAL_AI_TAG not in existing_tags:
@@ -615,14 +725,29 @@ def create_router(identity):
             db.execute(s.arrangements.insert().values(
                 song_id=song_id, id=arrangement_id, performanceId='original', author=name, avatar='acous',
                 instrument=instrument, type=kind, key=body.arrangement.key, subtitle=body.arrangement.subtitle,
-                badge=OFFICIAL_AI_TAG, description=body.arrangement.description or usual,
+                badge=OFFICIAL_AI_TAG, description=system_details(body.arrangement.subtitle, body.score.format),
                 sheet=sheet, level=body.arrangement.level, certified=False, authorLevel=None, demo=False,
                 created_at=created))
             db.execute(s.scores.insert().values(
                 song_id=song_id, arrangement_id=arrangement_id, format=body.score.format,
                 body=body.score.model_dump(), transcription_model=body.models.transcription,
                 arrangement_model=body.models.arrangement, uid=user['uid'], created_at=created))
-        return {'song_id': song_id, 'arrangement_id': arrangement_id, 'created_song': existing is None}
+            db.execute(s.publications.insert().values(
+                platform=source.platform, source_id=source.video_id, version_id=version, song_id=song_id,
+                arrangement_id=arrangement_id, label=body.version.label if body.version else '', created_at=created))
+        return {'song_id': song_id, 'arrangement_id': arrangement_id, 'created_song': created_song, 'duplicate': False,
+                'version_id': version, 'publisherName': name, 'owned': True}
+
+    @router.get('/workbench/publications')
+    def workbench_publications(request: Request, video_id: str = Query(pattern=rf'^(?:[A-Za-z0-9_-]{{11}}|{UPLOAD_ID})$'),
+                               platform: Literal['youtube', 'upload'] = 'youtube', user=Depends(optional_identity)):
+        """Which versions of one source are public. Workbench status marks come from here and nowhere else."""
+        with request.app.state.engine.connect() as db:
+            song_id, versions = publication_list(db, platform, video_id, user)
+            song = require_row(db, s.songs, song_id) if song_id else None
+        if song:
+            song.pop('search_text', None)
+        return {'song': song, 'versions': versions}
 
     @router.get('/covers/{song_id}.jpg')
     def read_cover(song_id: str, request: Request):

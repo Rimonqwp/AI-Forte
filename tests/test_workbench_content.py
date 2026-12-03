@@ -1,6 +1,8 @@
 """Publishing a reviewed workbench tab into the catalogue: credits, cover, search and validation."""
 import copy
 
+import pytest
+
 from tests.test_content_api import ALICE, BASE, BOB, GUEST, client, content_database  # noqa: F401  (fixtures)
 
 VIDEO = '160VInRK-Gs'
@@ -72,9 +74,25 @@ def test_publish_creates_searchable_song_with_cover_and_credits(client):
     assert stored['body']['events'] == score()['events'] and 'title' not in stored['body'] and 'uid' not in stored
 
 
+def test_a_cover_is_published_with_its_singer_and_the_original_singer(client):
+    body = payload(**{'song.artist': '藍心羽', 'song.original_artist': '菲道爾'})
+    song_id = client.post(BASE+'/workbench/publish', headers=ALICE, json=body).json()['song_id']
+    catalog = client.get(BASE+'/catalog').json()
+    for song in (next(item for item in catalog['songs'] if item['id'] == song_id), client.get(f'{BASE}/songs/{song_id}').json()['song']):
+        assert song['artist'] == '藍心羽' and song['source']['original_artist'] == '菲道爾'
+    for term in ('藍心羽', '菲道爾'):
+        assert song_id in [item['id'] for item in client.get(BASE+'/songs', params={'q': term}).json()['items']], term
+
+
+def test_the_singer_of_an_original_recording_is_credited_once(client):
+    body = payload(**{'song.original_artist': payload()['song']['artist']})
+    song_id = client.post(BASE+'/workbench/publish', headers=ALICE, json=body).json()['song_id']
+    assert 'original_artist' not in client.get(f'{BASE}/songs/{song_id}').json()['song']['source']
+
+
 def test_second_arranger_adds_a_version_without_replacing_the_song(client):
     first = client.post(BASE+'/workbench/publish', headers=ALICE, json=payload()).json()
-    second = client.post(BASE+'/workbench/publish', headers=BOB, json=payload(**{'song.title': '改过的名字'}))
+    second = client.post(BASE+'/workbench/publish', headers=BOB, json=payload(**{'song.title': '改过的名字', 'score.chords': ['Bb', 'C']}))
     assert second.status_code == 201 and second.json()['song_id'] == first['song_id'] and not second.json()['created_song']
     detail = client.get(BASE+'/songs/'+first['song_id']).json()
     assert detail['song']['title'] == '123木頭人' and len(detail['versions']) == 2
@@ -108,6 +126,51 @@ def test_publish_rejects_foreign_covers_and_inconsistent_tabs(client):
         response = client.post(BASE+'/workbench/publish', headers=ALICE, json=copy.deepcopy(body))
         assert response.status_code == 422, response.text
     assert client.get(BASE+'/scores/yt-'+VIDEO+'/missing').status_code == 404
+
+
+@pytest.mark.parametrize('subtitle,details', [
+    ('Dettato · 混音直转（优化） 指弹版（Gemini 4 Carbon加花）', '主旋律：Dettato · 混音直转（优化） · 加花：Carbon'),
+    ('MuScriptor Large 指弹版（不加花）', '主旋律：MuScriptor Large · 加花：无'),
+    ('MuScriptor Large 指弹版（Claude Opus 5.5加花）', '主旋律：MuScriptor Large · 加花：Opus'),
+    ('MuScriptor Large 弹唱版（轻扫弦）', '主旋律：MuScriptor Large · 伴奏：轻扫弦'),
+    ('自己起的名字', '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。'),
+])
+def test_details_are_written_by_the_system_not_the_publisher(client, subtitle, details):
+    body = payload(**{'arrangement.subtitle': subtitle, 'arrangement.description': '发布者自己写的介绍'})
+    result = client.post(BASE+'/workbench/publish', headers=ALICE, json=body).json()
+    version = next(item for item in client.get(BASE+'/catalog').json()['versions'] if item['id'] == result['arrangement_id'])
+    assert version['description'] == details and version['subtitle'] == subtitle
+
+
+def test_publisher_is_shown_by_profile_and_never_by_email(client, content_database):
+    from sqlalchemy import text
+    result = client.post(BASE+'/workbench/publish', headers=ALICE, json=payload()).json()
+
+    def shown():
+        version = next(item for item in client.get(BASE+'/catalog').json()['versions'] if item['id'] == result['arrangement_id'])
+        return version['publisherName'], version.get('publisherPhoto')
+
+    assert shown() == ('小雨', None)
+    with content_database.begin() as db:
+        if db.dialect.name == 'sqlite':
+            db.execute(text('CREATE TABLE account_profiles (uid TEXT PRIMARY KEY, display_name TEXT, photo_url TEXT, email TEXT, created_at TEXT, updated_at TEXT)'))
+        db.execute(text("INSERT INTO account_profiles (uid, display_name, photo_url, email, created_at, updated_at) "
+                        "VALUES ('alice', '小雨的吉他', 'https://img.example/a.png', 'alice@example.com', '2026-12-01T00:00:00+00:00', '2026-12-01T00:00:00+00:00')"))
+    assert shown() == ('小雨的吉他', 'https://img.example/a.png')
+    with content_database.begin() as db:
+        db.execute(text("UPDATE account_profiles SET display_name='alice@example.com', photo_url='data:image/png;base64,x'"))
+    assert shown() == ('小雨', None)
+    assert 'alice@example.com' not in client.get(BASE+'/catalog').text
+
+
+def test_search_can_be_limited_to_published_songs(client):
+    everything = client.get(BASE+'/songs').json()
+    assert everything['total'] == 13 and everything['published'] is False
+    empty = client.get(BASE+'/songs', params={'published': 'true'}).json()
+    assert empty['published'] is True and empty['total'] == 0 and empty['items'] == []
+    result = client.post(BASE+'/workbench/publish', headers=ALICE, json=payload()).json()
+    found = client.get(BASE+'/songs', params={'published': 'true'}).json()
+    assert found['total'] == 1 and [item['id'] for item in found['items']] == [result['song_id']]
 
 
 UPLOAD = 'up'+'0123456789abcdef01'
@@ -197,7 +260,7 @@ def test_a_piano_score_joins_the_song_of_a_guitar_tab(client):
         assert piano['song_id'] == guitar['song_id'] and not piano['created_song']
     detail = client.get(BASE+'/songs/'+guitar['song_id']).json()
     assert detail['song']['instrument'] == '吉他' and detail['song']['types'] == ['吉他谱', '钢琴谱']
-    assert sorted(v['sheet'] for v in detail['versions']) == ['workbench-piano', 'workbench-piano', 'workbench-tab']
+    assert sorted(v['sheet'] for v in detail['versions']) == ['workbench-piano', 'workbench-tab']
     for term in ('钢琴谱', '六线谱'):
         assert guitar['song_id'] in [i['id'] for i in client.get(BASE+'/songs', params={'q': term}).json()['items']], term
 

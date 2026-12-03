@@ -170,7 +170,7 @@ html::-webkit-scrollbar-corner{background:#fff1e4}
 .popular-chips>button>span{color:#c37e62;font-size:10px;font-weight:650}
 .popular-chips>button:nth-child(-n+3)>span{color:#e06e4e}
 .popular-chips>button:hover{background:#ffe3d2;border-color:#e3ab8e}
-.clear-history{display:flex;align-items:center;gap:4px;min-height:24px;font-size:11px;color:#9c7866}
+.clear-history{display:flex;align-items:center;gap:4px;min-height:24px;margin-left:auto;font-size:11px;color:#9c7866}
 .clear-history:hover{color:#bd503c}
 .history-chip{display:inline-flex;align-items:center;max-width:100%;background:#f7efe6;border:1px solid #ecdfd0;border-radius:9px}
 .history-term{min-width:0;max-width:210px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:5px 3px 5px 9px;min-height:28px;font-size:11px;text-align:left}
