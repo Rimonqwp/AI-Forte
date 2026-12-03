@@ -74,7 +74,7 @@ def test_publish_creates_searchable_song_with_cover_and_credits(client):
 
 def test_second_arranger_adds_a_version_without_replacing_the_song(client):
     first = client.post(BASE+'/workbench/publish', headers=ALICE, json=payload()).json()
-    second = client.post(BASE+'/workbench/publish', headers=BOB, json=payload(**{'song.title': '改过的名字'}))
+    second = client.post(BASE+'/workbench/publish', headers=BOB, json=payload(**{'song.title': '改过的名字', 'score.chords': ['Bb', 'C']}))
     assert second.status_code == 201 and second.json()['song_id'] == first['song_id'] and not second.json()['created_song']
     detail = client.get(BASE+'/songs/'+first['song_id']).json()
     assert detail['song']['title'] == '123木頭人' and len(detail['versions']) == 2
@@ -197,7 +197,7 @@ def test_a_piano_score_joins_the_song_of_a_guitar_tab(client):
         assert piano['song_id'] == guitar['song_id'] and not piano['created_song']
     detail = client.get(BASE+'/songs/'+guitar['song_id']).json()
     assert detail['song']['instrument'] == '吉他' and detail['song']['types'] == ['吉他谱', '钢琴谱']
-    assert sorted(v['sheet'] for v in detail['versions']) == ['workbench-piano', 'workbench-piano', 'workbench-tab']
+    assert sorted(v['sheet'] for v in detail['versions']) == ['workbench-piano', 'workbench-tab']
     for term in ('钢琴谱', '六线谱'):
         assert guitar['song_id'] in [i['id'] for i in client.get(BASE+'/songs', params={'q': term}).json()['items']], term
 

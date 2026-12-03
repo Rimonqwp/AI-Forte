@@ -45,6 +45,15 @@ scores = Table('catalog_scores', metadata,
     Column('transcription_model', Text, nullable=False), Column('arrangement_model', Text, nullable=False),
     Column('uid', String(128), nullable=False), Column('created_at', Text, nullable=False),
     ForeignKeyConstraint(['song_id', 'arrangement_id'], ['catalog_arrangements.song_id', 'catalog_arrangements.id'], ondelete='CASCADE'))
+# Which workbench version each published score is. One row per source and version, so a retry, a double click or
+# two people publishing at once leave a single record with its first publisher. Scores from before this table
+# have no row; they are recognised by their content alone.
+publications = Table('catalog_publications', metadata,
+    Column('platform', String(20), primary_key=True), Column('source_id', String(40), primary_key=True),
+    Column('version_id', String(64), primary_key=True),
+    Column('song_id', String(100), nullable=False), Column('arrangement_id', String(100), nullable=False),
+    Column('label', Text, nullable=False), Column('created_at', Text, nullable=False),
+    ForeignKeyConstraint(['song_id', 'arrangement_id'], ['catalog_arrangements.song_id', 'catalog_arrangements.id'], ondelete='CASCADE'))
 
 practice_counts = Table('catalog_practice_counts', metadata,
     Column('song_id', String(100), primary_key=True), Column('arrangement_id', String(100), primary_key=True),
@@ -85,6 +94,7 @@ def reaction_table(name, target):
 post_likes = reaction_table('community_post_likes', 'community_posts')
 comment_likes = reaction_table('community_comment_likes', 'community_comments')
 bookmarks = reaction_table('community_bookmarks', 'community_posts')
+Index('ix_catalog_publications_arrangement', publications.c.song_id, publications.c.arrangement_id)
 Index('ix_catalog_search', songs.c.search_text)
 Index('ix_community_song_date', posts.c.song_id, posts.c.created_at, posts.c.id)
 Index('ix_community_posts_uid', posts.c.uid)
