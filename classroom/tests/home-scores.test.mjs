@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { hotSearches, matchesScoreFilter, popularSongs } from '../src/home-scores.js';
+import { hotSearches, hotSongs, songBadge, matchesScoreFilter, popularSongs } from '../src/home-scores.js';
 
 test('only published songs are listed, most practised first and newest on a tie', () => {
   const songs = [
@@ -11,6 +11,8 @@ test('only published songs are listed, most practised first and newest on a tie'
   ];
   assert.deepEqual(popularSongs(songs).map(song => song.id), ['hit', 'new', 'old']);
   assert.equal(songs[0].id, 'seed');
+  songs[1].favoriteCount = 70;
+  assert.equal(popularSongs(songs)[0].id, 'old');
 });
 
 test('filters follow the types a song really has', () => {
@@ -29,4 +31,14 @@ test('trending searches need ten published songs and rank by practice plus saves
   assert.deepEqual(hotSearches([...songs.slice(0, 9), {id: 'seed', title: '预置', demo: true, totalPracticeCount: 99}]), []);
   const busy = songs.map((song, index) => ({...song, totalPracticeCount: index + 1, favoriteCount: 0}));
   assert.deepEqual(hotSearches(busy), ['歌9', '歌8', '歌7', '歌6', '歌5']);
+});
+
+test('only the songs listed as trending carry the trending tag', () => {
+  const songs = Array.from({length: 10}, (_, index) => ({id: `s${index}`, title: `歌${index}`, demo: false, position: index, badge: '新上架', color: 'purple', totalPracticeCount: index}));
+  const hot = hotSongs(songs);
+  assert.deepEqual(hot.map(song => song.id), ['s9', 's8', 's7', 's6', 's5']);
+  assert.deepEqual(songBadge(songs[9], hot), {label: '热门', color: 'coral'});
+  assert.deepEqual(songBadge(songs[1], hot), {label: '新上架', color: 'purple'});
+  assert.equal(songBadge({id: 'x', badge: '热门', color: 'coral'}, hot), null);
+  assert.equal(songBadge({id: 'x'}, []), null);
 });
