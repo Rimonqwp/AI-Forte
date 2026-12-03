@@ -68,4 +68,4 @@ export function transposePublishedTab(tab, option) {
 export const isPublishedPiano = version => version.sheet === 'workbench-piano';
 export const isPublishedAiTab = version => version.sheet === 'workbench-tab' || isPublishedPiano(version);
 export const archiveVersionTitle = (song, version) => isPublishedPiano(version) ? `${song.title} · ${version.subtitle}`
-  : isPublishedAiTab(version) ? `${song.title} · ${version.subtitle || 'AI 转译'}` : `《${song.title}》${version.subtitle}`;
+  : isPublishedAiTab(version) ? `${song.title} · AI 转译` : `《${song.title}》${version.subtitle}`;
