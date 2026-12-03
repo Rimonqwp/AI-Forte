@@ -20,8 +20,7 @@ export function DatabaseSearchPage({hash}) {
   const open = value => {
     if (value.song) {
       sessionStorage.setItem('classroom.lastScoreSearch', window.location.hash);
-      if (value.type === 'version') window.location.hash = 'song?' + new URLSearchParams({id: value.song.id, version: value.versionId});
-      else if (value.type === 'practice') window.dispatchEvent(new CustomEvent('classroom:open-song', {detail: {id: value.song.id}}));
+      if (value.type === 'practice') window.dispatchEvent(new CustomEvent('classroom:open-song', {detail: {id: value.song.id}}));
       else window.location.hash = 'song?id=' + encodeURIComponent(value.song.id);
     } else {
       sessionStorage.setItem('classroom.pendingHomeAction', JSON.stringify({action:'open', value}));

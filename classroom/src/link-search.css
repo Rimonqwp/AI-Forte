@@ -1,43 +1,9 @@
-/* A pasted link whose song is public: the song on the left, its public versions on the right. */
+/* A pasted link whose song is public. */
 .score-search-page .results-panel.link-results { display: block; min-height: 0; padding: 8px var(--panel-inset) var(--panel-inset); }
 .score-search-page .link-results .results-heading-row { display: flex; min-height: 0; margin-bottom: 10px; }
 .score-search-page .link-results .results-heading-row h2 { min-height: 54px; }
 .score-search-page .link-results .results-heading-row strong { color: #d9694b; }
-.link-search { display: grid; grid-template-columns: 264px minmax(0, 1fr); align-items: start; gap: 24px; }
-.score-search-page .link-search .link-search-song { grid-column: auto; grid-template-columns: minmax(0, 1fr); }
-.link-search-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.link-search-side h3 { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; margin: 2px 2px 0; font-size: 15px; font-weight: 700; }
-.link-search-side h3 small { font-size: 12px; font-weight: 500; color: #9a6b55; }
-.link-search-versions { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-.link-search-versions button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 60px; padding: 9px 14px 9px 10px; border: 1px solid #f0d8c8; border-radius: 16px; background: #fffaf4; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: border-color .16s, background-color .16s; }
-.link-search-versions button:hover { border-color: #dd9b7e; background: #fff3e8; }
-.link-search-versions button:focus-visible { outline: 2px solid #b57d63; outline-offset: 2px; }
-.link-search-icon { display: grid; flex: none; place-items: center; width: 40px; height: 40px; border-radius: 12px; background: #ffead9; color: #c9664a; }
-.link-search-name { display: grid; flex: 1 1 0; gap: 3px; min-width: 0; }
-.link-search-name strong { font-size: 14px; font-weight: 700; line-height: 1.4; overflow-wrap: anywhere; }
-.link-search-name small { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; font-size: 12px; color: #8b5f4b; }
-.link-search-name small i { margin-right: 2px; font-style: normal; }
-.link-search-versions .score-status { flex: none; }
-.link-search-go { flex: none; color: #c48e70; }
-.link-search-workbench { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 10px; padding: 10px 10px 10px 16px; border: 1px dashed #e6bfa6; border-radius: 16px; color: #7c4936; font-size: 13px; }
-.link-search-workbench > svg { flex: none; color: #d9694b; }
-.link-search-workbench > span { flex: 1 1 180px; min-width: 0; }
-.link-search-workbench .outline-button, .link-search-note .outline-button { gap: 5px; height: 34px; padding: 0 14px; font-size: 13px; }
 .link-search-note { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; min-height: 120px; margin: 0; padding: 16px; border: 1px dashed #ecd0bd; border-radius: 16px; color: #7c4936; font-size: 14px; }
+.link-search-note .outline-button { gap: 5px; height: 34px; padding: 0 14px; font-size: 13px; }
 .link-search-note.is-error > svg { color: #c65b3d; }
-:root[data-theme=dark] .link-search-versions button { border-color: #6d5547; background: #342b29; }
-:root[data-theme=dark] .link-search-versions button:hover { background: #463630; }
-:root[data-theme=dark] .link-search-icon { background: #4a322b; color: #f0a58d; }
-:root[data-theme=dark] :is(.link-search-name small, .link-search-side h3 small) { color: #d9bfae; }
-:root[data-theme=dark] :is(.link-search-workbench, .link-search-note) { border-color: #6d5547; color: #ecd6c4; }
-@media (max-width: 1000px) { .link-search { grid-template-columns: 224px minmax(0, 1fr); gap: 16px; } }
-@media (max-width: 700px) {
-  .link-search { grid-template-columns: minmax(0, 1fr); }
-  .score-search-page .link-search .link-search-song { grid-template-columns: minmax(0, 280px); justify-content: center; }
-  .link-search-versions button { flex-wrap: wrap; gap: 8px 10px; }
-  .link-search-name { flex-basis: calc(100% - 80px); }
-  .link-search-go { display: none; }
-  .link-search-workbench .outline-button { flex: 1 1 100%; justify-content: center; }
-}
-@media (prefers-reduced-motion: reduce) { .link-search-versions button { transition: none; } }
-:root[data-reduced-motion=true] .link-search-versions button { transition: none; }
+:root[data-theme=dark] .link-search-note { border-color: #6d5547; color: #ecd6c4; }
