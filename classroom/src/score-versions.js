@@ -1,7 +1,7 @@
 // What each score of a song is called, whether it is public, and where a pasted link should lead.
 // The catalogue says what is published; the workbench says what has been made. Nothing here is remembered locally.
 export const STATUS = {
-  published: '已发布', unpublished: '未发布', missing: '未生成', active: '生成中', failed: '生成失败', unknown: '状态未核对',
+  published: '已发布', unpublished: '未发布', missing: '未生成', active: '生成中', failed: '生成失败',
 };
 
 // The catalogue's answer by version: {version_id: publication}. Records it cannot tie to a version are left out.
@@ -24,27 +24,8 @@ export function confirmedPublications(answer) {
   return publicationMap(answer.versions);
 }
 
-// published is null while the catalogue has not answered: a made score is then neither published nor unpublished.
-export function statusOf(item, published) {
-  if (!item) return null;
-  if (item.version_id) return !published ? 'unknown' : published.has(item.version_id) ? 'published' : 'unpublished';
-  if (item.state === 'queued' || item.state === 'running') return 'active';
-  return item.state === 'failed' ? 'failed' : 'missing';
-}
-
 export const samePlace = (place, wanted) => Object.keys(wanted).every(key => (place[key] ?? null) === (wanted[key] ?? null));
 export const findVersion = (items, wanted) => items?.find(item => item.places.some(place => samePlace(place, wanted))) || null;
-
-// Several versions behind one button (a model, a melody source, a kind of piano score).
-export function groupStatus(items, published, wanted) {
-  const members = (items || []).filter(item => item.places.some(place => samePlace(place, wanted)));
-  if (!members.length) return null;
-  const made = members.filter(item => item.version_id);
-  if (!made.length) return {status: statusOf(members[0], published), published: 0, total: 0};
-  if (!published) return {status: 'unknown', published: 0, total: made.length};
-  const done = made.filter(item => published.has(item.version_id)).length;
-  return {status: done ? 'published' : 'unpublished', published: done, total: made.length};
-}
 
 // Made, loadable and not public yet. Counted only once the catalogue has answered.
 export const reviewable = (items, published, except = null) => !published ? []

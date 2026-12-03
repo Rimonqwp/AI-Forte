@@ -88,7 +88,7 @@ const rowTops = pane => {
   return rows.map(row => ({row, top: row.offsetTop - first, height: row.offsetHeight}));
 };
 
-export function TabSheet({tab: score, marks, audioUrl, title, jobId, initialListening = {}, onListeningChange, onEdition, styleMarks, editor, visibleRows, hideToolbar = false, autoScroll = true, followHighlight = true, zoom = 100, volume = 100, controlRef, onPlaybackState}) {
+export function TabSheet({tab: score, marks, audioUrl, title, jobId, initialListening = {}, onListeningChange, onEdition, editor, visibleRows, hideToolbar = false, autoScroll = true, followHighlight = true, zoom = 100, volume = 100, controlRef, onPlaybackState}) {
   const host = useRef(null);
   const perRow = useBarsPerRow(host);
   const [playing, setPlaying] = useState(false);
@@ -667,7 +667,7 @@ export function TabSheet({tab: score, marks, audioUrl, title, jobId, initialList
       {editor && <button type="button" className={`tab-edit-toggle${editable ? ' active' : ''}`} aria-pressed={editable}
         onClick={editable ? finishEditing : startEditing} title="修改错音、补上漏音"><PencilSimple size={14}/>{editable ? '编辑中' : '编辑谱面'}
         {editCount(editor.edits) > 0 && <small>{editCount(editor.edits)}</small>}</button>}
-      {singalong && <CustomSelect label="伴奏奏法" className="tab-style" value={style} onChange={setStyle} options={STYLES.map(option => ({...option, mark: styleMarks?.[option.value]}))}/>}
+      {singalong && <CustomSelect label="伴奏奏法" className="tab-style" value={style} onChange={setStyle} options={STYLES}/>}
       {edition?.shape_chords && tab.capo > 0 && <CustomSelect label="和弦标记" className="tab-style"
         value={chordDisplay} onChange={setChordDisplay}
         options={[{value: 'shape', label: '指法和弦'}, {value: 'concert', label: '实音和弦'}]}/>}

@@ -19,9 +19,9 @@ import { lockPageScroll, restoreOverlayFocus } from './overlay-lifecycle.js';
 import { AUDIO_ACCEPT, DEVICE_NAMES, MODEL_NAMES, isUpload, uploadAudio, videoCover, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
 import { familyVersions, versionInfo } from './workbench-versions.js';
 import { uploadCover } from './upload-cover.js';
-import { findVersion, groupStatus, publishedScore, reviewable, statusOf } from './score-versions.js';
+import { findVersion, publishedScore, reviewable } from './score-versions.js';
 import { readPublications, useScoreVersions } from './useScoreVersions.js';
-import { GroupStatus, PublishedDialog, VersionList, VersionStatus } from './ScoreVersions.jsx';
+import { MakingStatus, PublishedDialog } from './ScoreVersions.jsx';
 import { loadCatalog, useCatalog } from './useCatalog.js';
 import './workbench.css';
 import './workbench-home.css';
@@ -426,12 +426,12 @@ function PianoSummary({result, levels, level, busy, onRemake}) {
   </section>;
 }
 
-function PianoModes({modes, value, busy, error, onChange, jobId, versions}) {
+function PianoModes({modes, value, busy, error, onChange}) {
   return <div className="piano-modes" role="group" aria-label="选择钢琴谱">
     {modes.map(mode => <button type="button" key={mode.id} aria-pressed={mode.id === value} disabled={!mode.ready || !!busy} title={mode.reason || undefined}
       className={mode.id === value ? 'coral-button' : 'outline-button'} onClick={() => { if (mode.id !== value) onChange(mode.id); }}>
       {mode.id === value ? <CheckCircle size={16}/> : busy === mode.id ? <CircleNotch size={16} className="wb-spin"/> : null}<strong>{mode.label}</strong>
-      {mode.ready ? <GroupStatus group={groupStatus(versions.items, versions.published, {job_id: jobId, mode: mode.id})}/> : <VersionStatus status="missing"/>}</button>)}
+      {!mode.ready && <MakingStatus status="missing"/>}</button>)}
     {modes.filter(mode => !mode.ready && mode.reason).map(mode => <p className="wb-note" key={mode.id}>{mode.reason}</p>)}
     {error && <p className="wb-error" role="alert">{error}</p>}
   </div>;
@@ -757,9 +757,8 @@ function VersionSwitcher({job, jobs, onOpen}) {
   </section>;
 }
 
-function ModelComparison({group, current, onSelect, busy, error, embellishment, versions}) {
-  const mark = run => run.id && run.state === 'done' ? <GroupStatus group={groupStatus(versions.items, versions.published, {job_id: run.id})}/>
-    : <VersionStatus status={{missing: 'missing', queued: 'active', running: 'active', failed: 'failed'}[run.state]}/>;
+function ModelComparison({group, current, onSelect, busy, error, embellishment}) {
+  const mark = run => <MakingStatus status={{missing: 'missing', queued: 'active', running: 'active', failed: 'failed'}[run.state]}/>;
   if (!group && !embellishment) return null;
   const inputs = group?.dettato_inputs || [];
   const showInputs = inputs.some(input => input.id === current);
@@ -797,8 +796,7 @@ function ModelComparison({group, current, onSelect, busy, error, embellishment, 
             return {value: option.id, disabled: !option.ready && !option.key,
               status: option.ready ? 'ready' : option.key ? 'pending' : 'unavailable',
               title: option.ready ? '已生成' : option.key ? '未生成' : '缺少密钥',
-              mark: <VersionStatus status={option.ready ? statusOf(findVersion(versions.items, {job_id: current, variant: option.id, style: null}), versions.published)
-                : embellishment.busy?.id === option.id ? 'active' : 'missing'}/>,
+              mark: <MakingStatus status={option.ready ? null : embellishment.busy?.id === option.id ? 'active' : 'missing'}/>,
               label: option.ready || option.key ? name : `${name}（缺少密钥）`};
           })}/>
         {embellishment.busy && <span className="tab-embellish-note" role="status">
@@ -1258,8 +1256,6 @@ export default function Workbench({hash, onUnavailable}) {
   const publication = shownId ? versions.published?.get(shownId) : null;
   const waiting = reviewable(versions.items, versions.published, shownId);
   const editsLoading = !piano && !edition && ['idle', 'loading'].includes(tabEdits.status);
-  const styleMarks = !piano && result ? Object.fromEntries(Object.keys(SING_STYLES).map(style => [style,
-    <VersionStatus key={style} status={statusOf(findVersion(versions.items, {job_id: resultId, variant: 'final', style}), versions.published)}/>])) : undefined;
   const onPublished = async (record, label) => {
     const toast = message => window.dispatchEvent(new CustomEvent('classroom:toast', {detail: {message, tone: 'success'}}));
     const title = record.duplicate && !record.owned ? `「${label}」已由 ${record.publisherName} 发布` : `已发布「${label}」`;
@@ -1360,7 +1356,7 @@ export default function Workbench({hash, onUnavailable}) {
   const embellishment = result?.embellishments?.length > 1
     ? {options: result.embellishments, value: picked?.id || 'final', busy: picked?.busy, error: picked?.error, onChange: chooseEmbellishment}
     : null;
-  const comparison = <ModelComparison group={group} current={jobId} onSelect={selectModel} busy={compareBusy} error={compareError} embellishment={embellishment} versions={versions}/>;
+  const comparison = <ModelComparison group={group} current={jobId} onSelect={selectModel} busy={compareBusy} error={compareError} embellishment={embellishment}/>;
   const cancel = () => workbenchRequest(`/jobs/${jobId}/cancel`, {method: 'POST'}).catch(error => setVideoState({busy: false, error: error.message}));
   const home = () => { window.location.hash = ''; };
   const search = text => { window.location.hash = 'scores?q=' + encodeURIComponent((text || '').trim()); };
@@ -1480,12 +1476,11 @@ export default function Workbench({hash, onUnavailable}) {
           <aside className="wb-side"><RecentJobs jobs={[...recent].filter(item => !item.dettato_source_job).sort((a, b) => Number(isActiveJob(b)) - Number(isActiveJob(a)))} current={jobId} currentSourceJob={job?.dettato_source_job} onOpen={id => openJob(id, false, true)}/></aside>
         </div>
         {!result && group && <section className="wb-tab glass-panel"><h2><Guitar size={24}/>吉他谱对比</h2>{comparison}</section>}
-        {!result && job && <VersionList versions={versions} shownId={null} onOpen={openVersion}/>}
         {!result && <VersionSwitcher job={job} jobs={recent} onOpen={id => openJob(id, false, true)}/>}
         {result && <div className={`wb-result${switching ? ' is-switching' : ''}`} aria-busy={switching || undefined}>
           <section ref={scoreRef} tabIndex={-1} className="wb-tab glass-panel" aria-labelledby="wb-tab-heading">
             <h2 id="wb-tab-heading">{piano ? <PianoKeys size={24}/> : <Guitar size={24}/>}{piano ? '双手钢琴谱' : '吉他谱对比'} <small>点击小节跳播，按住拖动可选段试听</small></h2>
-            {piano ? <PianoModes modes={result.piano_modes} jobId={resultId} versions={versions} value={shown.tab.mode} busy={picked?.busy} error={picked?.error} onChange={mode => choosePiano(mode, levelOf(shown.tab))}/> : comparison}
+            {piano ? <PianoModes modes={result.piano_modes} value={shown.tab.mode} busy={picked?.busy} error={picked?.error} onChange={mode => choosePiano(mode, levelOf(shown.tab))}/> : comparison}
             {result.analysis.dettato_vocal_pass && <p className="wb-comparison-note">
               {result.analysis.dettato_vocal_pass.lead_notes ? `人声主旋律 ${result.analysis.dettato_vocal_pass.lead_notes} 个音，含原曲混音核实补回的 ${result.analysis.dettato_vocal_pass.added_from_mix} 个音。` : '这段录音没有检测到可靠的主唱音符，谱面沿用原曲的器乐旋律。'}
             </p>}
@@ -1494,15 +1489,13 @@ export default function Workbench({hash, onUnavailable}) {
               {result.analysis.harmony_refined?.used_audio_chroma ? `；伴奏音频融合和弦${result.analysis.harmony_refined.non_diatonic_chords?.length ? `（含借用/转调：${result.analysis.harmony_refined.non_diatonic_chords.slice(0, 6).join(' / ')}）` : ''}` : ''}。
             </p>}
             {result.analysis.model_review?.reference_edit_count > 0 && <p className="wb-comparison-note">{transcriberName(result.job)} {versionInfo(result.job)?.name} 包含 {result.analysis.model_review.reference_edit_count} 处人工参考修正。</p>}
-            {piano ? <PianoSheet key={`${result.job.id}-${shown.tab.mode}`} score={shown.tab} levels={pianoLevels && {items: pianoLevels.items.map(item => ({...item, mark: <VersionStatus status={picked?.level === item.id && !item.ready ? 'active'
-                : item.ready ? statusOf(findVersion(versions.items, {job_id: resultId, mode: shown.tab.mode, level: item.id}), versions.published) : 'missing'}/>})), value: levelOf(shown.tab), busy: picked?.level}}
+            {piano ? <PianoSheet key={`${result.job.id}-${shown.tab.mode}`} score={shown.tab} levels={pianoLevels && {items: pianoLevels.items.map(item => ({...item, mark: <MakingStatus status={picked?.level === item.id && !item.ready ? 'active' : item.ready ? null : 'missing'}/>})), value: levelOf(shown.tab), busy: picked?.level}}
               onLevelChange={level => { if (level !== levelOf(shown.tab)) choosePiano(shown.tab.mode, level, true); }} visibleRows={3} title={result.video.suggestion?.title} artist={result.video.suggestion?.artist}
               audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} initialListening={listening.current} onListeningChange={rememberListening}/>
-            : <TabSheet key={`${result.job.id}-${sheetKey}`} onEdition={onEdition} styleMarks={styleMarks} jobId={result.job.id} tab={editedTab} marks={marks} editor={tabEdits} visibleRows={4}
+            : <TabSheet key={`${result.job.id}-${sheetKey}`} onEdition={onEdition} jobId={result.job.id} tab={editedTab} marks={marks} editor={tabEdits} visibleRows={4}
               audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} title={result.video.suggestion?.title}
               initialListening={listening.current} onListeningChange={rememberListening}/>}
           </section>
-          <VersionList versions={versions} shownId={shownId} onOpen={openVersion}/>
           <VersionSwitcher job={job} jobs={result.versions || recent} onOpen={id => openJob(id, false, true)}/>
           <Downloads job={result.job} level={piano ? levelOf(shown.tab) : 'none'} files={piano ? {...result.files, ...picked?.data?.files} : result.files}/>
         </div>}

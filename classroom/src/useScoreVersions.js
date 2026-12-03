@@ -15,7 +15,7 @@ export const readVersions = (jobId, options = {}) => workbenchRequest(`/jobs/${e
 // Every version of the song on show and which of them are public, read again for another account,
 // after a publish and whenever `revision` says something was made.
 export function useScoreVersions(jobId, uid, revision) {
-  const [state, setState] = useState({job: null, source: null, items: null, published: null, error: ''});
+  const [state, setState] = useState({job: null, source: null, items: null, published: null});
   const latest = useRef(0);
   const load = useCallback(async signal => {
     if (!jobId) return null;
@@ -27,12 +27,12 @@ export function useScoreVersions(jobId, uid, revision) {
       items = list.items;
       source = list.video_id ? {platform: list.platform, videoId: list.video_id} : null;
       const published = source ? confirmedPublications(await readPublications(source.platform, source.videoId, {signal})) : new Map();
-      if (current()) setState({job: jobId, uid, source, items, published, error: ''});
+      if (current()) setState({job: jobId, uid, source, items, published});
       return {items, published};
-    } catch (error) {
+    } catch {
       if (current()) {
         // The list is kept while the catalogue is unreachable; nothing is claimed to be published or not.
-        setState(previous => ({job: jobId, uid, source, items: items || (previous.source && previous.job === jobId ? previous.items : null), published: null, error: error.message}));
+        setState(previous => ({job: jobId, uid, source, items: items || (previous.source && previous.job === jobId ? previous.items : null), published: null}));
       }
       return null;
     }
@@ -59,6 +59,6 @@ export function useScoreVersions(jobId, uid, revision) {
   const sameSong = state.job === jobId || state.items?.some(item => item.places.some(place => place.job_id === jobId));
   return {
     source: sameSong ? state.source : null, items: sameSong ? state.items : null,
-    published: mine && sameSong ? state.published : null, error: sameSong ? state.error : '', refresh: load,
+    published: mine && sameSong ? state.published : null, refresh: load,
   };
 }

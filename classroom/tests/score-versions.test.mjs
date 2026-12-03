@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { confirmedPublications, findVersion, groupStatus, linkDestination, publicationMap, publicationsFrom, publishedScore, reviewable, statusOf } from '../src/score-versions.js';
+import { confirmedPublications, findVersion, linkDestination, publicationMap, publicationsFrom, publishedScore, reviewable } from '../src/score-versions.js';
 
 const items = [
   {label: 'A', state: 'ready', version_id: 'piano-a', places: [{job_id: 'j', mode: 'solo', level: 'easy'}, {job_id: 'k', mode: 'solo', level: 'easy'}]},
@@ -11,23 +11,16 @@ const items = [
 ];
 const published = publicationMap([{id: 'ws-1', version_id: 'piano-a'}, {id: 'ws-old', version_id: null}]);
 
-test('a status comes from the catalogue, and is not claimed before it answers', () => {
-  assert.deepEqual(items.map(item => statusOf(item, published)), ['published', 'unpublished', 'missing', 'active', 'failed']);
-  assert.equal(statusOf(items[0], null), 'unknown');
-  assert.equal(published.size, 1);
-});
-
 test('only made, unpublished, other versions are offered for review', () => {
   assert.deepEqual(reviewable(items, published).map(item => item.label), ['B']);
   assert.deepEqual(reviewable(items, published, 'piano-b'), []);
   assert.deepEqual(reviewable(items, null), []);
+  assert.equal(published.size, 1);
 });
 
 test('a version is found at every place it can be opened', () => {
   assert.equal(findVersion(items, {job_id: 'k', mode: 'solo', level: 'easy'}).label, 'A');
   assert.equal(findVersion(items, {job_id: 'k', mode: 'solo', level: 'hard'}), null);
-  assert.deepEqual(groupStatus(items, published, {job_id: 'j', mode: 'solo'}), {status: 'published', published: 1, total: 2});
-  assert.equal(groupStatus(items, published, {job_id: 'r'}).status, 'active');
 });
 
 test('an accompaniment style is not the tab it is based on', () => {
