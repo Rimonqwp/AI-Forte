@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeft, ArrowsOut, Clock, FloppyDisk, GameController, Guitar, Heart, Microphone, Minus, Moon, MusicNote, MusicNotes, Pause, PianoKeys, Play, Plus, Printer, ShareNetwork, Stop, Sun, Warning } from '@phosphor-icons/react';
+import { ArrowLeft, ArrowsOut, Clock, FloppyDisk, Guitar, Heart, Microphone, MusicNote, MusicNotes, Pause, PianoKeys, Play, ShareNetwork, Stop, Warning } from '@phosphor-icons/react';
 import { useMotionSurface } from './Motion.jsx';
 import { useCloudState } from './useCloudState.js';
 import { TabSheet } from './TabSheet.jsx';
 import { PianoSheet, printPiano } from './PianoSheet.jsx';
 import { MODE_LABEL } from './piano-abc.js';
-import { PracticeMetronome, PracticeSelect } from './PracticeControls.jsx';
+import { PracticeMetronome, PracticeSelect, PracticeSettings } from './PracticeControls.jsx';
 import { archiveVersionTitle, isPublishedPiano, tabKeys, transposePublishedTab, usePublishedTab } from './published-tab.js';
 import { useAccount } from './account-context.js';
 import { useTrackPracticeTime } from './favorites-store.js';
@@ -123,38 +123,6 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
         <span aria-live="polite"><Heart size={16} weight={saved ? 'fill' : 'regular'}/>{saved ? '已收藏此版本' : '未收藏此版本'}</span>
       </div>
     </header>
-    <div className="practice-toolbar">
-      <PracticeSelect id="notation" label="谱式" value={notation} icon={piano ? PianoKeys : Guitar} dark={dark} openControl={openControl} setOpenControl={setOpenControl}
-        options={[{value: notation, description: piano ? '左右手大谱表，支持真实钢琴音色试听' : '吉他六线指法与和弦，支持真实吉他音色试听', onSelect: () => {}}]}/>
-      {piano && <PracticeSelect id="hands" label="试听" value={HANDS[playback.hands || 'RL']} icon={PianoKeys} dark={dark} openControl={openControl} setOpenControl={setOpenControl}
-        options={Object.entries(HANDS).map(([hands, value]) => ({value, description: hands === 'RL' ? '左右手一起播放' : '只播放这只手，另一只手自己弹', onSelect: () => tabControl.current?.setHands(hands)}))}/>}
-      {keys.length > 1 && <PracticeSelect id="key" label="转调" value={`${selectedKey.key} 调`} icon={MusicNote} dark={dark} openControl={openControl} setOpenControl={setOpenControl}
-        options={keys.map(option => ({
-          value: `${option.key} 调`,
-          description: `${option.offset === 0 ? '谱面调 · ' : ''}${option.capo === 0 ? '不使用变调夹' : `变调夹 ${option.capo} 品`}`,
-          onSelect: () => {
-            if (option.offset === offset) return;
-            if (playback.playing || playback.loading) tabControl.current?.togglePlayback();
-            setOffset(option.offset);
-          },
-        }))}/>}
-      <span className="practice-tool-divider"/>
-      <div className="practice-zoom">
-        <span>缩放</span>
-        <div>
-          <button aria-label="缩小谱面" disabled={zoom <= 70} onClick={() => setZoom(zoom - 10)}><Minus size={14}/></button>
-          <output>{zoom}%</output>
-          <button aria-label="放大谱面" disabled={zoom >= 150} onClick={() => setZoom(zoom + 10)}><Plus size={14}/></button>
-        </div>
-      </div>
-      <button className="practice-auto" role="switch" aria-checked={auto} onClick={() => setAuto(!auto)}>
-        <Play size={14} weight="fill"/>自动滚谱<span className={`practice-switch ${auto ? 'on' : ''}`}/>
-      </button>
-      <button className="practice-theme" aria-pressed={dark} onClick={() => setDark(!dark)}>
-        {dark ? <Sun size={16}/> : <Moon size={16} weight="fill"/>}{dark ? '日间模式' : '夜间模式'}
-      </button>
-      <button onClick={() => { if (!piano) window.print(); else if (tab && !printPiano(tab, song.title, song.artist)) tell('浏览器拦截了打印窗口，请允许弹出窗口后重试。'); }}><Printer size={18}/>打印</button>
-    </div>
     <main className="practice-paper tab-practice-paper">
       <div className="practice-paper-tools">
         <button aria-label="保存练习进度" onClick={async () => {
@@ -193,8 +161,8 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
       <button className="practice-stop" aria-label="停止并回到开头" disabled={!score} onClick={() => tabControl.current?.stopAndReset()}>
         <Stop size={17} weight="fill"/>
       </button>
-      <PracticeSelect id="mode" label="练习模式" value={mode} icon={GameController} dark={dark} openControl={openControl} setOpenControl={setOpenControl} side="top"
-        options={['跟弹练习', '自由练习'].map((value, i) => ({value, description: ['播放时突出当前小节', '按自己的节奏自由读谱'][i], onSelect: () => setMode(value)}))}/>
+      <PracticeSelect id="notation" label="谱式" value={notation} icon={piano ? PianoKeys : Guitar} dark={dark} openControl={openControl} setOpenControl={setOpenControl} side="top"
+        options={[{value: notation, description: piano ? '左右手大谱表，支持真实钢琴音色试听' : '吉他六线指法与和弦，支持真实吉他音色试听', onSelect: () => {}}]}/>
       <div className="practice-timeline">
         <span>{seconds(playback.elapsed)} / {seconds(playback.duration)}</span>
         <input type="range" aria-label="播放进度" min="0" max={Math.max(1, playback.duration)} step=".1" value={Math.min(playback.elapsed, Math.max(1, playback.duration))} disabled={!score} onChange={e => tabControl.current?.seekTime(Number(e.target.value))}/>
@@ -220,6 +188,30 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
           tell('复制未完成，请从地址栏复制歌曲链接。');
         }
       }}><ShareNetwork size={21}/>分享</button>
+      <PracticeSettings
+        mode={mode}
+        onModeChange={setMode}
+        keys={keys}
+        selectedKey={selectedKey}
+        onKeyChange={option => {
+          if (option.offset === offset) return;
+          if (playback.playing || playback.loading) tabControl.current?.togglePlayback();
+          setOffset(option.offset);
+        }}
+        piano={piano}
+        hands={playback.hands}
+        handsOptions={HANDS}
+        onHandsChange={hands => tabControl.current?.setHands(hands)}
+        zoom={zoom}
+        onZoomChange={setZoom}
+        auto={auto}
+        onAutoChange={setAuto}
+        dark={dark}
+        onDarkChange={setDark}
+        onPrint={() => { if (!piano) window.print(); else if (tab && !printPiano(tab, song.title, song.artist)) tell('浏览器拦截了打印窗口，请允许弹出窗口后重试。'); }}
+        openControl={openControl}
+        setOpenControl={setOpenControl}
+      />
     </footer>
     {notice && <div className="practice-notice" role="status">{notice}</div>}
   </section>;

@@ -1,9 +1,52 @@
-.tab-practice-paper { padding-left: clamp(16px, 3vw, 36px); padding-right: clamp(16px, 3vw, 36px); }
+.tab-practice-paper { margin-top: 4px; padding-left: clamp(16px, 3vw, 36px); padding-right: clamp(16px, 3vw, 36px); }
 .tab-practice .practice-paper-title h2 { letter-spacing: 2px; text-indent: 2px; }
 .tab-practice .tab-sheet { display: flex; flex-direction: column; flex: 1; min-height: 0; margin-top: 10px; }
 .tab-practice .tab-legend { flex-shrink: 0; margin-bottom: 10px; }
 .tab-practice .tab-rows { flex: 1; min-height: 0; overflow-y: auto; scrollbar-gutter: stable; }
 .tab-practice-error, .tab-practice-loading { display: flex; align-items: center; gap: 6px; padding: 24px 0; color: #a4573f; }
+.practice-settings-control { display: inline-flex; flex-shrink: 0; }
+.practice-settings-btn { padding: 6px 12px; gap: 6px; }
+.practice-settings-btn > svg { color: var(--practice-accent); }
+.practice-settings-btn.active { border-color: var(--practice-accent); box-shadow: 0 0 0 3px #ffbca32b; }
+.practice-settings-popover { width: 296px; max-height: calc(100vh - 24px); overflow-y: auto; }
+.practice-settings-panel { display: flex; flex-direction: column; gap: 8px; padding: 4px; }
+.practice-settings-group { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px; border-radius: 12px; background: #fff4e8; }
+.practice-settings-label { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--popup-ink); }
+.practice-settings-label > svg { color: var(--popup-accent); }
+.practice-settings-label small { margin-left: auto; font-size: 10px; font-weight: 500; color: #a3816b; }
+.practice-settings-pills { display: flex; gap: 6px; }
+.practice-settings-pills button { flex: 1; justify-content: center; padding: 6px 8px; font-size: 12px; border: 1px solid var(--popup-line); border-radius: 10px; background: var(--popup-paper); }
+.practice-settings-pills button.is-active { background: #ffeadc; color: #ae553d; border-color: #f3d0bb; font-weight: 600; }
+.practice-settings-key-wrap { display: flex; flex-direction: column; gap: 6px; }
+.practice-popover .practice-settings-key-trigger { gap: 6px; padding: 5px 10px; border: 1px solid var(--popup-line); border-radius: 14px; background: var(--popup-paper); font-size: 12px; }
+.practice-settings-key-trigger strong { font-weight: 600; color: var(--popup-ink); }
+.practice-settings-key-trigger small { font-size: 10px; color: #a3816b; }
+.practice-settings-key-trigger svg { color: var(--popup-accent); transition: transform .15s ease; }
+.practice-settings-key-trigger.is-open { border-color: var(--popup-accent); }
+.practice-settings-key-trigger.is-open svg { transform: rotate(180deg); }
+.practice-settings-key-menu { display: flex; flex-direction: column; gap: 4px; max-height: 176px; overflow-y: auto; padding: 6px; border: 1px solid var(--popup-line); border-radius: 12px; background: #fff4e8; scrollbar-width: thin; }
+.practice-popover .practice-key-option { min-height: 44px; padding: 6px 9px; border-radius: 9px; }
+.practice-settings-row,
+.practice-settings-switch-row { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 10px; border-radius: 10px; }
+.practice-settings-zoom { display: inline-flex; align-items: center; border: 1px solid var(--popup-line); border-radius: 16px; background: var(--popup-paper); height: 28px; }
+.practice-settings-zoom button { padding: 4px 7px; border-radius: 14px; }
+.practice-settings-zoom output { min-width: 40px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums; }
+.practice-settings-switch-row { border: 1px solid transparent; }
+.practice-settings-switch-row .practice-settings-label svg { color: #9b59e6; }
+.practice-popover .practice-settings-print { justify-content: center; width: 100%; margin-top: 2px; background: #ffeadc; color: #af573f; border: 1px solid #f4d3c0; font-weight: 600; }
+.practice-popover-dark .practice-settings-group { background: #2c2722; }
+.practice-popover-dark .practice-settings-label small { color: #c6a58a; }
+.practice-popover-dark .practice-settings-pills button,
+.practice-popover-dark .practice-settings-key-trigger { background: #3a332d; border-color: #5c4a3f; }
+.practice-popover-dark .practice-settings-key-menu { background: #2c2722; border-color: #5c4a3f; }
+.practice-popover-dark .practice-settings-key-trigger small { color: #c6a58a; }
+.practice-popover-dark .practice-settings-pills button.is-active,
+.practice-popover-dark .practice-settings-print { background: #574034; color: #f6cfb8; border-color: #775747; }
+@media (max-width: 800px) {
+  .score-practice.practice-embedded { padding-bottom: 10px; }
+  .practice-settings-btn { padding: 6px 8px; font-size: 10px; }
+  .practice-settings-popover { width: 268px; }
+}
 .detail-real-tab { position: relative; display: flex; align-items: center; justify-content: center; height: 58px; border: 1px solid #f0dccd; border-radius: 10px; background: repeating-linear-gradient(to bottom, transparent 0 8px, #e2c8b7 8px 9px) 0 6px / 100% 54px no-repeat, #fffdf8; }
 .detail-real-tab span { position: relative; padding: 2px 10px; border-radius: 10px; background: #fff3e6; border: 1px solid #f1c9b0; color: #9a4b35; font-size: 12px; font-weight: 700; }
 [data-theme=dark] .detail-real-tab { background: repeating-linear-gradient(to bottom, transparent 0 8px, #5c4a41 8px 9px) 0 6px / 100% 54px no-repeat, #2b2629; border-color: #4d3e37; }
