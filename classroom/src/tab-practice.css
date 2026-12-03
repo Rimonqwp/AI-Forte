@@ -24,8 +24,7 @@
 .practice-settings-key-trigger small { font-size: 10px; color: #a3816b; }
 .practice-settings-key-trigger svg { color: var(--popup-accent); transition: transform .15s ease; }
 .practice-settings-key-trigger.is-open { border-color: var(--popup-accent); }
-.practice-settings-key-trigger.is-open svg { transform: rotate(180deg); }
-.practice-settings-key-menu { display: flex; flex-direction: column; gap: 4px; max-height: 176px; overflow-y: auto; padding: 6px; border: 1px solid var(--popup-line); border-radius: 12px; background: #fff4e8; scrollbar-width: thin; }
+.practice-popover.practice-settings-key-submenu { width: 216px; max-height: min(340px, calc(100vh - 24px)); overflow-y: auto; scrollbar-width: thin; }
 .practice-popover .practice-key-option { min-height: 44px; padding: 6px 9px; border-radius: 9px; }
 .practice-settings-row,
 .practice-settings-switch-row { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 10px; border-radius: 10px; }

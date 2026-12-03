@@ -185,21 +185,6 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
       <button className="practice-record" onClick={() => tell('录音评分尚未接入，当前可使用谱面和' + (piano ? '钢琴' : '尼龙弦吉他') + '音色试听。')}>
         <Microphone size={24}/><span>录音评分</span><small>NEW</small>
       </button>
-      <button className="practice-favorite" aria-pressed={saved} onClick={favorite}>
-        <Heart size={21} weight={saved ? 'fill' : 'regular'}/>{saved ? '已收藏' : '收藏'}
-      </button>
-      <button onClick={async () => {
-        try {
-          const link = new URL(window.location.href);
-          const params = new URLSearchParams({ id: song.id });
-          if (version?.id) params.set('version', version.id);
-          link.hash = `song?${params.toString()}`;
-          await navigator.clipboard.writeText(link.href);
-          tell('乐谱链接已复制。');
-        } catch {
-          tell('复制未完成，请从地址栏复制歌曲链接。');
-        }
-      }}><ShareNetwork size={21}/>分享</button>
       <PracticeSettings
         mode={mode}
         onModeChange={setMode}
@@ -238,6 +223,21 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
         openControl={openControl}
         setOpenControl={setOpenControl}
       />
+      <button className="practice-favorite" aria-pressed={saved} onClick={favorite}>
+        <Heart size={21} weight={saved ? 'fill' : 'regular'}/>{saved ? '已收藏' : '收藏'}
+      </button>
+      <button onClick={async () => {
+        try {
+          const link = new URL(window.location.href);
+          const params = new URLSearchParams({ id: song.id });
+          if (version?.id) params.set('version', version.id);
+          link.hash = `song?${params.toString()}`;
+          await navigator.clipboard.writeText(link.href);
+          tell('乐谱链接已复制。');
+        } catch {
+          tell('复制未完成，请从地址栏复制歌曲链接。');
+        }
+      }}><ShareNetwork size={21}/>分享</button>
     </footer>
     {notice && <div className="practice-notice" role="status">{notice}</div>}
   </section>;

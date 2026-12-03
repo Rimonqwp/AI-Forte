@@ -1,7 +1,7 @@
 import { useMotionPresence, useMotionSurface } from './Motion.jsx';
 import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
-import {CaretDown, Check, GameController, Gear, Metronome, Minus, Moon, MusicNote, PianoKeys, Play, Plus, Printer, SpeakerHigh, SpeakerSlash, Stop, Sun} from '@phosphor-icons/react';
+import {CaretDown, CaretRight, Check, GameController, Gear, Metronome, Minus, Moon, MusicNote, PianoKeys, Play, Plus, Printer, SpeakerHigh, SpeakerSlash, Stop, Sun} from '@phosphor-icons/react';
 
 function Popover({anchor,open,onClose,onBeforeEscape,dark,side='bottom',label,children,menu=false,className=''}) {
   const presence=useMotionPresence(open);
@@ -26,7 +26,7 @@ function Popover({anchor,open,onClose,onBeforeEscape,dark,side='bottom',label,ch
   useEffect(()=>{
     if(!open)return;
     panel.current?.querySelector('[aria-checked="true"],input,button')?.focus({preventScroll:true});
-    const outside=event=>{if(!anchor.current?.contains(event.target)&&!panel.current?.contains(event.target))onClose(false);};
+    const outside=event=>{if(!anchor.current?.contains(event.target)&&!panel.current?.contains(event.target)&&!event.target?.closest?.('[data-practice-submenu="true"]'))onClose(false);};
     const onEscape=event=>{if(event.key==='Escape'){event.preventDefault();event.stopPropagation();if(onBeforeEscape?.())return;onClose(true);}};
     document.addEventListener('pointerdown',outside,true);
     document.addEventListener('keydown',onEscape,true);
@@ -87,11 +87,29 @@ export function PracticeSettings({
   onPrint,
   openControl, setOpenControl,
 }) {
-  const trigger=useRef(null),keyTrigger=useRef(null),open=openControl==='settings';
+  const trigger=useRef(null),keyTrigger=useRef(null),keyMenuRef=useRef(null),open=openControl==='settings';
   const [keyMenuOpen,setKeyMenuOpen]=useState(false);
+  const [keyPlacement,setKeyPlacement]=useState(null);
   const close=React.useCallback((restore=false)=>{setKeyMenuOpen(false);setOpenControl(null);if(restore)trigger.current?.focus();},[setOpenControl]);
   const handleBeforeEscape=React.useCallback(()=>{if(!keyMenuOpen)return false;setKeyMenuOpen(false);keyTrigger.current?.focus();return true;},[keyMenuOpen]);
   useEffect(()=>{if(!open)setKeyMenuOpen(false);},[open]);
+  useLayoutEffect(()=>{
+    if(!open||!keyMenuOpen)return;
+    const placeSubmenu=()=>{
+      const row=keyTrigger.current?.getBoundingClientRect();
+      const parent=keyTrigger.current?.closest('.practice-popover')?.getBoundingClientRect();
+      const menu=keyMenuRef.current;
+      if(!row||!parent||!menu)return;
+      const width=menu.offsetWidth||216,height=menu.offsetHeight||240;
+      const fitsRight=parent.right+8+width<=window.innerWidth-12;
+      const left=fitsRight?parent.right+8:Math.max(12,parent.left-width-8);
+      const top=Math.max(12,Math.min(row.top-10,window.innerHeight-height-12));
+      setKeyPlacement({left,top});
+    };
+    placeSubmenu();
+    window.addEventListener('resize',placeSubmenu);
+    return()=>window.removeEventListener('resize',placeSubmenu);
+  },[open,keyMenuOpen]);
   const sortedKeys=React.useMemo(()=>keys?[...keys].sort((a,b)=>(a.capo??99)-(b.capo??99)):[], [keys]);
   return <div className="practice-settings-control">
     <button ref={trigger} type="button" className={`practice-settings-btn${open?' active':''}`} aria-label="练习设置" aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpenControl(open?null:'settings')} onKeyDown={event=>{if(open&&event.key==='Escape'){event.preventDefault();event.stopPropagation();close(true);}}}>
@@ -125,11 +143,12 @@ export function PracticeSettings({
               <button ref={keyTrigger} type="button" className={`practice-settings-key-trigger${keyMenuOpen?' is-open':''}`} aria-haspopup="menu" aria-expanded={keyMenuOpen} onClick={()=>setKeyMenuOpen(v=>!v)}>
                 <strong>{selectedKey?.key} 调</strong>
                 <small>{selectedKey?.capo===0?'无变调夹':`变调夹 ${selectedKey?.capo} 品`}</small>
-                <CaretDown size={13}/>
+                <CaretRight size={13}/>
               </button>
             </div>
-            {keyMenuOpen&&(
-              <div className="practice-settings-key-menu" role="menu" aria-label="选择调式">
+            {open&&keyMenuOpen&&createPortal(
+              <div ref={keyMenuRef} data-practice-submenu="true" className={`practice-popover practice-settings-key-submenu ${dark?'practice-popover-dark':''}`.trim()} role="menu" aria-label="选择调式" style={{...keyPlacement,visibility:keyPlacement?'visible':'hidden'}}>
+                <p className="practice-popover-title">转调</p>
                 {sortedKeys.map(option=>{
                   const active=option.offset===selectedKey?.offset;
                   const desc=`${option.offset===0?'谱面原调 · ':''}${option.capo===0?'不使用变调夹':`变调夹 ${option.capo} 品`}`;
@@ -138,7 +157,8 @@ export function PracticeSettings({
                     {active&&<Check size={16}/>}
                   </button>;
                 })}
-              </div>
+              </div>,
+              document.body
             )}
           </div>
         )}
