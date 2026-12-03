@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { matchesScoreFilter, popularSongs } from '../src/home-scores.js';
+
+test('only published songs are listed, most practised first and newest on a tie', () => {
+  const songs = [
+    {id: 'seed', demo: true, totalPracticeCount: 999, position: 0},
+    {id: 'old', demo: false, position: 1},
+    {id: 'new', demo: false, totalPracticeCount: 0, position: 3},
+    {id: 'hit', demo: false, totalPracticeCount: 67, position: 2},
+  ];
+  assert.deepEqual(popularSongs(songs).map(song => song.id), ['hit', 'new', 'old']);
+  assert.equal(songs[0].id, 'seed');
+});
+
+test('filters follow the types a song really has', () => {
+  const song = {instrument: '吉他', types: ['吉他谱', '钢琴谱']};
+  for (const filter of ['全部', '吉他', '钢琴']) assert.ok(matchesScoreFilter(song, filter));
+  for (const filter of ['五线谱', '简谱', '和弦谱', '尤克里里']) assert.ok(!matchesScoreFilter(song, filter));
+});
