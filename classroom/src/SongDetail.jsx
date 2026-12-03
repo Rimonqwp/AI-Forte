@@ -4,6 +4,7 @@ import { loadCatalog, useCatalog } from './useCatalog.js';
 import { useAccount } from './account-context.js';
 import { publisherLabel } from './account-name.js';
 import { PublisherAvatar } from './PublisherAvatar.jsx';
+import { isNewlyPublished } from './home-scores.js';
 import { recordScoreVisit } from './score-history.js';
 import { useTrackScorePreview } from './recent-preview-stats.js';
 import { useCloudState } from './useCloudState.js';
@@ -76,6 +77,7 @@ const versionBadgeStyles = {
   '轻松练习': {tone:'blue', Icon:MusicNote},
 };
 function VersionBadge({label}) {
+  if (!label) return null;
   const {tone,Icon}=versionBadgeStyles[label]||versionBadgeStyles['精选'];
   return <span className={`detail-version-badge ${tone}`}><Icon size={14} aria-hidden="true"/>{label}</span>;
 }
@@ -339,7 +341,8 @@ function SongDetail({song: catalogSong,onClose,selectedId,practiceEventId,onVers
     : '';
   const videoId = song.source?.platform === 'upload' ? null
     : youtubeId(ytSourceUrl) || (/^[\w-]{11}$/.test(song.source?.video_id || '') ? song.source.video_id : null);
-  const versionBadgeLabel = version => (isPublishedAiTab(version) && (!version.badge || version.badge === '新上架') ? OFFICIAL_AI_TAG : version.badge);
+  const versionBadgeLabel = version => (isPublishedAiTab(version) && (!version.badge || version.badge === '新上架') ? OFFICIAL_AI_TAG
+    : version.badge === '新上架' && !isNewlyPublished(version.created_at) ? '' : version.badge);
   const openVersion = version => {stop();setVideoOpen(false);onVersionChange(version.id);};
   return <div {...motion} className="song-detail-mode detail-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)onClose();}}>
     <div className={'detail-overlay-frame'+(practicePresence.present?' has-practice':'')} role="dialog" aria-modal="true" aria-label={`${song.title} · 选择乐谱版本`} tabIndex={-1} ref={overlayDialog}><div className="detail-overlay-header">{!practicePresence.present&&<><button className="detail-back" onClick={back}><ArrowLeft size={16}/>{returnLabel}</button>{sectionNav}</>}<button className="detail-overlay-close" aria-label="关闭版本选择" onClick={onClose}><X size={21}/></button></div>

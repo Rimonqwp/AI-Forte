@@ -437,7 +437,7 @@ const messages = {
   '边看边弹，轻松上手':['Follow the score and play','邊看邊彈，輕鬆上手'], '参与线上比赛，展示你的作品':['Share your music in contests','參與線上比賽，展示你的作品'], '发布演奏作品，收听他人分享':['Share and discover performances','發布演奏作品，收聽他人分享'],
   '热门乐谱 · 发现想弹的曲子':['Popular scores · Find your next song','熱門樂譜 · 發現想彈的曲子'], '更多乐谱':['More scores','更多樂譜'],
   '五线谱':['Staff','五線譜'], '简谱':['Numbers','簡譜'], '和弦谱':['Chords','和弦譜'], '吉他谱':['Guitar','吉他譜'], '钢琴谱':['Piano','鋼琴譜'], '更多':['More','更多'],
-  '难度：':['Level:','難度：'], '预览':['Preview','預覽'], '开始练习':['Practice','開始練習'], '热门':['Popular','熱門'], '新上':['New','新上'],
+  '难度：':['Level:','難度：'], '预览':['Preview','預覽'], '开始练习':['Practice','開始練習'], '热门':['Popular','熱門'], '新上':['New','新上'], '新上架':['New','新上架'],
   '音乐论坛 · 分享你的演奏':['Community · Share your music','音樂論壇 · 分享你的演奏'], '推荐':['For you','推薦'], '钢琴演奏':['Piano','鋼琴演奏'], '吉他弹唱':['Guitar & vocals','吉他彈唱'], '翻唱':['Covers','翻唱'], '合奏':['Ensembles','合奏'], '比赛作品':['Contests','比賽作品'], '学习交流':['Learning','學習交流'],
   '精选讨论':['Discussions','精選討論'], '查看全部':['View all','查看全部'], '分享我的作品':['Share my music','分享我的作品'], '这里等着你的第一段演奏':['Your first performance belongs here','這裡等著你的第一段演奏'],
   '搜索你想学习的歌曲或乐谱':['Find a song or score to learn','搜尋你想學習的歌曲或樂譜'], '热门搜索：':['Trending:','熱門搜尋：'], '热门搜索':['Trending searches','熱門搜尋'],

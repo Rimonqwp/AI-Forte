@@ -1,7 +1,7 @@
 import React from 'react';
 import { Guitar, Heart, PianoKeys, Play } from '@phosphor-icons/react';
 import { ScoreBadge } from './ScoreBadge.jsx';
-import { hotSongs, songBadge } from './home-scores.js';
+import { songBadge } from './home-scores.js';
 import { useCatalog } from './useCatalog.js';
 import './search-score-card.css';
 import { formatPracticeTotal, songPracticeStats } from './song-practice-stats.js';
@@ -12,7 +12,7 @@ const assets = import.meta.env.BASE_URL + 'assets/';
 
 export function SearchScoreCard({song,saved,onSave,onOpen}) {
   const practice=()=>onOpen({type:'practice',song});
-  const badge=songBadge(song,hotSongs(useCatalog().songs));
+  const badge=songBadge(song,useCatalog().songs);
   const Instrument=song.instrument==='钢琴'?PianoKeys:Guitar;
   const metrics=useScoreMetrics(song.id);
   const practiceStats=songPracticeStats(withScoreMetrics(metrics, song));

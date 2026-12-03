@@ -34,11 +34,26 @@ test('trending searches need ten published songs and rank by practice plus saves
 });
 
 test('only the songs listed as trending carry the trending tag', () => {
-  const songs = Array.from({length: 10}, (_, index) => ({id: `s${index}`, title: `歌${index}`, demo: false, position: index, badge: '新上架', color: 'purple', totalPracticeCount: index}));
-  const hot = hotSongs(songs);
-  assert.deepEqual(hot.map(song => song.id), ['s9', 's8', 's7', 's6', 's5']);
-  assert.deepEqual(songBadge(songs[9], hot), {label: '热门', color: 'coral'});
-  assert.deepEqual(songBadge(songs[1], hot), {label: '新上架', color: 'purple'});
-  assert.equal(songBadge({id: 'x', badge: '热门', color: 'coral'}, hot), null);
+  const songs = Array.from({length: 10}, (_, index) => ({id: `s${index}`, title: `歌${index}`, demo: false, position: index, badge: '官方 AI 乐谱', color: 'purple', totalPracticeCount: index}));
+  assert.deepEqual(hotSongs(songs).map(song => song.id), ['s9', 's8', 's7', 's6', 's5']);
+  assert.deepEqual(songBadge(songs[9], songs), {label: '热门', color: 'coral'});
+  assert.deepEqual(songBadge(songs[1], songs), {label: '官方 AI 乐谱', color: 'purple'});
+  assert.equal(songBadge({id: 'x', badge: '热门', color: 'coral'}, songs), null);
   assert.equal(songBadge({id: 'x'}, []), null);
+});
+
+test('the new tag lasts fourteen days after publishing and then goes away', () => {
+  const song = {id: 's', demo: false, badge: '新上架', color: 'purple', source: {created_at: '2026-11-30T05:54:21+00:00'}};
+  const at = date => Date.parse(date);
+  assert.deepEqual(songBadge(song, [], at('2026-12-03T00:00:00Z')), {label: '新上架', color: 'purple'});
+  assert.deepEqual(songBadge(song, [], at('2026-12-14T05:00:00Z')), {label: '新上架', color: 'purple'});
+  assert.equal(songBadge(song, [], at('2026-12-14T06:00:00Z')), null);
+  // Search results carry no date; the catalogue does.
+  const found = {...song, source: undefined};
+  assert.deepEqual(songBadge(found, [song], at('2026-12-03T00:00:00Z')), {label: '新上架', color: 'purple'});
+  assert.equal(songBadge(found, [], at('2026-12-03T00:00:00Z')), null);
+  // Another stored tag shows once the song is no longer new.
+  const official = {...song, badge: '官方 AI 乐谱'};
+  assert.equal(songBadge(official, [], at('2026-12-03T00:00:00Z')).label, '新上架');
+  assert.equal(songBadge(official, [], at('2027-01-03T00:00:00Z')).label, '官方 AI 乐谱');
 });

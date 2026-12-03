@@ -26,8 +26,19 @@ export function hotSongs(songs) {
 
 export const hotSearches = songs => hotSongs(songs).map(song => song.title);
 
-// The tag on a score card: the songs listed as trending are 热门; nothing else is, whatever the record says.
-export function songBadge(song, hot) {
-  if (hot.some(item => item.id === song.id)) return {label: '热门', color: 'coral'};
-  return song.badge && song.badge !== '热门' ? {label: song.badge, color: song.color || 'purple'} : null;
+// 新上架 lasts this long after publishing, then goes away by itself.
+export const NEW_DAYS = 14;
+export const isNewlyPublished = (createdAt, now = Date.now()) => {
+  const published = Date.parse(createdAt || '');
+  return !Number.isNaN(published) && now - published < NEW_DAYS * 24 * 60 * 60 * 1000;
+};
+
+// The tag on a score card. 热门 and 新上架 follow from the figures and the publishing date, never from a stored tag.
+// Search results leave the date out, so it is read from the catalogue.
+const TIMED_BADGES = ['热门', '新上', '新上架'];
+export function songBadge(song, catalog, now) {
+  if (hotSongs(catalog).some(item => item.id === song.id)) return {label: '热门', color: 'coral'};
+  const createdAt = (song.source || catalog.find(item => item.id === song.id)?.source)?.created_at;
+  if (!song.demo && isNewlyPublished(createdAt, now)) return {label: '新上架', color: 'purple'};
+  return song.badge && !TIMED_BADGES.includes(song.badge) ? {label: song.badge, color: song.color || 'purple'} : null;
 }
