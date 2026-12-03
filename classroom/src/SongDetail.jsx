@@ -283,17 +283,16 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
   return <div {...motion} className="song-detail-mode detail-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)onClose();}}>
     <div className={'detail-overlay-frame'+(practicePresence.present?' has-practice':'')} role="dialog" aria-modal="true" aria-label={`${song.title} · 选择乐谱版本`} tabIndex={-1} ref={overlayDialog}><div className="detail-overlay-header">{!practicePresence.present&&<><button className="detail-back" onClick={back}><ArrowLeft size={16}/>{returnLabel}</button>{sectionNav}</>}<button className="detail-overlay-close" aria-label="关闭版本选择" onClick={onClose}><X size={21}/></button></div>
     <main data-motion="page" data-motion-state={practicePresence.present?'exit':'enter'} className="song-detail-page" hidden={practicePresence.present}>
-      <div className="detail-main"><section className={videoOpen ? 'detail-summary has-video' : 'detail-summary'} id="detail-song-info" aria-label="歌曲信息">
-        <div className="detail-media">
+      <div className="detail-main"><section className="detail-summary" id="detail-song-info" aria-label="歌曲信息">
+        <div className="detail-cover detail-media">
           {videoOpen && <iframe className="detail-video" title={`《${song.title}》 · YouTube`}
             src={`https://www.youtube.com/embed/${videoId}?autoplay=1&playsinline=1`}
             allow="autoplay; encrypted-media; fullscreen; picture-in-picture" allowFullScreen
             referrerPolicy="strict-origin-when-cross-origin"/>}
           <button type="button" className={videoOpen ? 'detail-video-close' : 'detail-cover'}
             onClick={videoId ? () => setVideoOpen(open => !open) : play}
-            aria-expanded={videoId ? videoOpen : undefined}
-            aria-label={videoId ? (videoOpen ? '收起影片' : '播放 YouTube 原曲') : `试听${song.title}`}>
-            {videoOpen ? <><X size={15}/>收起影片</> : <>
+            aria-label={videoId ? (videoOpen ? '关闭影片' : '播放 YouTube 原曲') : `试听${song.title}`}>
+            {videoOpen ? <X size={15}/> : <>
               <img src={isRemoteCover(song.cover)?song.cover:song.cover?detailAssets+song.cover:assets+`score-library/cover-${song.id}.png`} onError={event=>{if(remoteCoverFallback(event))return;if(!event.currentTarget.dataset.fallback){event.currentTarget.dataset.fallback='true';event.currentTarget.src=assets+`score-${song.id}.png`;}}} alt={`${song.title}歌曲封面`}/>
               <span>{playing ? <Pause size={20} weight="fill"/> : <Play size={20} weight="fill"/>}</span>
             </>}

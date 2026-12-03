@@ -149,28 +149,24 @@
 /* Give the complete detail content equal responsive space at both edges. */
 .song-detail-mode .song-detail-page{padding-inline:clamp(16px,2.5vw,40px)}
 
-.detail-summary.has-video {
-  grid-template-columns: minmax(0, 560px) minmax(0, 1fr);
-}
-.detail-summary.has-video .detail-advice {grid-column: 1 / -1}
-.detail-video {
+.detail-media > .detail-cover, .detail-media > .detail-video {
   display: block;
+  position: absolute;
+  inset: 0;
   width: 100%;
-  aspect-ratio: 16 / 9;
-  min-height: 200px;
-  background: #211913;
+  height: 100%;
   border: 0;
-  border-radius: 13px;
 }
+.detail-video {background: #171310}
 .detail-video-close {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-top: 5px;
-  padding: 4px 8px;
-  color: #834c37;
-  font-size: 12px;
-}
-@media (max-width: 900px) {
-  .detail-summary.has-video {grid-template-columns: minmax(0, 1fr)}
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  background: #211913bf;
+  color: white;
 }

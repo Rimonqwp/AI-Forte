@@ -516,7 +516,7 @@ const messages = {
   "已收藏":["Saved", "已收藏"],
   "收藏乐谱":["Save score", "收藏樂譜"],
   "播放 YouTube 原曲":["Play original on YouTube", "播放 YouTube 原曲"],
-  "收起影片":["Close video", "收起影片"],
+  "关闭影片":["Close video", "關閉影片"],
   "暂停试听":["Pause", "暫停試聽"],
   "播放小星星旋律":["Play Twinkle, Twinkle", "播放小星星旋律"],
   "播放练习音阶":["Play practice scale", "播放練習音階"],
