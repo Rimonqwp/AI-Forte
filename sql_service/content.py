@@ -321,11 +321,28 @@ class PianoScoreBody(BaseModel):
         return self
 
 
-# How a published score shows up in the catalogue: instrument, kind, sheet, search words and its usual description.
+# How a published score shows up in the catalogue: instrument, kind, sheet and search words.
 KINDS = {
-    'guitar-tab-v1': ('吉他', '吉他谱', 'workbench-tab', '吉他谱 六线谱 指弹 乐谱', '由 MuScriptor 转录、经可弹性检查的指弹六线谱。'),
-    'piano-score-v1': ('钢琴', '钢琴谱', 'workbench-piano', '钢琴谱 五线谱 双手 乐谱', '由 MuScriptor 和 Transkun 转录、经可弹性检查的双手钢琴谱。'),
+    'guitar-tab-v1': ('吉他', '吉他谱', 'workbench-tab', '吉他谱 六线谱 指弹 乐谱'),
+    'piano-score-v1': ('钢琴', '钢琴谱', 'workbench-piano', '钢琴谱 五线谱 双手 乐谱'),
 }
+GUITAR_SUBTITLE = re.compile(r'(.*?)\s*(指弹版|弹唱版)(?:（(.*?)）?)?')
+
+
+def system_details(subtitle: str, score_format: str) -> str:
+    """The details of an AI score say how it was made; what a publisher typed is never shown.
+    Same wording as classroom/src/version-copy.js."""
+    if score_format == 'piano-score-v1':
+        return '右手弹旋律与和音，左手弹低音和伴奏。' if '独奏改编' in subtitle else '还原录音里的钢琴，分左右手。'
+    match = GUITAR_SUBTITLE.fullmatch(subtitle.strip())
+    source, kind, making = match.groups(default='') if match else ('', '', '')
+    lines = [f'主旋律：{source}'] if source else []
+    if kind == '指弹版' and (fancy := making.removesuffix('加花').strip()):
+        short = re.sub(r'\s*\d+(?:\.\d+)*\s*', ' ', re.sub(r'^(?:Claude|Gemini)\s+', '', fancy)).strip()
+        lines.append('加花：'+('无' if fancy == '不' else short or fancy))
+    elif kind == '弹唱版' and making:
+        lines.append('伴奏：'+making)
+    return ' · '.join(lines) or '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。'
 
 
 class ModelCredits(CleanBody):
@@ -618,7 +635,7 @@ def create_router(identity):
         created = now()
         name = publisher_name(user['uid'], user.get('name'))
         meta, source = body.song, body.source
-        instrument, kind, sheet, words, usual = KINDS[body.score.format]
+        instrument, kind, sheet, words = KINDS[body.score.format]
         song_tags = [OFFICIAL_AI_TAG, *[tag for tag in meta.tags if tag != OFFICIAL_AI_TAG]][:8]
         with request.app.state.engine.begin() as db:
             if upload and db.scalar(select(s.songs.c.id).where(s.songs.c.id == song_id)) is None:
@@ -670,7 +687,7 @@ def create_router(identity):
             db.execute(s.arrangements.insert().values(
                 song_id=song_id, id=arrangement_id, performanceId='original', author=name, avatar='acous',
                 instrument=instrument, type=kind, key=body.arrangement.key, subtitle=body.arrangement.subtitle,
-                badge=OFFICIAL_AI_TAG, description=body.arrangement.description or usual,
+                badge=OFFICIAL_AI_TAG, description=system_details(body.arrangement.subtitle, body.score.format),
                 sheet=sheet, level=body.arrangement.level, certified=False, authorLevel=None, demo=False,
                 created_at=created))
             db.execute(s.scores.insert().values(

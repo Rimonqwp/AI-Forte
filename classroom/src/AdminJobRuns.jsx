@@ -27,6 +27,7 @@ import { writeContent } from './content-api.js';
 import { uploadCover } from './upload-cover.js';
 import { loadCatalog } from './useCatalog.js';
 import { workbenchRequest } from './workbench-api.js';
+import { guitarDetails } from './version-copy.js';
 import './admin-job-runs.css';
 
 const RUN_FILTERS = [
@@ -438,7 +439,7 @@ export function AdminJobRuns({
         const tags = ['官方 AI 乐谱', ...rawTags.filter(t => t !== '官方 AI 乐谱')].slice(0, 8);
         const rawSubtitle = String(arrDraft.subtitle || `${modeLabel(currentRun, info)} 指弹版`).trim().slice(0, 60);
         const subtitle = rawSubtitle.length >= 2 ? rawSubtitle : 'AI 指弹版';
-        const description = String(arrDraft.description || '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。').trim().slice(0, 120);
+        const description = guitarDetails(subtitle).slice(0, 120);
         const level = Math.max(1, Math.min(5, Math.round(Number(arrDraft.level ?? tab.level ?? 3) || 3)));
         const keyName = String(analysis?.key?.name || 'C').trim().slice(0, 12) || 'C';
         const duration = Math.max(1, Math.min(600, Math.round(Number(video.duration || 1) || 1)));

@@ -19,7 +19,7 @@ import SongDiscussions from './SongDiscussions.jsx';
 import { youtubeId } from './workbench-api.js';
 import { isRemoteCover, remoteCoverFallback } from './song-cover.js';
 import { PublishedTabPreview, VersionKeys } from './PublishedTabPreview.jsx';
-import { archiveVersionTitle, isPublishedAiTab, isPublishedPiano } from './published-tab.js';
+import { archiveVersionTitle, isPublishedAiTab, isPublishedPiano, versionDetails } from './published-tab.js';
 import { ScoreRatingControl } from './ScoreRatingControl.jsx';
 import { newPracticeEventId, recordPracticeOpening, refreshScoreMetrics, useScoreMetrics, withScoreMetrics } from './score-metrics.js';
 import './tab-practice.css';
@@ -405,6 +405,7 @@ function SongDetail({song: catalogSong,onClose,selectedId,practiceEventId,onVers
               const isSaved=saved.includes(version.id);
               const ai = isPublishedAiTab(version);
               const title = archiveVersionTitle(song, version);
+              const details = versionDetails(version);
               const open = () => openVersion(version);
               return <div className="detail-list-row" role="row" key={version.id} onClick={event=>{if(!event.target.closest('button, details'))open();}}>
                 <div className="detail-list-version" role="cell">
@@ -423,7 +424,7 @@ function SongDetail({song: catalogSong,onClose,selectedId,practiceEventId,onVers
                         : version.certified&&<CheckCircle size={13} weight="fill" className="detail-list-certified" aria-label="认证作者"/>}
                       <span className="detail-list-dot" aria-hidden="true"/>
                       <span className="detail-list-performer"><Microphone size={12}/>{performanceLabel(version)}</span>
-                      {version.description&&<><span className="detail-list-dot is-desc" aria-hidden="true"/><span className="detail-list-desc" title={version.description}>{version.description}</span></>}
+                      {details&&<><span className="detail-list-dot is-desc" aria-hidden="true"/><span className="detail-list-desc" title={details}>{details}</span></>}
                     </div>
                   </div>
                 </div>
@@ -437,7 +438,7 @@ function SongDetail({song: catalogSong,onClose,selectedId,practiceEventId,onVers
                 <div className="detail-list-cell" role="cell"><ScoreRatingControl songId={song.id} versionId={version.id} rating={version.rating} ratingCount={version.ratingCount}/></div>
                 <div className="detail-list-cell detail-list-date" role="cell">{new Date(version.created_at).toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})}<small>{new Date(version.created_at).getFullYear()}</small></div>
                 <div className="detail-list-actions" role="cell">
-                  <button type="button" className="detail-list-save" aria-label={`${isSaved?'取消收藏':'收藏'}${version.author}的${version.subtitle}`} aria-pressed={isSaved} onClick={()=>setSaved(previous=>previous.includes(version.id)?previous.filter(id=>id!==version.id):[...previous,version.id])}><Heart size={17} weight={isSaved?'fill':'regular'}/></button>
+                  <button type="button" className="detail-list-save" aria-label={`${isSaved?'取消收藏':'收藏'}${version.author}的${ai ? title : version.subtitle}`} aria-pressed={isSaved} onClick={()=>setSaved(previous=>previous.includes(version.id)?previous.filter(id=>id!==version.id):[...previous,version.id])}><Heart size={17} weight={isSaved?'fill':'regular'}/></button>
                   <button type="button" className="detail-list-practice" onClick={open}><Play size={12} weight="fill"/>开始练习</button>
                 </div>
               </div>;
@@ -447,6 +448,7 @@ function SongDetail({song: catalogSong,onClose,selectedId,practiceEventId,onVers
           <div className="detail-version-grid">{visible.map(version => {
             const ai = isPublishedAiTab(version);
             const title = archiveVersionTitle(song, version);
+            const details = versionDetails(version);
             const publisher = version.publisherName || version.author;
             const isSaved = saved.includes(version.id);
             const open = () => openVersion(version);
@@ -465,7 +467,7 @@ function SongDetail({song: catalogSong,onClose,selectedId,practiceEventId,onVers
               </div>
               {ai ? <PublishedTabPreview songId={song.id} versionId={version.id} piano={isPublishedPiano(version)} onOpen={open}/>
                 : <div className="detail-sheet-strip" role="img" aria-label={`${version.instrument}编配谱面预览`}>{[0,1].map(row => <img key={row} className="detail-sheet-row" src={detailAssets + `sheet-${version.sheet}.png`} alt=""/>)}</div>}
-              <p className="detail-version-description">{version.description}</p>
+              <p className="detail-version-description" title={details}>{details}</p>
               <div className="detail-version-stats"><span><SpeakerHigh size={16}/>{formatPracticeTotal(version.practiceCount)}次练习</span><ScoreRatingControl songId={song.id} versionId={version.id} rating={version.rating} ratingCount={version.ratingCount}/><small>收录：{new Date(version.created_at).toLocaleDateString()}</small></div>
             </article>;
           })}</div>

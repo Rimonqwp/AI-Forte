@@ -1,6 +1,8 @@
 """Publishing a reviewed workbench tab into the catalogue: credits, cover, search and validation."""
 import copy
 
+import pytest
+
 from tests.test_content_api import ALICE, BASE, BOB, GUEST, client, content_database  # noqa: F401  (fixtures)
 
 VIDEO = '160VInRK-Gs'
@@ -108,6 +110,20 @@ def test_publish_rejects_foreign_covers_and_inconsistent_tabs(client):
         response = client.post(BASE+'/workbench/publish', headers=ALICE, json=copy.deepcopy(body))
         assert response.status_code == 422, response.text
     assert client.get(BASE+'/scores/yt-'+VIDEO+'/missing').status_code == 404
+
+
+@pytest.mark.parametrize('subtitle,details', [
+    ('Dettato · 混音直转（优化） 指弹版（Gemini 4 Carbon加花）', '主旋律：Dettato · 混音直转（优化） · 加花：Carbon'),
+    ('MuScriptor Large 指弹版（不加花）', '主旋律：MuScriptor Large · 加花：无'),
+    ('MuScriptor Large 指弹版（Claude Opus 5.5加花）', '主旋律：MuScriptor Large · 加花：Opus'),
+    ('MuScriptor Large 弹唱版（轻扫弦）', '主旋律：MuScriptor Large · 伴奏：轻扫弦'),
+    ('自己起的名字', '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。'),
+])
+def test_details_are_written_by_the_system_not_the_publisher(client, subtitle, details):
+    body = payload(**{'arrangement.subtitle': subtitle, 'arrangement.description': '发布者自己写的介绍'})
+    result = client.post(BASE+'/workbench/publish', headers=ALICE, json=body).json()
+    version = next(item for item in client.get(BASE+'/catalog').json()['versions'] if item['id'] == result['arrangement_id'])
+    assert version['description'] == details and version['subtitle'] == subtitle
 
 
 UPLOAD = 'up'+'0123456789abcdef01'

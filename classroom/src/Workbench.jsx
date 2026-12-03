@@ -16,6 +16,7 @@ import { writeContent } from './content-api.js';
 import { useCloudState, localDay } from './useCloudState.js';
 import { useMotionPresence } from './Motion.jsx';
 import { lockPageScroll, restoreOverlayFocus } from './overlay-lifecycle.js';
+import { guitarDetails, pianoDetails } from './version-copy.js';
 import { AUDIO_ACCEPT, DEVICE_NAMES, MODEL_NAMES, isUpload, uploadAudio, videoCover, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
 import { familyVersions, versionInfo } from './workbench-versions.js';
 import { uploadCover } from './upload-cover.js';
@@ -502,7 +503,7 @@ function Downloads({job, files, level = 'none'}) {
 
 // Publish-form fields shared by every run of the same song; the rest belong to one arrangement.
 const SONG_FIELDS = ['title', 'artist', 'lyricist', 'composer', 'language', 'style', 'tags'];
-const ARRANGEMENT_FIELDS = ['subtitle', 'description', 'level'];
+const ARRANGEMENT_FIELDS = ['subtitle', 'level'];
 const DRAFT_FIELDS = [...SONG_FIELDS, ...ARRANGEMENT_FIELDS];
 const pick = (source, names) => Object.fromEntries(names.filter(name => source?.[name] !== undefined).map(name => [name, source[name]]));
 const SAVE_LABEL = {pending: '正在保存…', saving: '正在保存…', saved: '已自动保存', error: '保存失败', login: '登录后可自动保存'};
@@ -521,14 +522,14 @@ function PublishForm({result, versionId, versionLabel, singStyle, edited, waitin
   const pianoTitle = pianoMode && `钢琴谱（${MODE_LABEL[pianoMode]}${pianoLevel === 'none' ? '' : ' · ' + LEVEL_LABEL[pianoLevel]}）`;
   const defaultTitle = pianoTitle || (singStyle ? `${editionName(job)} 弹唱版（${SING_STYLES[singStyle]}）`
     : `${editionName(job)} 指弹版（${embellish.status === 'none' ? '不' : embellish.status === 'model' ? MODEL_NAMES[embellish.model] || 'AI' : '规则'}加花）`);
-  // Each version has its own description and difficulty. A draft from before versions were told apart may belong to another one.
+  // Each version has its own difficulty; its details are written by the system when it is published. A draft from before versions were told apart may belong to another one.
   const savedArrangement = job.version_drafts?.[versionId] || (job.arrangement_draft?.subtitle === defaultTitle ? job.arrangement_draft : null);
   // Saved edits win over the recognition: the server copy first, then anything typed in this visit that is still on its way.
   const [form, setForm] = useState(() => ({
     title: video.suggestion?.title || video.title, artist: video.suggestion?.artist || '',
     lyricist: video.suggestion?.lyricist || '', composer: video.suggestion?.composer || '', language: '华语', style: '流行',
     tags: pianoMode ? '官方 AI 乐谱, 钢琴, 流行' : '官方 AI 乐谱, 指弹, 流行', subtitle: defaultTitle,
-    description: pianoMode === 'solo' ? '右手弹旋律与和音，左手弹低音和伴奏。' : pianoMode ? '还原录音里的钢琴，分左右手。' : singStyle ? '按歌曲段落编配的弹唱伴奏，边弹边唱。' : '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。', level: tab.level || 3,
+    level: tab.level || 3,
     ...pick(job.song_draft, SONG_FIELDS), ...pick(savedArrangement, ARRANGEMENT_FIELDS),
     ...drafts.current.get('song:' + songRoot), ...drafts.current.get(draftKey),
   }));
@@ -620,7 +621,7 @@ function PublishForm({result, versionId, versionLabel, singStyle, edited, waitin
             duration: Math.max(1, Math.round(video.duration)), upload_date: null}
           : {video_id: video.video_id, video_title: video.title, channel: video.channel, channel_url: video.channel_url,
             duration: Math.round(video.duration), upload_date: video.upload_date, thumbnail: video.thumbnail},
-        arrangement: {subtitle: form.subtitle.trim().slice(0, 60), description: form.description, level: Number(form.level), key: analysis.key.name},
+        arrangement: {subtitle: form.subtitle.trim().slice(0, 60), description: (pianoMode ? pianoDetails(form.subtitle) : guitarDetails(form.subtitle)).slice(0, 120), level: Number(form.level), key: analysis.key.name},
         score: publishedScore(tab),
         ...(versionId && {version: {id: versionId, label: (versionLabel || form.subtitle).slice(0, 120), edited: !!edited}}),
         models: {transcription: pianoMode ? 'muscriptor-large + transkun-2.0.1' : job.options?.transcriber || 'muscriptor-large', arrangement: pianoMode ? (pianoLevel !== 'none' && result.levels?.status === 'model' ? result.levels.model : 'rules') : embellish.status === 'model' ? embellish.model : 'rules'},
@@ -703,7 +704,6 @@ const SONG_FACTS = [
   {name: 'title', label: '歌名', required: true}, {name: 'artist', label: '原唱 / 演出者', required: true},
   {name: 'lyricist', label: '作词'}, {name: 'composer', label: '作曲'},
   {name: 'language', label: '语言'}, {name: 'style', label: '风格', required: true}, {name: 'level', label: '难度'},
-  {name: 'description', label: '版本简介', wide: true},
 ];
 
 // Edits apply to the form as they are typed and save automatically; closing the dialog keeps them.
@@ -748,8 +748,6 @@ function SongEditDialog({open, focus, form, authorName, onChange, saveState, onR
         </div>
         <h3>这份编配</h3>
         <div className="wb-edit-grid">
-          <label className="wb-edit-field is-wide" data-field="description"><span>版本简介</span>
-            <textarea name="description" value={form.description} maxLength={120} rows={2} onChange={event => onChange('description', event.target.value)}/></label>
           <div className="wb-edit-field" data-field="level"><span>难度</span>
             <div className="wb-edit-level" role="radiogroup" aria-label="难度">{[1, 2, 3, 4, 5].map(level =>
               <button type="button" key={level} role="radio" aria-checked={Number(form.level) === level} aria-label={`${level} 星`} onClick={() => onChange('level', level)}>
