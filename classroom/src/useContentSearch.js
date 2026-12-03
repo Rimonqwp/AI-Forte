@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { contentRequest } from './content-api.js';
+import { searchPublished } from './published-search.js';
 import { useCatalog } from './useCatalog.js';
 
 export function useContentSearch(term, type = '全部', sort = '综合推荐', limit = 100, enabled = true, offset = 0) {
@@ -11,8 +12,8 @@ export function useContentSearch(term, type = '全部', sort = '综合推荐', l
     setResult({items: [], total: 0, loading: true, error: ''});
     if (!enabled) {setResult({items: [], total: 0, loading: false, error: ''}); return () => controller.abort();}
     const timer = setTimeout(() => {
-      const params = new URLSearchParams({q: term, type, sort, limit, offset});
-      contentRequest('/songs?' + params, {signal: controller.signal})
+      const request = page => contentRequest('/songs?' + new URLSearchParams({q: term, type, sort, published: true, ...page}), {signal: controller.signal});
+      searchPublished(request, {limit, offset})
         .then(data => { if (!controller.signal.aborted) setResult({...data, loading: false, error: ''}); })
         .catch(error => { if (!controller.signal.aborted) setResult({items: [], total: 0, loading: false, error: error.message}); });
     }, 180);

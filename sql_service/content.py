@@ -583,9 +583,11 @@ def create_router(identity):
 
     @router.get('/songs')
     def search_songs(request: Request, q: str = Query('', max_length=120),
-                     type: str = Query('全部', max_length=30), sort: str = '综合推荐',
+                     type: str = Query('全部', max_length=30), sort: str = '综合推荐', published: bool = False,
                      limit: int = Query(30, ge=1, le=100), offset: int = Query(0, ge=0, le=100000)):
         query = select(s.songs)
+        if published:
+            query = query.where(s.songs.c.demo.is_(False))
         if normalize(q):
             query = query.where(s.songs.c.search_text.contains(normalize(q), autoescape=True))
         if type != '全部':
@@ -602,7 +604,7 @@ def create_router(identity):
             attach_metrics(db, items)
         for item in items:
             item.pop('search_text', None)
-        return {'items': items, 'total': total, 'offset': offset, 'limit': limit}
+        return {'items': items, 'total': total, 'offset': offset, 'limit': limit, 'published': published}
 
     @router.get('/songs/{song_id}')
     def song_detail(song_id: str, request: Request, user=Depends(optional_identity)):

@@ -147,6 +147,16 @@ def test_publisher_is_shown_by_profile_and_never_by_email(client, content_databa
     assert 'alice@example.com' not in client.get(BASE+'/catalog').text
 
 
+def test_search_can_be_limited_to_published_songs(client):
+    everything = client.get(BASE+'/songs').json()
+    assert everything['total'] == 13 and everything['published'] is False
+    empty = client.get(BASE+'/songs', params={'published': 'true'}).json()
+    assert empty['published'] is True and empty['total'] == 0 and empty['items'] == []
+    result = client.post(BASE+'/workbench/publish', headers=ALICE, json=payload()).json()
+    found = client.get(BASE+'/songs', params={'published': 'true'}).json()
+    assert found['total'] == 1 and [item['id'] for item in found['items']] == [result['song_id']]
+
+
 UPLOAD = 'up'+'0123456789abcdef01'
 JPEG = b'\xff\xd8\xff\xe0'+b'\0'*200+b'\xff\xd9'
 
