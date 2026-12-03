@@ -363,3 +363,5 @@ For practice counts, ratings, and favourites, follow `docs/classroom/score-stati
 In song details, activating a YouTube song cover plays the original video within the existing cover bounds at every breakpoint, with the surrounding layout stationary. Entering an arrangement or leaving the dialog stops the video.
 
 Opening a song or arrangement keeps it in the shared detail dialog. Refresh restores the selected song and version on the originating page; closing returns to that page.
+
+Vertically center the song cover and the arrangement advice panel in their grid row alongside the song information.
