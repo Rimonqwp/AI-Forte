@@ -53,12 +53,17 @@
 
 @media screen {
   .detail-overlay-frame.has-practice {
+    --practice-gutter: clamp(12px, 1.7vw, 28px);
+    --bar-gap: clamp(12px, 1.5vh, 18px);
+    --bar-max: 1160px;
+    --bar-inset: max(var(--practice-gutter), calc((100% - var(--bar-max)) / 2));
     --frame-edge: #cda98d;
     --frame-trim: #d9bca37a;
     --frame-wash: #fff7ed;
     --frame-base: #f4e6d7;
     --player-surface: #fffbf6;
     --player-shadow: #74432220;
+    background: var(--frame-wash);
     border: 1px solid var(--frame-edge);
     box-shadow: 0 20px 70px #492c283b;
   }
@@ -72,15 +77,39 @@
     --player-shadow: #0004;
   }
 
+  .detail-overlay-frame.has-practice .detail-overlay-header {
+    margin: var(--bar-gap) var(--bar-inset) 0;
+    background: var(--player-surface);
+    border: 1px solid var(--frame-trim);
+    border-radius: 20px;
+    box-shadow: 0 3px 10px var(--player-shadow);
+  }
+
+  .detail-overlay-frame.has-practice .practice-heading {
+    top: var(--bar-gap);
+    left: var(--bar-inset);
+    right: var(--bar-inset);
+    padding-inline: 12px;
+    pointer-events: none;
+  }
+
+  .practice-heading .practice-return,
+  .practice-heading .practice-song-heading,
+  .practice-heading .practice-counts > span {pointer-events: auto}
+  .detail-overlay-frame.has-practice .detail-overlay-close {
+    top: 50%;
+    transform: translateY(-50%);
+  }
+
   .score-practice.practice-embedded {
-    padding-inline: clamp(12px, 1.7vw, 28px);
-    padding-bottom: clamp(12px, 1.5vh, 18px);
+    padding-inline: var(--practice-gutter);
+    padding-bottom: var(--bar-gap);
     background: linear-gradient(var(--frame-wash), var(--frame-base));
   }
 
   .practice-embedded .practice-player {
     align-self: center;
-    width: min(100%, 1160px);
+    width: min(100%, var(--bar-max));
     height: auto;
     min-height: 0;
     margin: clamp(8px, 1.2vh, 14px) 0 0;
@@ -91,5 +120,26 @@
     border-radius: 20px;
     background: var(--player-surface);
     box-shadow: 0 3px 10px var(--player-shadow);
+  }
+}
+
+@media screen and (max-width: 800px) {
+  .detail-overlay-frame.has-practice .practice-heading {
+    padding-inline: 10px 48px;
+  }
+}
+
+@media screen and (max-width: 560px) {
+  .detail-overlay-frame.has-practice .practice-song-heading {
+    display: grid;
+    min-width: 0;
+    gap: 2px;
+    text-align: center;
+  }
+  .practice-song-heading > svg {display: none}
+  .practice-song-heading .practice-arranger {
+    justify-content: center;
+    padding: 0;
+    border: 0;
   }
 }
