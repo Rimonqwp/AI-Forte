@@ -3,7 +3,7 @@ import React, {useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {createPortal} from 'react-dom';
 import {CaretDown, CaretRight, Check, GameController, Gear, Metronome, Minus, Moon, MusicNote, PianoKeys, Play, Plus, Printer, SpeakerHigh, SpeakerSlash, Stop, Sun} from '@phosphor-icons/react';
 
-function Popover({anchor,open,onClose,onBeforeEscape,dark,side='bottom',label,children,menu=false,className=''}) {
+function Popover({anchor,open,onClose,onBeforeEscape,dark,side='bottom',align='start',label,children,menu=false,className=''}) {
   const presence=useMotionPresence(open);
   const parentMotion=useMotionSurface('menu');
   const closing=!open||parentMotion['data-motion-state']==='exit';
@@ -16,13 +16,14 @@ function Popover({anchor,open,onClose,onBeforeEscape,dark,side='bottom',label,ch
       if(!trigger||!popup)return;
       const width=Math.min(popup.offsetWidth,window.innerWidth-24),height=popup.offsetHeight;
       const above=side==='top'||trigger.bottom+height+10>window.innerHeight;
-      setPlacement({left:Math.max(12,Math.min(trigger.left,window.innerWidth-width-12)),top:Math.max(12,above?trigger.top-height-8:trigger.bottom+8)});
+      const rawLeft=align==='center'?trigger.left+trigger.width/2-width/2:trigger.left;
+      setPlacement({left:Math.max(12,Math.min(rawLeft,window.innerWidth-width-12)),top:Math.max(12,above?trigger.top-height-8:trigger.bottom+8)});
     };
     place();window.addEventListener('resize',place);window.addEventListener('scroll',place,true);
     const observer=typeof ResizeObserver!=='undefined'&&panel.current?new ResizeObserver(place):null;
     if(observer&&panel.current)observer.observe(panel.current);
     return()=>{window.removeEventListener('resize',place);window.removeEventListener('scroll',place,true);observer?.disconnect();};
-  },[presence.present,side,anchor]);
+  },[presence.present,side,align,anchor]);
   useEffect(()=>{
     if(!open)return;
     panel.current?.querySelector('[aria-checked="true"],input,button')?.focus({preventScroll:true});
@@ -115,7 +116,7 @@ export function PracticeSettings({
     <button ref={trigger} type="button" className={`practice-settings-btn${open?' active':''}`} aria-label="练习设置" aria-haspopup="dialog" aria-expanded={open} onClick={()=>setOpenControl(open?null:'settings')} onKeyDown={event=>{if(open&&event.key==='Escape'){event.preventDefault();event.stopPropagation();close(true);}}}>
       <Gear size={20}/><span>设置</span>
     </button>
-    <Popover anchor={trigger} open={open} onClose={close} onBeforeEscape={handleBeforeEscape} dark={dark} side="top" label="练习设置" className="practice-settings-popover">
+    <Popover anchor={trigger} open={open} onClose={close} onBeforeEscape={handleBeforeEscape} dark={dark} side="top" align="center" label="练习设置" className="practice-settings-popover">
       <div className="practice-settings-panel">
         <div className="practice-popover-title">练习设置</div>
         <div className="practice-settings-group">
