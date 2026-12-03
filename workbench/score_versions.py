@@ -11,8 +11,8 @@ from sql_service.score_identity import version_id
 
 from . import jobs
 
-STYLES = {'auto': '弹唱伴奏', 'strum': '弹唱伴奏 · 扫弦', 'arpeggio': '弹唱伴奏 · 分解'}
-INPUTS = {'vocal': '人声直转', 'vocal-refined': '人声直转（优化）', 'mix': '混音直转', 'mix-refined': '混音直转（优化）'}
+STYLES = {'auto': '弹唱伴奏 · 自动分段', 'arpeggio': '弹唱伴奏 · 分解和弦', 'strum': '弹唱伴奏 · 轻扫弦'}
+INPUTS = {'vocal': '分离人声主旋律', 'vocal-refined': '分离精修（高精度）', 'mix': '混音直转', 'mix-refined': '混音直转（优化）'}
 ACTIVE = ('queued', 'running')
 _cache, _cache_lock = {}, threading.Lock()
 
@@ -141,15 +141,20 @@ def piano_versions(store, job):
 
 
 def versions(store, job):
-    """Every version of the job's recording. Scores that are the same on the page are one version."""
-    seen, items = set(), []
+    """Every version of the job's recording. Scores that are the same on the page are one version, with every
+    place it can be opened at in `places`."""
+    seen, items = {}, []
     for other in related(store, job):
         for item in (piano_versions if jobs.is_piano(other) else guitar_versions)(store, other):
-            if item.get('version_id') in seen:
+            place = {key: item.pop(key) for key in ('job_id', 'variant', 'style', 'mode', 'level') if key in item}
+            found = item.get('version_id')
+            if found and found in seen:
+                seen[found]['places'].append(place)
                 continue
-            if item.get('version_id'):
-                seen.add(item['version_id'])
-            items.append(dict(item, version_id=item.get('version_id'), created_at=other['created_at']))
+            item = dict(item, version_id=found, places=[place], created_at=other['created_at'])
+            items.append(item)
+            if found:
+                seen[found] = item
     ready = {item['label'] for item in items if item['state'] == 'ready'}
     # A conversion that failed or was never made says nothing once another one of the same kind is there.
     items = [item for item in items if item['state'] in ('ready', *ACTIVE) or item['label'] not in ready]

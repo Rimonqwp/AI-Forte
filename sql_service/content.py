@@ -197,6 +197,8 @@ class ScoreEvent(BaseModel):
     strum_order: int | None = Field(default=None, ge=0, le=5)
     strum_steps: float | None = Field(default=None, gt=0, le=4)
     manual: bool = False
+    # How loud a note of an accompaniment edition is played.
+    gain: float | None = Field(default=None, gt=0, le=2)
 
 
 class ScoreBody(BaseModel):
