@@ -33,6 +33,11 @@ song_sources = Table('catalog_song_sources', metadata,
     Column('lyricist', Text, nullable=False), Column('composer', Text, nullable=False),
     Column('published_by', String(128), nullable=False), Column('published_by_name', Text, nullable=False),
     Column('created_at', Text, nullable=False))
+# Who first sang a song that was published as a cover; no row means nobody else is credited. A table of its own
+# for the same reason: the rows that exist stay as they are.
+original_artists = Table('catalog_original_artists', metadata,
+    Column('song_id', String(100), ForeignKey('catalog_songs.id', ondelete='CASCADE'), primary_key=True),
+    Column('name', Text, nullable=False))
 # Cover art for songs published from an uploaded audio file (YouTube songs hot-link their thumbnail instead).
 song_covers = Table('catalog_song_covers', metadata,
     Column('song_id', String(100), ForeignKey('catalog_songs.id', ondelete='CASCADE'), primary_key=True),

@@ -17,6 +17,7 @@ import { useCloudState, localDay } from './useCloudState.js';
 import { useMotionPresence } from './Motion.jsx';
 import { lockPageScroll, restoreOverlayFocus } from './overlay-lifecycle.js';
 import { publisherLabel } from './account-name.js';
+import { originalSinger } from './original-singer.js';
 import { guitarDetails, pianoDetails } from './version-copy.js';
 import { AUDIO_ACCEPT, DEVICE_NAMES, MODEL_NAMES, isUpload, uploadAudio, videoCover, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
 import { familyVersions, versionInfo } from './workbench-versions.js';
@@ -503,7 +504,7 @@ function Downloads({job, files, level = 'none'}) {
 }
 
 // Publish-form fields shared by every run of the same song; the rest belong to one arrangement.
-const SONG_FIELDS = ['title', 'artist', 'lyricist', 'composer', 'language', 'style', 'tags'];
+const SONG_FIELDS = ['title', 'artist', 'original_artist', 'lyricist', 'composer', 'language', 'style', 'tags'];
 const ARRANGEMENT_FIELDS = ['subtitle', 'level'];
 const DRAFT_FIELDS = [...SONG_FIELDS, ...ARRANGEMENT_FIELDS];
 const pick = (source, names) => Object.fromEntries(names.filter(name => source?.[name] !== undefined).map(name => [name, source[name]]));
@@ -527,7 +528,7 @@ function PublishForm({result, versionId, versionLabel, singStyle, edited, waitin
   const savedArrangement = job.version_drafts?.[versionId] || (job.arrangement_draft?.subtitle === defaultTitle ? job.arrangement_draft : null);
   // Saved edits win over the recognition: the server copy first, then anything typed in this visit that is still on its way.
   const [form, setForm] = useState(() => ({
-    title: video.suggestion?.title || video.title, artist: video.suggestion?.artist || '',
+    title: video.suggestion?.title || video.title, artist: video.suggestion?.artist || '', original_artist: video.suggestion?.original_artist || '',
     lyricist: video.suggestion?.lyricist || '', composer: video.suggestion?.composer || '', language: '华语', style: '流行',
     tags: pianoMode ? '官方 AI 乐谱, 钢琴, 流行' : '官方 AI 乐谱, 指弹, 流行', subtitle: defaultTitle,
     level: tab.level || 3,
@@ -615,7 +616,7 @@ function PublishForm({result, versionId, versionLabel, singStyle, edited, waitin
     try {
       const parsedTags = form.tags.split(/[,，、\s]+/).map(tag => tag.trim()).filter(Boolean);
       const body = {
-        song: {title: form.title, artist: form.artist, lyricist: form.lyricist, composer: form.composer, language: form.language, style: form.style,
+        song: {title: form.title, artist: form.artist, ...(original && {original_artist: original}), lyricist: form.lyricist, composer: form.composer, language: form.language, style: form.style,
           tags: ['官方 AI 乐谱', ...parsedTags.filter(tag => tag !== '官方 AI 乐谱')].slice(0, 8)},
         source: isUpload(video)
           ? {platform: 'upload', video_id: video.upload_id, video_title: video.file_name || video.title, channel: video.channel || '',
@@ -648,6 +649,8 @@ function PublishForm({result, versionId, versionLabel, singStyle, edited, waitin
     return account.user.email ? `${account.user.email} / ${username}` : username;
   })() : '';
   const [editing, setEditing] = useState(null);
+  // Only a cover has another original singer.
+  const original = originalSinger(form.artist, form.original_artist);
   const missing = SONG_FACTS.find(({name, required}) => required && !String(form[name]).trim());
   const submitChecked = event => {
     if (missing) { event.preventDefault(); setState({busy: false, error: `请先填写${missing.label}。`}); setEditing(missing.name); return; }
@@ -670,11 +673,11 @@ function PublishForm({result, versionId, versionLabel, singStyle, edited, waitin
     <div className="wb-recog">
       <MusicNotes size={18} weight="duotone" aria-hidden="true"/><span className="wb-recog-label">识别为</span>
       <button type="button" className="wb-recog-title" onClick={() => setEditing('title')} title="修改歌名">《{form.title.trim() || '未填写歌名'}》</button>
-      <button type="button" className={`wb-recog-artist${form.artist.trim() ? '' : ' is-empty'}`} onClick={() => setEditing('artist')} title="修改原唱 / 演出者">{form.artist.trim() || '未填写原唱'}</button>
+      <button type="button" className={`wb-recog-artist${form.artist.trim() ? '' : ' is-empty'}`} onClick={() => setEditing('artist')} title="修改演唱者">{form.artist.trim() || '未填写演唱者'}</button>
       <button type="button" className="wb-facts-edit" onClick={() => setEditing('title')}><PencilSimple size={14}/>修改信息</button>
     </div>
     <div className="wb-fact-chips" title="自动识别可能有误，点击即可修改">
-      {chip('lyricist', '作词')}{chip('composer', '作曲')}{chip('language', '语言')}{chip('style', '风格')}
+      {original && chip('original_artist', '原唱')}{chip('lyricist', '作词')}{chip('composer', '作曲')}{chip('language', '语言')}{chip('style', '风格')}
       <button type="button" className="wb-fact-chip" onClick={() => setEditing('level')} aria-label={`修改难度，当前 ${form.level} 星`} title="修改难度">
         <small>难度</small><span className="wb-facts-stars">{[1, 2, 3, 4, 5].map(level => <Star key={level} size={12} weight={level <= form.level ? 'fill' : 'regular'}/>)}</span></button>
     </div>
@@ -702,7 +705,7 @@ function SaveStatus({state, onRetry}) {
 
 // Song fields checked before publishing; a missing required one opens the editor at that field.
 const SONG_FACTS = [
-  {name: 'title', label: '歌名', required: true}, {name: 'artist', label: '原唱 / 演出者', required: true},
+  {name: 'title', label: '歌名', required: true}, {name: 'artist', label: '演唱者', required: true},
   {name: 'lyricist', label: '作词'}, {name: 'composer', label: '作曲'},
   {name: 'language', label: '语言'}, {name: 'style', label: '风格', required: true}, {name: 'level', label: '难度'},
 ];
@@ -741,7 +744,8 @@ function SongEditDialog({open, focus, form, authorName, onChange, saveState, onR
         <h3>歌曲信息</h3>
         <div className="wb-edit-grid">
           {input('title', '歌名', {required: true, maxLength: 100})}
-          {input('artist', '原唱 / 演出者', {required: true, maxLength: 100})}
+          {input('artist', '演唱者', {required: true, maxLength: 100})}
+          {input('original_artist', '原唱', {maxLength: 100, placeholder: '翻唱歌曲才需要填写'})}
           {input('lyricist', '作词', {maxLength: 100, placeholder: '视频说明没有写，可留空'})}
           {input('composer', '作曲', {maxLength: 100, placeholder: '视频说明没有写，可留空'})}
           <div className="wb-edit-field" data-field="language"><span>语言</span><CustomSelect label="语言" value={form.language} onChange={value => onChange('language', value)} options={LANGUAGES}/></div>

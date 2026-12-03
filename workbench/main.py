@@ -591,6 +591,7 @@ class SongDraft(BaseModel):
     model_config = ConfigDict(extra='forbid')
     title: str = Field(default='', max_length=100)
     artist: str = Field(default='', max_length=100)
+    original_artist: str | None = Field(default=None, max_length=100)
     lyricist: str = Field(default='', max_length=100)
     composer: str = Field(default='', max_length=100)
     language: str = Field(default='', max_length=20)

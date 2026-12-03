@@ -17,6 +17,7 @@ import { PageLayout, RouteFallbackHeader } from './PageLayout.jsx';
 import { DatabaseSearchPage } from './DatabaseSearchPage.jsx';
 import './song-detail.css';
 import { CustomSelect } from './CustomSelect.jsx';
+import { singerCredits } from './original-singer.js';
 import './singer-versions.css';
 import SongDiscussions from './SongDiscussions.jsx';
 import { youtubeId } from './workbench-api.js';
@@ -326,7 +327,7 @@ function SongDetail({song: catalogSong,onClose,selectedId,practiceEventId,onVers
   useEffect(()=>{if(!practicePresence.present)return;const previous=document.activeElement, closingRoot=dialog.current;dialog.current?.focus();const escape=event=>{if(event.key==='Escape')close();if(event.key==='Tab'){const controls=[...(overlayDialog.current?.querySelectorAll('button,input,select')||[])].filter(el=>!el.disabled&&el.getClientRects().length);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&(document.activeElement===first||document.activeElement===dialog.current)){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}};document.addEventListener('keydown',escape);return()=>{document.removeEventListener('keydown',escape);restoreOverlayFocus(previous,closingRoot);};},[practicePresence.present]);
   const play=async()=>{if(playing){stop();return;}audio.current ||= new (window.AudioContext||window.webkitAudioContext)();await audio.current.resume();const start=audio.current.currentTime+.05,beat=60/tempo;[60,64,67,72,67,64,62,60].forEach((note,i)=>{const osc=audio.current.createOscillator(),gain=audio.current.createGain();osc.type=selected?.instrument==='钢琴'?'sine':'triangle';osc.frequency.value=440*Math.pow(2,(note-69)/12);gain.gain.setValueAtTime(0,start+i*beat);gain.gain.linearRampToValueAtTime(.12,start+i*beat+.015);gain.gain.exponentialRampToValueAtTime(.001,start+(i+.95)*beat);osc.connect(gain);gain.connect(audio.current.destination);osc.start(start+i*beat);osc.stop(start+(i+1)*beat);nodes.current.push(osc);});setPlaying(true);timer.current=setTimeout(()=>setPlaying(false),beat*8000);notify('正在播放练习音色。');};
   const change=(key,value)=>setFilters(previous=>({...previous,[key]:value}));
-  const performances=demoPerformances.map(performance=>({...performance,singer:performance.singer||song.artist,count:versions.filter(version=>version.performanceId===performance.id).length})).filter(performance=>performance.count>0);
+  const performances=demoPerformances.map(performance=>({...performance,kind:performance.id==='original'&&singerCredits(song).length>1?'翻唱':performance.kind,singer:performance.singer||song.artist,count:versions.filter(version=>version.performanceId===performance.id).length})).filter(performance=>performance.count>0);
   const performanceLabel=version=>{const performance=performances.find(item=>item.id===version.performanceId);return `${performance.kind} · ${performance.singer}`;};
   const visible=versions.filter(version=>(filters.singer==='all'||version.performanceId===filters.singer)&&(filters.instrument==='全部乐器'||version.instrument===filters.instrument)&&(filters.level==='难度'||version.level===Number(filters.level))&&(filters.type==='谱子类型'||version.type===filters.type)&&(filters.key==='调性'||version.key===filters.key));
   visible.sort((a,b)=>sort==='最新发布'?b.created_at.localeCompare(a.created_at):sort==='评分最高'?(b.rating||0)-(a.rating||0)||(b.ratingCount||0)-(a.ratingCount||0)||versionRank(a)-versionRank(b):sort==='最适合新手'?a.level-b.level:(b.practiceCount||0)-(a.practiceCount||0)||versionRank(a)-versionRank(b));
@@ -365,7 +366,7 @@ function SongDetail({song: catalogSong,onClose,selectedId,practiceEventId,onVers
         <div className="detail-song-copy">
           <h2>《{song.title}》</h2>
           <p className="detail-credits">
-            <span><FileText size={14}/>原唱：{song.artist}</span>
+            {singerCredits(song).map(([role, name], index) => <span key={role}>{index === 0 && <FileText size={14}/>}{role}：{name}</span>)}
             {song.source ? <>
               {song.source.lyricist && <span>作词：{song.source.lyricist}</span>}
               {song.source.composer && <span>作曲：{song.source.composer}</span>}

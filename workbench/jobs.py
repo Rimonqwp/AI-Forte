@@ -114,7 +114,7 @@ class Store:
         job = read_json(self.folder(job_id)/'job.json')
         if job is None:
             raise KeyError(job_id)
-        return job
+        return corrected(job)
 
     def save(self, job):
         with self.lock:
@@ -132,7 +132,11 @@ class Store:
         jobs = [read_json(p/'job.json') for p in self.root.iterdir() if (p/'job.json').exists()]
         jobs = [j for j in jobs if j and (owner_uid is None or j.get('owner_uid') in (owner_uid, None) or owner_uid in j.get('visitors', ()))]
         jobs.sort(key=lambda j: -j['created_at'])
-        return jobs[:limit]
+        return [corrected(job) for job in jobs[:limit]]
+
+
+def corrected(job):
+    return {**job, 'video': media.correct_suggestion(job['video'])} if job.get('video') else job
 
 
 def transcriber(job):
@@ -258,7 +262,7 @@ def queue_model(runner, job, model, key=None, input_mode=None):
         return run
 
 
-SONG_FIELDS = ('title', 'artist', 'lyricist', 'composer', 'language', 'style', 'tags')
+SONG_FIELDS = ('title', 'artist', 'original_artist', 'lyricist', 'composer', 'language', 'style', 'tags')
 
 
 def save_song_draft(store, job_id, draft, version_id=None):
@@ -281,7 +285,8 @@ def save_song_draft(store, job_id, draft, version_id=None):
 
 
 def split_draft(draft):
-    return {key: draft[key] for key in SONG_FIELDS}, {key: value for key, value in draft.items() if key not in SONG_FIELDS}
+    # An older page sends no original singer: what was recognised stays.
+    return {key: draft[key] for key in SONG_FIELDS if draft.get(key) is not None}, {key: value for key, value in draft.items() if key not in SONG_FIELDS}
 
 
 # What somebody typed or corrected on a job is theirs; a public link shares only the conversion itself.
@@ -328,7 +333,7 @@ def remember_visitor(store, job_id, uid):
 
 
 def comparison_video(store, root):
-    video = read_json(store.folder(root['id'])/'source'/'info.json') or dict(root['video'])
+    video = media.correct_suggestion(read_json(store.folder(root['id'])/'source'/'info.json') or dict(root['video']))
     if root.get('version_family') and video.get('suggestion', {}).get('title'):
         suggestion = video['suggestion']
         video['suggestion'] = dict(suggestion, title=suggestion['title'].partition(' · ')[0])

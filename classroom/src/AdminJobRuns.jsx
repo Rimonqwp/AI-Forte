@@ -27,6 +27,7 @@ import { writeContent } from './content-api.js';
 import { uploadCover } from './upload-cover.js';
 import { loadCatalog } from './useCatalog.js';
 import { workbenchRequest } from './workbench-api.js';
+import { originalSinger } from './original-singer.js';
 import { guitarDetails } from './version-copy.js';
 import './admin-job-runs.css';
 
@@ -427,6 +428,7 @@ export function AdminJobRuns({
         const arrDraft = resultJob?.arrangement_draft || {};
         const title = String(songDraft.title || video.suggestion?.title || video.title || currentRun.title || '未命名曲谱').trim().slice(0, 100);
         const artist = String(songDraft.artist || video.suggestion?.artist || video.channel || currentRun.artist || '未知歌手').trim().slice(0, 100);
+        const original = originalSinger(artist, songDraft.original_artist ?? video.suggestion?.original_artist).slice(0, 100);
         const lyricist = String(songDraft.lyricist || video.suggestion?.lyricist || '').trim().slice(0, 100);
         const composer = String(songDraft.composer || video.suggestion?.composer || '').trim().slice(0, 100);
         const allowedLanguages = new Set(['华语', '粤语', '英语', '日语', '韩语', '其他']);
@@ -465,7 +467,7 @@ export function AdminJobRuns({
                 : `https://i.ytimg.com/vi/${video.video_id}/hqdefault.jpg`,
             };
         const body = {
-          song: { title, artist, lyricist, composer, language, style, tags },
+          song: { title, artist, ...(original && { original_artist: original }), lyricist, composer, language, style, tags },
           source,
           arrangement: { subtitle, description, level, key: keyName },
           score: tab,

@@ -176,5 +176,8 @@ def test_jobs_from_before_accounts_stay_open(api):
     add(store, 'oldjob', instrument='guitar', owner=None)
     url = '/api/workbench/jobs/oldjob'
     assert client.put(url+'/draft', json={'title': '旧'}).json()['song_draft']['title'] == '旧'
+    assert 'original_artist' not in client.get(url).json()['song_draft']  # Not sent: the recognised one stays.
+    covered = client.put(url+'/draft', json={'title': '旧', 'original_artist': ''}).json()
+    assert covered['song_draft']['original_artist'] == ''  # Cleared by hand: it stays cleared.
     assert client.put(url+'/edits/plain', json={'remove': ['0:5']}).status_code == 200
     assert client.get(url).json()['song_draft']['title'] == '旧'

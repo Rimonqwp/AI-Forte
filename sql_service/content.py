@@ -124,6 +124,7 @@ LANGUAGES = {'华语', '粤语', '英语', '日语', '韩语', '其他'}
 class SongMeta(CleanBody):
     title: str = Field(min_length=1, max_length=100)
     artist: str = Field(min_length=1, max_length=100)
+    original_artist: str = Field(default='', max_length=100)
     lyricist: str = Field(default='', max_length=100)
     composer: str = Field(default='', max_length=100)
     language: str = '华语'
@@ -399,8 +400,9 @@ def cover_path(song_id):
     return f'/api/account/content/covers/{song_id}.jpg'
 
 
-def public_source(row):
-    return {key: value for key, value in dict(row).items() if key not in ('song_id', 'published_by')}
+def public_source(row, original_artist=None):
+    source = {key: value for key, value in dict(row).items() if key not in ('song_id', 'published_by')}
+    return {**source, 'original_artist': original_artist} if original_artist else source
 
 
 def publisher_name(uid, name):
@@ -573,7 +575,8 @@ def create_router(identity):
         with request.app.state.engine.connect() as db:
             songs = [dict(row) for row in db.execute(select(s.songs).order_by(s.songs.c.position, s.songs.c.id)).mappings()]
             versions = public_versions(db, user=user)
-            sources = {row['song_id']: public_source(row) for row in db.execute(select(s.song_sources)).mappings()}
+            originals = dict(db.execute(select(s.original_artists.c.song_id, s.original_artists.c.name)).all())
+            sources = {row['song_id']: public_source(row, originals.get(row['song_id'])) for row in db.execute(select(s.song_sources)).mappings()}
             attach_metrics(db, songs, versions)
         for song in songs:
             song.pop('search_text', None)
@@ -615,8 +618,9 @@ def create_router(identity):
             attach_metrics(db, [song], versions)
             count = db.scalar(select(func.count()).select_from(s.posts).where(s.posts.c.song_id == song_id))
             source = db.execute(select(s.song_sources).where(s.song_sources.c.song_id == song_id)).mappings().first()
+            original = db.scalar(select(s.original_artists.c.name).where(s.original_artists.c.song_id == song_id))
         if source:
-            song['source'] = public_source(source)
+            song['source'] = public_source(source, original)
         return {'song': song, 'versions': versions, 'discussionCount': count}
 
     @router.post('/songs/{song_id}/versions/{version_id}/practice')
@@ -681,7 +685,7 @@ def create_router(identity):
                 key=body.arrangement.key, bpm=round(body.score.bpm), cover=cover_path(song_id) if upload else source.thumbnail, date=None, badge=OFFICIAL_AI_TAG,
                 color='purple', style=meta.style, language=meta.language, tags=song_tags, types=[kind],
                 home=False, demo=False, position=position,
-                search_text=normalize(' '.join([meta.title, meta.artist, instrument, meta.lyricist, meta.composer, source.channel,
+                search_text=normalize(' '.join([meta.title, meta.artist, meta.original_artist, instrument, meta.lyricist, meta.composer, source.channel,
                                                 name, *song_tags, words]))).on_conflict_do_nothing().returning(s.songs.c.id)).first() is not None
             existing = db.execute(select(s.songs.c.id, s.songs.c.search_text, s.songs.c.tags, s.songs.c.types).where(s.songs.c.id == song_id).with_for_update()).first()
             if not created_song:
@@ -701,6 +705,8 @@ def create_router(identity):
                     channel=source.channel, channel_url=source.channel_url, duration_seconds=source.duration,
                     upload_date=source.upload_date, thumbnail=source.thumbnail, lyricist=meta.lyricist,
                     composer=meta.composer, published_by=user['uid'], published_by_name=name, created_at=created))
+                if meta.original_artist and normalize(meta.original_artist) != normalize(meta.artist):
+                    db.execute(s.original_artists.insert().values(song_id=song_id, name=meta.original_artist))
             if not created_song:
                 updates = {}
                 existing_tags = list(existing.tags or [])

@@ -74,6 +74,22 @@ def test_publish_creates_searchable_song_with_cover_and_credits(client):
     assert stored['body']['events'] == score()['events'] and 'title' not in stored['body'] and 'uid' not in stored
 
 
+def test_a_cover_is_published_with_its_singer_and_the_original_singer(client):
+    body = payload(**{'song.artist': '藍心羽', 'song.original_artist': '菲道爾'})
+    song_id = client.post(BASE+'/workbench/publish', headers=ALICE, json=body).json()['song_id']
+    catalog = client.get(BASE+'/catalog').json()
+    for song in (next(item for item in catalog['songs'] if item['id'] == song_id), client.get(f'{BASE}/songs/{song_id}').json()['song']):
+        assert song['artist'] == '藍心羽' and song['source']['original_artist'] == '菲道爾'
+    for term in ('藍心羽', '菲道爾'):
+        assert song_id in [item['id'] for item in client.get(BASE+'/songs', params={'q': term}).json()['items']], term
+
+
+def test_the_singer_of_an_original_recording_is_credited_once(client):
+    body = payload(**{'song.original_artist': payload()['song']['artist']})
+    song_id = client.post(BASE+'/workbench/publish', headers=ALICE, json=body).json()['song_id']
+    assert 'original_artist' not in client.get(f'{BASE}/songs/{song_id}').json()['song']['source']
+
+
 def test_second_arranger_adds_a_version_without_replacing_the_song(client):
     first = client.post(BASE+'/workbench/publish', headers=ALICE, json=payload()).json()
     second = client.post(BASE+'/workbench/publish', headers=BOB, json=payload(**{'song.title': '改过的名字', 'score.chords': ['Bb', 'C']}))
