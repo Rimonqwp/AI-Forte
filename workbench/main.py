@@ -22,7 +22,7 @@ from starlette.concurrency import run_in_threadpool
 
 from sql_service.score_identity import VERSION_ID
 
-from . import admin, embellish, jobs, media, piano_cloud, remote, score_versions, settings, user_tags
+from . import admin, embellish, jobs, media, piano_cloud, remote, score_versions, settings, song_titles, user_tags
 from .embellish import MODELS, EmbellishError
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -349,6 +349,12 @@ def source_state(url: str = Query(max_length=500)):
     found = score_versions.for_source(app.state.store, ('youtube', vid))
     return {'platform': 'youtube', 'video_id': vid, 'done': found['done'] and found['done']['id'], 'active': found['active'] and found['active']['id'],
             'title': next((job['video'].get('title') for job in found.values() if job), None)}
+
+
+@app.get('/api/workbench/jobs/{job_id}/metadata')
+def song_metadata(job_id: str):
+    """Blank song facts from the Apple catalog. Never an error: the review page goes on without them."""
+    return song_titles.missing_facts(get_job(job_id)['video'])
 
 
 @app.get('/api/workbench/jobs/{job_id}/versions')

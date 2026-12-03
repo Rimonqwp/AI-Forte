@@ -49,13 +49,13 @@ def canonical_url(vid):
 
 
 CREDIT_PATTERNS = {
-    'lyricist': r'(?:作詞|作词|填詞|填词|詞|词|lyricists?|lyrics(?: by)?|written by)',
+    'lyricist': r'(?:作詞|作词|填詞|填词|詞|词|lyricists?|lyrics(?: by)?)',
     'composer': r'(?:作曲|曲|composers?|music(?: by)?|composed by)',
 }
 
 
 def credits_from(description):
-    """作词 / 作曲 lines exactly as the uploader wrote them; never guessed."""
+    """作词 / 作曲 lines exactly as the uploader wrote them; never guessed. "Written by" names no single role."""
     found = {}
     for line in (description or '').splitlines()[:80]:
         line = line.strip()
