@@ -21,7 +21,7 @@ import { isRemoteCover, remoteCoverFallback } from './song-cover.js';
 import { PublishedTabPreview, VersionKeys } from './PublishedTabPreview.jsx';
 import { archiveVersionTitle, isPublishedAiTab, isPublishedPiano } from './published-tab.js';
 import { ScoreRatingControl } from './ScoreRatingControl.jsx';
-import { recordPracticeOpening, refreshScoreMetrics, useScoreMetrics, withScoreMetrics } from './score-metrics.js';
+import { newPracticeEventId, recordPracticeOpening, refreshScoreMetrics, useScoreMetrics, withScoreMetrics } from './score-metrics.js';
 import './tab-practice.css';
 const ScorePractice = lazy(()=>import('./ScorePractice.jsx'));
 const TabPractice = lazy(()=>import('./TabPractice.jsx'));
@@ -87,22 +87,50 @@ function parseSongHash(value) {
   return { id, versionId: params.get('version') || undefined };
 }
 
+// Keep the dialog on the page that launched it, including across a reload.
+function currentSongOverlay() {
+  const overlay = window.history.state?.songOverlay;
+  return overlay?.backgroundHash === window.location.hash ? overlay : null;
+}
+
+function writeSongOverlay(overlay, backgroundHash, push = false) {
+  const state = {...window.history.state};
+  if (overlay) {
+    state.songOverlay = {...overlay, backgroundHash};
+    if (overlay.versionId && !overlay.practiceEventId) state.songOverlay.practiceEventId = newPracticeEventId();
+  } else {
+    delete state.songOverlay;
+  }
+  const url = new URL(window.location.href);
+  url.hash = backgroundHash;
+  if (push) window.history.pushState(state, '', url);
+  else window.history.replaceState(state, '', url);
+  return state.songOverlay || null;
+}
+
 export function ClassroomApp() {
   const catalog = useCatalog();
   const songCatalog = catalog.songs;
   const initialSong = parseSongHash(window.location.hash);
   const [hash,setHash]=useState(()=>(initialSong ? '' : window.location.hash));
-  const [overlayId,setOverlayId]=useState(initialSong);
+  const [overlayId,setOverlayId]=useState(() => initialSong || currentSongOverlay());
   const [toast,setToast]=useState(null);
   const toastTimer=useRef(null);
   const lastNonSongHash=useRef(initialSong ? '' : window.location.hash);
 
-  useEffect(()=>{
-    if (!window.location.hash.startsWith('#song?')) return;
-    const url = new URL(window.location.href);
-    url.hash = '';
-    window.history.replaceState(window.history.state, '', url);
-  },[]);
+  const closeOverlay = useCallback(() => {
+    if (currentSongOverlay()?.canGoBack) {
+      window.history.back();
+    } else {
+      writeSongOverlay(null, window.location.hash);
+      setOverlayId(null);
+    }
+  }, []);
+
+  const changeVersion = useCallback(versionId => {
+    const overlay = currentSongOverlay();
+    if (overlay) setOverlayId(writeSongOverlay({...overlay, versionId, practiceEventId: undefined}, overlay.backgroundHash));
+  }, []);
 
   const showToastMessage=useCallback((message,tone='info')=>{
     if(!message)return;
@@ -115,7 +143,7 @@ export function ClassroomApp() {
     if(window.location.hash!==fromHash)return;
     const url=new URL(window.location.href);
     url.hash=link ? 'transcribe?url='+encodeURIComponent(link) : 'transcribe';
-    window.history.replaceState(window.history.state,'',url);
+    writeSongOverlay(null, url.hash);
     lastNonSongHash.current=url.hash;
     setHash(url.hash);
     setOverlayId(null);
@@ -123,27 +151,37 @@ export function ClassroomApp() {
   },[showToastMessage]);
 
   useEffect(()=>{
-    const update=()=>{
-      const next=window.location.hash;
-      if(next.startsWith('#song?')){
-        const parsed=parseSongHash(next);
-        const url=new URL(window.location.href);
-        url.hash=lastNonSongHash.current;
-        window.history.replaceState(window.history.state,'',url);
-        if(parsed)setOverlayId(parsed);
-        return;
+    const update = () => {
+      const next = window.location.hash;
+      const song = parseSongHash(next);
+      if (song) {
+        const background = lastNonSongHash.current;
+        setOverlayId(writeSongOverlay({...song, canGoBack: true}, background));
+        setHash(background);
+      } else {
+        lastNonSongHash.current = next;
+        setHash(next);
+        setOverlayId(currentSongOverlay());
       }
-      lastNonSongHash.current=next;
-      setHash(next);
-      setOverlayId(null);
     };
-    const open=event=>setOverlayId({id:event.detail.id,versionId:event.detail.versionId});
+    const open = event => {
+      if (!event.detail?.id) return;
+      const existing = currentSongOverlay();
+      const overlay = {id: event.detail.id, versionId: event.detail.versionId, canGoBack: existing ? Boolean(existing.canGoBack) : true};
+      setOverlayId(writeSongOverlay(overlay, window.location.hash, !existing));
+    };
+    const directSong = parseSongHash(window.location.hash);
+    if (directSong) {
+      setOverlayId(writeSongOverlay(directSong, lastNonSongHash.current));
+    }
     const showToast=event=>showToastMessage(event.detail?.message,event.detail?.tone||'info');
     window.addEventListener('hashchange',update);
+    window.addEventListener('popstate',update);
     window.addEventListener('classroom:open-song',open);
     window.addEventListener('classroom:toast',showToast);
     return()=>{
       window.removeEventListener('hashchange',update);
+      window.removeEventListener('popstate',update);
       window.removeEventListener('classroom:open-song',open);
       window.removeEventListener('classroom:toast',showToast);
       clearTimeout(toastTimer.current);
@@ -154,7 +192,7 @@ export function ClassroomApp() {
   const overlaySong = overlayId ? songCatalog.find(song=>song.id===overlayId.id) || null : null;
   useEffect(()=>{
     if(!overlayId){ retriedOverlayId.current=''; return; }
-    if(catalog.loading) return;
+    if(catalog.loading || catalog.error) return;
     if(overlaySong){ retriedOverlayId.current=''; return; }
     const key=`${overlayId.id}:${overlayId.versionId||''}`;
     if(retriedOverlayId.current!==key){
@@ -163,11 +201,12 @@ export function ClassroomApp() {
       return;
     }
     retriedOverlayId.current='';
+    writeSongOverlay(null, window.location.hash);
     setOverlayId(null);
     setToast({message:'歌曲不存在或已下架。',tone:'warning'});
     clearTimeout(toastTimer.current);
     toastTimer.current=setTimeout(()=>setToast(null),3000);
-  },[overlayId,catalog.loading,overlaySong]);
+  },[overlayId,catalog.loading,catalog.error,overlaySong]);
 
   const isWorkbench=hash.startsWith('#workbench');
   const isTranscribe=hash.startsWith('#transcribe');
@@ -192,12 +231,12 @@ export function ClassroomApp() {
     <MotionSwap motionKey={routeKey} motionOrder={routeKey === 'home' ? 0 : routeKey === 'scores' ? 1 : 2} preset="route" onReady={()=>window.scrollTo({top:0,behavior:'instant'})}>
       <div className="classroom-route" inert={overlayPresence.present?true:undefined}>{content}</div>
     </MotionSwap>
-    <MotionPresence show={overlayVisible}>{overlayVisible&&<SongDetail key={`overlay-${overlayId.id}-${overlayId.versionId || 'list'}`} song={overlaySong} initialVersionId={overlayId.versionId} returnLabel={returnLabel} onClose={()=>setOverlayId(null)}/>}</MotionPresence>
+    <MotionPresence show={overlayVisible}>{overlayVisible&&<SongDetail key={overlayId.id} song={overlaySong} selectedId={overlayId.versionId} practiceEventId={overlayId.practiceEventId} onVersionChange={changeVersion} returnLabel={returnLabel} onClose={closeOverlay}/>}</MotionPresence>
     {createPortal(<MotionPresence show={!!toast} preset="toast">{toast&&<div className={`toast toast--${toast.tone||'info'}`} role={toast.tone==='error'||toast.tone==='warning'?'alert':'status'}>{toast.tone==='error'||toast.tone==='warning'?<Warning size={20} weight="duotone"/>:<CheckCircle size={20} weight="duotone"/>}{toast.message}</div>}</MotionPresence>, document.body)}
   </PageLayout>;
 }
 
-function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返回搜索结果'}) {
+function SongDetail({song: catalogSong,onClose,selectedId,practiceEventId,onVersionChange,returnLabel='返回搜索结果'}) {
   const motion = useMotionSurface('dialog');
   const catalog = useCatalog();
   const metrics = useScoreMetrics(catalogSong.id);
@@ -222,7 +261,6 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
   const setSongSaved=next=>setSongFavorites(values=>(typeof next==='function'?next(values.includes(song.id)):next)?[...new Set([...values,song.id])]:values.filter(id=>id!==song.id));
   const [section,setSection]=useState('versions');
   const [discussionCount,setDiscussionCount]=useState(0);
-  const [selectedId,setSelectedId]=useState(initialVersionId || null);
   const selected = versions.find(version => version.id === selectedId);
   const activeVersionId = selected?.id;
   const activeOpening = useRef(null);
@@ -240,12 +278,12 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
   useEffect(() => {
     const versionId = selected?.id;
     if (!versionId) { activeOpening.current = null; return; }
-    if (activeOpening.current === versionId) return;
-    activeOpening.current = versionId;
-    void recordPracticeOpening(song.id, versionId).catch(() => {
+    if (!practiceEventId || activeOpening.current === practiceEventId) return;
+    activeOpening.current = practiceEventId;
+    void recordPracticeOpening(song.id, versionId, practiceEventId).catch(() => {
       window.dispatchEvent(new CustomEvent('classroom:toast', {detail: {message: '暂时未能同步这次练习次数。', tone: 'warning'}}));
     });
-  }, [song.id, selected?.id]);
+  }, [song.id, selected?.id, practiceEventId]);
   const [tempo,setTempo]=useState(80);
   const [videoOpen,setVideoOpen]=useState(false);
   const [playing,setPlaying]=useState(false);
@@ -254,7 +292,7 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
   const dialog=useRef(null),audio=useRef(null),nodes=useRef([]),timer=useRef(null),toastTimer=useRef(null);
   const stop=()=>{nodes.current.forEach(node=>{try{node.stop();}catch{}});nodes.current=[];clearTimeout(timer.current);setPlaying(false);};
   const notify=text=>{setToast(text);clearTimeout(toastTimer.current);toastTimer.current=setTimeout(()=>setToast(''),3200);};
-  const close=()=>{stop();setSelectedId(null);};
+  const close=()=>{stop();onVersionChange(null);};
   const back=()=>{onClose();};
   useEffect(()=>{const previousTitle=document.title;document.title=`${song.title} · 玩家编配版本 · 谱芽岛`;return()=>{document.title=previousTitle;};},[song.title]);
   useEffect(()=>()=>{nodes.current.forEach(node=>{try{node.stop();}catch{}});clearTimeout(timer.current);clearTimeout(toastTimer.current);audio.current?.close();},[]);
@@ -279,7 +317,7 @@ function SongDetail({song: catalogSong,onClose,initialVersionId,returnLabel='返
   const videoId = song.source?.platform === 'upload' ? null
     : youtubeId(ytSourceUrl) || (/^[\w-]{11}$/.test(song.source?.video_id || '') ? song.source.video_id : null);
   const versionBadgeLabel = version => (isPublishedAiTab(version) && (!version.badge || version.badge === '新上架') ? OFFICIAL_AI_TAG : version.badge);
-  const openVersion = version => {stop();setVideoOpen(false);setSelectedId(version.id);};
+  const openVersion = version => {stop();setVideoOpen(false);onVersionChange(version.id);};
   return <div {...motion} className="song-detail-mode detail-overlay" onMouseDown={event=>{if(event.target===event.currentTarget)onClose();}}>
     <div className={'detail-overlay-frame'+(practicePresence.present?' has-practice':'')} role="dialog" aria-modal="true" aria-label={`${song.title} · 选择乐谱版本`} tabIndex={-1} ref={overlayDialog}><div className="detail-overlay-header">{!practicePresence.present&&<><button className="detail-back" onClick={back}><ArrowLeft size={16}/>{returnLabel}</button>{sectionNav}</>}<button className="detail-overlay-close" aria-label="关闭版本选择" onClick={onClose}><X size={21}/></button></div>
     <main data-motion="page" data-motion-state={practicePresence.present?'exit':'enter'} className="song-detail-page" hidden={practicePresence.present}>

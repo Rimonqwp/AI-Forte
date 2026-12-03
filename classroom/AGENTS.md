@@ -361,3 +361,5 @@ Use the same catalog song title in search results, search suggestions, and song 
 For practice counts, ratings, and favourites, follow `docs/classroom/score-statistics.md` from the repository root. Count each opening of a specific version once for both guests and signed-in users.
 
 In song details, activating a YouTube song cover plays the original video within the existing cover bounds at every breakpoint, with the surrounding layout stationary. Entering an arrangement or leaving the dialog stops the video.
+
+Opening a song or arrangement keeps it in the shared detail dialog. Refresh restores the selected song and version on the originating page; closing returns to that page.

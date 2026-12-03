@@ -16,9 +16,12 @@ function update(songId, change) {
   listeners.forEach(listener => listener());
 }
 
-export async function recordPracticeOpening(songId, versionId) {
+export function newPracticeEventId() {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+export async function recordPracticeOpening(songId, versionId, id = newPracticeEventId()) {
   const path = `${songPath(songId)}/versions/${encodeURIComponent(versionId)}/practice`;
-  const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
   const options = {method: 'POST', body: JSON.stringify({event_id: id}), publicOnly: true, keepalive: true};
   const counts = await contentRequest(path, options).catch(error => {
     if (error.status && error.status < 500) throw error;
