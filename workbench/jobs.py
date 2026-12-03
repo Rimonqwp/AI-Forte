@@ -130,7 +130,7 @@ class Store:
 
     def list(self, limit=20, owner_uid=None):
         jobs = [read_json(p/'job.json') for p in self.root.iterdir() if (p/'job.json').exists()]
-        jobs = [j for j in jobs if j and (owner_uid is None or j.get('owner_uid') in (owner_uid, None))]
+        jobs = [j for j in jobs if j and (owner_uid is None or j.get('owner_uid') in (owner_uid, None) or owner_uid in j.get('visitors', ()))]
         jobs.sort(key=lambda j: -j['created_at'])
         return jobs[:limit]
 
@@ -261,11 +261,10 @@ def queue_model(runner, job, model, key=None, input_mode=None):
 SONG_FIELDS = ('title', 'artist', 'lyricist', 'composer', 'language', 'style', 'tags')
 
 
-def save_song_draft(store, job_id, draft):
+def save_song_draft(store, job_id, draft, version_id=None):
     """Keep the publish form's edits: song facts go to every run of the song (models and melody sources),
-    the arrangement fields only to this run."""
-    song = {key: draft[key] for key in SONG_FIELDS}
-    arrangement = {key: value for key, value in draft.items() if key not in SONG_FIELDS}
+    the arrangement fields only to this run, kept apart per version."""
+    song, arrangement = split_draft(draft)
     group = comparison(store, store.get(job_id))
     family = {group['root']} | {run['id'] for run in group['models'] + group['dettato_inputs'] if run['id']}
     for member in family - {job_id}:
@@ -273,7 +272,59 @@ def save_song_draft(store, job_id, draft):
             store.update(member, lambda j: j.update(song_draft=song))
         except KeyError:
             pass
-    return store.update(job_id, lambda j: j.update(song_draft=song, arrangement_draft=arrangement))
+
+    def change(job):
+        job.update(song_draft=song, arrangement_draft=arrangement)
+        if version_id:
+            job['version_drafts'] = {**(job.get('version_drafts') or {}), version_id: arrangement}
+    return store.update(job_id, change)
+
+
+def split_draft(draft):
+    return {key: draft[key] for key in SONG_FIELDS}, {key: value for key, value in draft.items() if key not in SONG_FIELDS}
+
+
+# What somebody typed or corrected on a job is theirs; a public link shares only the conversion itself.
+DRAFT_FIELDS = ('song_draft', 'arrangement_draft', 'version_drafts')
+
+
+def account_key(uid):
+    return hashlib.sha256(uid.encode()).hexdigest()[:24]
+
+
+def account_draft_path(store, job, uid):
+    video = job.get('video') or {}
+    name = f"{'upload' if video.get('source') == 'upload' else 'youtube'}-{video.get('video_id') or job['id']}"
+    return store.root/'drafts'/account_key(uid)/f'{name}.json'
+
+
+def save_account_draft(store, job, uid, draft, version_id=None):
+    path = account_draft_path(store, job, uid)
+    song, arrangement = split_draft(draft)
+    with store.lock:
+        saved = read_json(path) or {}
+        versions = saved.get('version_drafts') or {}
+        if version_id:
+            versions[version_id] = arrangement
+        write_json(path, {'song_draft': song, 'arrangement_draft': arrangement, 'version_drafts': versions})
+
+
+def visible(store, job, uid=None, admin=False):
+    """The job as this account may see it: the maker's drafts for the maker, one's own for anybody else."""
+    owner = job.get('owner_uid')
+    out = {key: value for key, value in job.items() if key != 'visitors'}
+    if not owner or owner == uid or admin:
+        return out
+    out = {key: value for key, value in out.items() if key not in DRAFT_FIELDS}
+    return {**out, **(read_json(account_draft_path(store, job, uid)) or {})} if uid else out
+
+
+def remember_visitor(store, job_id, uid):
+    """A published or worked-on score stays in this account's list, whoever started the conversion."""
+    def change(job):
+        if job.get('owner_uid') and uid not in (job['owner_uid'], *job.get('visitors', ())):
+            job['visitors'] = [*job.get('visitors', ()), uid]
+    return store.update(job_id, change)
 
 
 def comparison_video(store, root):
@@ -1205,19 +1256,25 @@ def embellishment_version(folder, variant):
     return {'variant': variant, 'tab': tab, 'check': check, 'embellish': chosen}
 
 
+def edits_path(folder, variant, account=None):
+    """The job's own corrections, or those of another account that reuses its public-link result."""
+    base = folder/'arrangement'/'edits'
+    return (base/account if account else base)/f'{variant}.json'
+
+
 def edit_variant_ok(variant):
     return variant == 'final' or variant in EMBELLISHMENT_BASES or variant in embellish.MODELS
 
 
-def read_edits(folder, variant):
+def read_edits(folder, variant, account=None):
     """Hand corrections made on the review page for one embellishment version: notes removed by their
     'step:string' slot in the generated tab, and notes added (or re-entered) in their place."""
-    data = read_json(folder/'arrangement'/'edits'/f'{variant}.json') or {}
+    data = read_json(edits_path(folder, variant, account)) or {}
     return {'remove': list(data.get('remove') or []), 'add': list(data.get('add') or []), 'updated_at': data.get('updated_at')}
 
 
-def save_edits(folder, variant, edits):
-    path = folder/'arrangement'/'edits'/f'{variant}.json'
+def save_edits(folder, variant, edits, account=None):
+    path = edits_path(folder, variant, account)
     if not edits['remove'] and not edits['add']:
         path.unlink(missing_ok=True)
         return {'remove': [], 'add': [], 'updated_at': None}
@@ -1290,19 +1347,20 @@ def _ensure_tab_lyrics(tab, folder, job=None, *, persist=False, allow_network=Tr
     return tab
 
 
-def accompaniment_tab(folder, style):
+ACCOMPANIMENT_NOTES = ('timed_notes.json', 'reviewed_notes.json', 'vocal_refined_notes.json', 'mix_refined_notes.json',
+                       'vocal_guided_notes.json', 'notes.json')
+
+
+def accompaniment_tab(folder, style, *, allow_network=True):
     """Prepare a listening edition on demand, including for jobs finished before this mode existed."""
     tab = read_json(folder/'arrangement'/'final'/'tab.json')
     if not tab:
         return None
-    _ensure_tab_lyrics(tab, folder, persist=True)
+    _ensure_tab_lyrics(tab, folder, persist=allow_network, allow_network=allow_network)
     transcription = folder/'transcription'
     form = (read_json(folder/'arrangement'/'final'/'embellish.json') or {}).get('sections') or []
-    files = ['timed_notes.json']
     review = (read_json(folder/'analysis.json') or {}).get('model_review') or {}
-    if review.get('status') == 'applied':
-        files.append('reviewed_notes.json')
-    files.extend(['vocal_refined_notes.json', 'mix_refined_notes.json', 'vocal_guided_notes.json', 'notes.json'])
+    files = [name for name in ACCOMPANIMENT_NOTES if name != 'reviewed_notes.json' or review.get('status') == 'applied']
     out = None
     for name in files:
         data = read_json(transcription/name)
