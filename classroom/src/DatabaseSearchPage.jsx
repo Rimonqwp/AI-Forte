@@ -6,7 +6,8 @@ import { SearchBanner } from './SearchBanner.jsx';
 import { DatabaseSearchResults } from './DatabaseSearchResults.jsx';
 import { useCatalog } from './useCatalog.js';
 import { useCloudState, localDay } from './useCloudState.js';
-import { openWorkbench } from './workbench-api.js';
+import { LinkSearchResults } from './LinkSearchResults.jsx';
+import { searchLink, youtubeId } from './workbench-api.js';
 
 export function DatabaseSearchPage({hash}) {
   const {songs} = useCatalog();
@@ -19,7 +20,8 @@ export function DatabaseSearchPage({hash}) {
   const open = value => {
     if (value.song) {
       sessionStorage.setItem('classroom.lastScoreSearch', window.location.hash);
-      if (value.type === 'practice') window.dispatchEvent(new CustomEvent('classroom:open-song', {detail: {id: value.song.id}}));
+      if (value.type === 'version') window.location.hash = 'song?' + new URLSearchParams({id: value.song.id, version: value.versionId});
+      else if (value.type === 'practice') window.dispatchEvent(new CustomEvent('classroom:open-song', {detail: {id: value.song.id}}));
       else window.location.hash = 'song?id=' + encodeURIComponent(value.song.id);
     } else {
       sessionStorage.setItem('classroom.pendingHomeAction', JSON.stringify({action:'open', value}));
@@ -31,8 +33,9 @@ export function DatabaseSearchPage({hash}) {
     <PageHeader>
     <ClassroomHeader assets={import.meta.env.BASE_URL + 'assets/'} isSearchPage savedCount={saved.length} onHome={home} onResults={search} onCommunity={community} onOpen={open} checkedIn={checkins.includes(localDay())} onCheckIn={() => setCheckins(items => [...new Set([...items, localDay()])].slice(-1000))}/>
     </PageHeader>
-    <SearchBanner term={term} locationHash={hash} songs={songs} onSearch={search} onLink={openWorkbench}/>
-    <DatabaseSearchResults term={term} resetKey={resetKey} saved={saved} onSave={id => setSaved(items => items.includes(id) ? items.filter(item => item !== id) : [...items, id])} onOpen={open}/>
+    <SearchBanner term={term} locationHash={hash} songs={songs} onSearch={search} onLink={searchLink}/>
+    {youtubeId(term) ? <LinkSearchResults key={youtubeId(term)} link={term} saved={saved} onSave={id => setSaved(items => items.includes(id) ? items.filter(item => item !== id) : [...items, id])} onOpen={open}/>
+    : <DatabaseSearchResults term={term} resetKey={resetKey} saved={saved} onSave={id => setSaved(items => items.includes(id) ? items.filter(item => item !== id) : [...items, id])} onOpen={open}/>}
     <ClassroomFooter onOpen={open} onScores={()=>document.querySelector('.database-search')?.scrollIntoView({behavior:'smooth'})} onCommunity={community}/>
   </>;
 }

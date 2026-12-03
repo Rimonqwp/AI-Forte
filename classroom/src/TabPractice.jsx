@@ -124,9 +124,9 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
         <MusicNotes size={29} weight="duotone"/>
         <h1>《{song.title}》</h1>
         <span className="practice-version-facts">{piano ? '钢琴谱' : '吉他谱'} · {selectedKey.key} 调</span>
-        <span className="practice-arranger" title={`歌手：${song.artist} · 转译发布：${publisher}`}>
+        <span className="practice-arranger" title={`歌手：${song.artist} · 转换作者：${publisher}`}>
           <span className="practice-performer-credit">歌手：<strong>{song.artist}</strong></span>
-          <span>转译发布：<strong>{publisher}</strong></span>
+          <span>转换作者：<strong>{publisher}</strong></span>
         </span>
       </div>
       <div className="practice-counts">
@@ -156,7 +156,7 @@ export default function TabPractice({song, version, onClose, dialogRef}) {
             {tab && <> · {piano ? MODE_LABEL[tab.mode] : `变调夹 ${tab.capo} 品`} · {tab.bars} 小节</>}
           </span>
           <span>
-            转译发布：{publisher}
+            转换作者：{publisher}
             <br/>
             版本：{archiveVersionTitle(song, version)}
           </span>

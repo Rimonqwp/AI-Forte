@@ -13,13 +13,16 @@ import { applyEdits, useTabEdits } from './tab-edits.js';
 import { useAccount } from './account-context.js';
 import { UserAvatar } from './UserAvatar.jsx';
 import { writeContent } from './content-api.js';
-import { loadCatalog } from './useCatalog.js';
 import { useCloudState, localDay } from './useCloudState.js';
 import { useMotionPresence } from './Motion.jsx';
 import { lockPageScroll, restoreOverlayFocus } from './overlay-lifecycle.js';
 import { AUDIO_ACCEPT, DEVICE_NAMES, MODEL_NAMES, isUpload, uploadAudio, videoCover, workbenchFile, workbenchRequest, youtubeId } from './workbench-api.js';
 import { familyVersions, versionInfo } from './workbench-versions.js';
 import { uploadCover } from './upload-cover.js';
+import { findVersion, groupStatus, publishedScore, reviewable, statusOf } from './score-versions.js';
+import { readPublications, useScoreVersions } from './useScoreVersions.js';
+import { GroupStatus, PublishedDialog, VersionList, VersionStatus } from './ScoreVersions.jsx';
+import { loadCatalog, useCatalog } from './useCatalog.js';
 import './workbench.css';
 import './workbench-home.css';
 import './transcribe-page.css';
@@ -287,7 +290,7 @@ function Progress({job, onCancel}) {
   useEffect(() => { if (!active) return undefined; const timer = setInterval(() => setNow(Date.now() / 1000), 1000); return () => clearInterval(timer); }, [active]);
   return <section className="wb-progress glass-panel wb-stage-enter" aria-labelledby="wb-progress-heading" aria-live="polite">
     <div className="wb-section-heading"><h2 id="wb-progress-heading"><CircleNotch size={24} className={active ? 'wb-spin' : ''}/>处理进度 <small>{STATE_LABEL[job.state]}{active && ` · 已用 ${minutes(now - started)}`}</small></h2>
-      {active && <button type="button" className="outline-button" onClick={onCancel}><X size={14}/>取消任务</button>}</div>
+      {active && onCancel && <button type="button" className="outline-button" onClick={onCancel}><X size={14}/>取消任务</button>}</div>
     <ol className="wb-steps">
       {job.steps.map((step, index) => {
         const title = step.id === 'embellish' && job.options?.arranger !== 'rules'
@@ -423,11 +426,12 @@ function PianoSummary({result, levels, level, busy, onRemake}) {
   </section>;
 }
 
-function PianoModes({modes, value, busy, error, onChange}) {
+function PianoModes({modes, value, busy, error, onChange, jobId, versions}) {
   return <div className="piano-modes" role="group" aria-label="选择钢琴谱">
     {modes.map(mode => <button type="button" key={mode.id} aria-pressed={mode.id === value} disabled={!mode.ready || !!busy} title={mode.reason || undefined}
       className={mode.id === value ? 'coral-button' : 'outline-button'} onClick={() => { if (mode.id !== value) onChange(mode.id); }}>
-      {mode.id === value ? <CheckCircle size={16}/> : busy === mode.id ? <CircleNotch size={16} className="wb-spin"/> : null}<strong>{mode.label}</strong></button>)}
+      {mode.id === value ? <CheckCircle size={16}/> : busy === mode.id ? <CircleNotch size={16} className="wb-spin"/> : null}<strong>{mode.label}</strong>
+      {mode.ready ? <GroupStatus group={groupStatus(versions.items, versions.published, {job_id: jobId, mode: mode.id})}/> : <VersionStatus status="missing"/>}</button>)}
     {modes.filter(mode => !mode.ready && mode.reason).map(mode => <p className="wb-note" key={mode.id}>{mode.reason}</p>)}
     {error && <p className="wb-error" role="alert">{error}</p>}
   </div>;
@@ -469,28 +473,33 @@ function Downloads({job, files, level = 'none'}) {
 
 // Publish-form fields shared by every run of the same song; the rest belong to one arrangement.
 const SONG_FIELDS = ['title', 'artist', 'lyricist', 'composer', 'language', 'style', 'tags'];
-const ARRANGEMENT_FIELDS = ['subtitle', 'description', 'level', 'reviewed'];
+const ARRANGEMENT_FIELDS = ['subtitle', 'description', 'level'];
 const DRAFT_FIELDS = [...SONG_FIELDS, ...ARRANGEMENT_FIELDS];
 const pick = (source, names) => Object.fromEntries(names.filter(name => source?.[name] !== undefined).map(name => [name, source[name]]));
-const SAVE_LABEL = {pending: '正在保存…', saving: '正在保存…', saved: '已自动保存', error: '保存失败'};
+const SAVE_LABEL = {pending: '正在保存…', saving: '正在保存…', saved: '已自动保存', error: '保存失败', login: '登录后可自动保存'};
 
-function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
+const SING_STYLES = {auto: '自动分段', arpeggio: '分解和弦', strum: '轻扫弦'};
+
+// The form belongs to one score: it is keyed by that score's identity, and publishes exactly what is on show.
+function PublishForm({result, versionId, versionLabel, singStyle, edited, waiting, drafts, onPublished, onSongMetaChange}) {
   const {video, tab, analysis, embellish, job} = result;
   const account = useAccount();
   const signedIn = !!account.user && !account.user.isAnonymous;
   const songRoot = job.comparison_parent || job.id;
   const pianoMode = isPiano(job) ? tab.mode : null;
   const pianoLevel = pianoMode && levelOf(tab);
-  const draftKey = 'job:' + job.id + (pianoMode ? ':' + pianoName(tab) : '');
+  const draftKey = 'version:' + (versionId || job.id + (pianoMode ? ':' + pianoName(tab) : ''));
   const pianoTitle = pianoMode && `钢琴谱（${MODE_LABEL[pianoMode]}${pianoLevel === 'none' ? '' : ' · ' + LEVEL_LABEL[pianoLevel]}）`;
-  // Each kind of piano score has its own description and difficulty; the saved draft may belong to the other one.
-  const savedArrangement = !pianoMode || job.arrangement_draft?.subtitle === pianoTitle ? job.arrangement_draft : null;
+  const defaultTitle = pianoTitle || (singStyle ? `${editionName(job)} 弹唱版（${SING_STYLES[singStyle]}）`
+    : `${editionName(job)} 指弹版（${embellish.status === 'none' ? '不' : embellish.status === 'model' ? MODEL_NAMES[embellish.model] || 'AI' : '规则'}加花）`);
+  // Each version has its own description and difficulty. A draft from before versions were told apart may belong to another one.
+  const savedArrangement = job.version_drafts?.[versionId] || (job.arrangement_draft?.subtitle === defaultTitle ? job.arrangement_draft : null);
   // Saved edits win over the recognition: the server copy first, then anything typed in this visit that is still on its way.
   const [form, setForm] = useState(() => ({
     title: video.suggestion?.title || video.title, artist: video.suggestion?.artist || '',
     lyricist: video.suggestion?.lyricist || '', composer: video.suggestion?.composer || '', language: '华语', style: '流行',
-    tags: pianoMode ? '官方 AI 乐谱, 钢琴, 流行' : '官方 AI 乐谱, 指弹, 流行', subtitle: pianoTitle || `${editionName(job)} 指弹版（${embellish.status === 'model' ? MODEL_NAMES[embellish.model] || 'AI' : '规则'}加花）`,
-    description: pianoMode === 'solo' ? '右手弹旋律与和音，左手弹低音和伴奏。' : pianoMode ? '还原录音里的钢琴，分左右手。' : '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。', level: tab.level, reviewed: false,
+    tags: pianoMode ? '官方 AI 乐谱, 钢琴, 流行' : '官方 AI 乐谱, 指弹, 流行', subtitle: defaultTitle,
+    description: pianoMode === 'solo' ? '右手弹旋律与和音，左手弹低音和伴奏。' : pianoMode ? '还原录音里的钢琴，分左右手。' : singStyle ? '按歌曲段落编配的弹唱伴奏，边弹边唱。' : '旋律保留原曲音高，加入低音、分解和弦与击勾滑泛音。', level: tab.level || 3,
     ...pick(job.song_draft, SONG_FIELDS), ...pick(savedArrangement, ARRANGEMENT_FIELDS),
     ...drafts.current.get('song:' + songRoot), ...drafts.current.get(draftKey),
   }));
@@ -498,6 +507,12 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
     onSongMetaChange?.({title: form.title, artist: form.artist});
   }, [form.title, form.artist, onSongMetaChange]);
   const [state, setState] = useState({busy: false, error: ''});
+  // The check is for the notes on show and the account looking at them, and is never kept: other notes or another person check anew.
+  const [checked, setChecked] = useState(null);
+  const uid = signedIn ? account.user.uid : null;
+  const reviewed = !!checked && checked.tab === tab && checked.uid === uid;
+  const touched = useRef(new Set());
+  const sending = useRef(false);
   const [saveState, setSaveState] = useState('idle');
   const mounted = useRef(true);
   const initialForm = useRef(form);
@@ -509,12 +524,30 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
     if (!leaving) setSaveState('saving');
     try {
       await workbenchRequest(`/jobs/${job.id}/draft`, {method: 'PUT', keepalive: leaving, body: JSON.stringify({
-        ...pick(draft, DRAFT_FIELDS), level: Number(draft.level) || 3, reviewed: !!draft.reviewed,
+        ...pick(draft, DRAFT_FIELDS), level: Number(draft.level) || 3, ...(versionId && {version_id: versionId}),
       })});
       if (mounted.current && !unsaved.current) setSaveState('saved');
-    } catch {
-      if (mounted.current) { unsaved.current = true; setSaveState('error'); }
+    } catch (error) {
+      if (mounted.current) { unsaved.current = true; setSaveState(error.status === 401 ? 'login' : 'error'); }
     }
+  }, [job.id, versionId]);
+  // Blank song facts are looked up once. Whatever is there by the time the answer comes, or was typed and cleared, stays.
+  useEffect(() => {
+    const suggestion = video.suggestion || {};
+    if (suggestion.title?.trim() && suggestion.artist?.trim()) return undefined;
+    const controller = new AbortController();
+    workbenchRequest(`/jobs/${encodeURIComponent(job.id)}/metadata`, {signal: controller.signal}).then(({fields}) => {
+      if (controller.signal.aborted) return;
+      setForm(previous => {
+        const filled = Object.fromEntries(Object.entries(fields || {}).filter(([name, value]) => ['title', 'artist'].includes(name) && value
+          && !touched.current.has(name) && (!previous[name].trim() || (name === 'title' && previous.title === video.title))));
+        if (!Object.keys(filled).length) return previous;
+        const next = {...previous, ...filled};
+        if (previous === initialForm.current) initialForm.current = next;
+        return next;
+      });
+    }).catch(() => { /* Reviewing and publishing go on without it. */ });
+    return () => controller.abort();
   }, [job.id]);
   // Every edit is kept right away for this visit (switching the melody source or model reopens it) and saved shortly after.
   useEffect(() => {
@@ -533,13 +566,21 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
   }, [persist]);
   const reviewBox = useRef(null);
   const change = (name, value) => {
+    touched.current.add(name);
     setForm(previous => ({...previous, [name]: value}));
-    if (name === 'reviewed' && value) setState(current => ({...current, error: ''}));
+  };
+  const check = value => {
+    setChecked(value ? {tab, uid} : null);
+    if (value) setState(current => ({...current, error: ''}));
   };
   const submit = async event => {
     event.preventDefault();
     if (!signedIn) { account.openLogin(); return; }
+    // A second click lands before the button is drawn disabled.
+    if (sending.current || waiting) return;
+    sending.current = true;
     setState({busy: true, error: ''});
+    let published;
     try {
       const parsedTags = form.tags.split(/[,，、\s]+/).map(tag => tag.trim()).filter(Boolean);
       const body = {
@@ -551,21 +592,25 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
           : {video_id: video.video_id, video_title: video.title, channel: video.channel, channel_url: video.channel_url,
             duration: Math.round(video.duration), upload_date: video.upload_date, thumbnail: video.thumbnail},
         arrangement: {subtitle: form.subtitle.trim().slice(0, 60), description: form.description, level: Number(form.level), key: analysis.key.name},
-        score: tab,
+        score: publishedScore(tab),
+        ...(versionId && {version: {id: versionId, label: (versionLabel || form.subtitle).slice(0, 120), edited: !!edited}}),
         models: {transcription: pianoMode ? 'muscriptor-large + transkun-2.0.1' : job.options?.transcriber || 'muscriptor-large', arrangement: pianoMode ? (pianoLevel !== 'none' && result.levels?.status === 'model' ? result.levels.model : 'rules') : embellish.status === 'model' ? embellish.model : 'rules'},
         ...(isUpload(video) && {cover: await uploadCover(video, form.title, form.artist)}),
       };
-      const published = await writeContent('/workbench/publish', 'POST', body);
+      published = await writeContent('/workbench/publish', 'POST', body);
       await workbenchRequest(`/jobs/${job.id}/published`, {method: 'POST', body: JSON.stringify({song_id: published.song_id, arrangement_id: published.arrangement_id, ...(pianoMode && {piano_mode: pianoMode, piano_level: pianoLevel})})}).catch(() => {});
-      await loadCatalog();
-      onPublished(published);
     } catch (error) {
+      sending.current = false;
       setState({busy: false, error: error.status === 401 || error.status === 403 ? '请先登录正式账号再发布。'
         : error.status === 404 ? '曲库服务暂时不能接收发布，修改已自动保存，请稍后再试。'
         : error.status === 422 ? '曲库服务没有接受这份谱面，修改已自动保存，请稍后再试。' : error.message});
       return;
     }
+    // Written: whatever happens from here on, this score is public.
+    sending.current = false;
     setState({busy: false, error: ''});
+    void loadCatalog();
+    onPublished(published, versionLabel || form.subtitle);
   };
   const authorName = signedIn ? (() => {
     const username = account.user.displayName || account.user.providerData?.find(item => item.displayName)?.displayName || account.user.email?.split('@')[0] || '我的账号';
@@ -575,7 +620,7 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
   const missing = SONG_FACTS.find(({name, required}) => required && !String(form[name]).trim());
   const submitChecked = event => {
     if (missing) { event.preventDefault(); setState({busy: false, error: `请先填写${missing.label}。`}); setEditing(missing.name); return; }
-    if (!form.reviewed) {
+    if (!reviewed) {
       event.preventDefault();
       setState({busy: false, error: '请先试听并检查谱面，再勾选“我已试听并检查过谱面”。'});
       reviewBox.current?.focus();
@@ -588,8 +633,9 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
     return <button type="button" key={name} className={`wb-fact-chip${value ? '' : ' is-empty'}`} onClick={() => setEditing(name)} aria-label={`修改${label}`} title={`修改${label}`}>
       <small>{label}</small>{value || '未填写'}</button>;
   };
-  const needsReview = !form.reviewed && state.error.startsWith('请先试听');
+  const needsReview = !reviewed && state.error.startsWith('请先试听');
   return <form className="wb-song-publish wb-stage-enter" onSubmit={submitChecked} noValidate aria-label="识别结果与发布">
+    <p className="wb-pub-version"><span>当前版本</span><strong>{versionLabel || form.subtitle}</strong>{waiting ? <small role="status">{waiting}</small> : null}</p>
     <div className="wb-recog">
       <MusicNotes size={18} weight="duotone" aria-hidden="true"/><span className="wb-recog-label">识别为</span>
       <button type="button" className="wb-recog-title" onClick={() => setEditing('title')} title="修改歌名">《{form.title.trim() || '未填写歌名'}》</button>
@@ -603,12 +649,12 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
     </div>
     {state.error && <p className="wb-error" role="alert"><Warning size={16}/>{state.error}</p>}
     <div className="wb-song-publish-bar">
-      <label className={`wb-pub-check${form.reviewed ? ' is-checked' : ''}${needsReview ? ' is-required' : ''}`}><input ref={reviewBox} type="checkbox" checked={form.reviewed} onChange={event => change('reviewed', event.target.checked)}/>我已试听并检查过谱面</label>
+      <label className={`wb-pub-check${reviewed ? ' is-checked' : ''}${needsReview ? ' is-required' : ''}`}><input ref={reviewBox} type="checkbox" checked={reviewed} disabled={!!waiting} onChange={event => check(event.target.checked)}/>我已试听并检查过谱面</label>
       <span className="wb-pub-author" title={signedIn ? authorName : undefined}>
         {signedIn ? <UserAvatar className="wb-author-avatar" user={account.user} assets={assets} alt=""/> : <UserCircle size={16}/>}
-        {signedIn ? `编配：${authorName}` : '登录后以你的账号署名'}</span>
+        {signedIn ? `转换作者：${authorName}` : '登录后以你的账号署名为转换作者'}</span>
       {saveState !== 'idle' && <SaveStatus state={saveState} onRetry={() => persist(latestForm.current)}/>}
-      <button type="submit" className={`coral-button wb-pub-submit${form.reviewed ? '' : ' is-waiting'}`} disabled={state.busy}>{state.busy ? <CircleNotch size={17} className="wb-spin"/> : <CloudArrowUp size={17}/>}{signedIn ? '发布到曲库' : '登录后发布'}</button>
+      <button type="submit" className={`coral-button wb-pub-submit${reviewed ? '' : ' is-waiting'}`} disabled={state.busy || !!waiting}>{state.busy ? <CircleNotch size={17} className="wb-spin"/> : <CloudArrowUp size={17}/>}{signedIn ? '发布到曲库' : '登录后发布'}</button>
     </div>
     <SongEditDialog open={!!editing} focus={editing} form={form} authorName={signedIn ? authorName : ''} onChange={change}
       saveState={saveState} onRetry={() => persist(latestForm.current)} onClose={() => { setEditing(null); setState(current => ({...current, error: ''})); }}/>
@@ -617,7 +663,7 @@ function PublishForm({result, drafts, onPublished, onSongMetaChange}) {
 
 function SaveStatus({state, onRetry}) {
   return <span className={`wb-save-status is-${state}`} role="status" aria-live="polite">
-    {state === 'error' ? <Warning size={14}/> : state === 'saved' ? <CheckCircle size={14} weight="fill"/> : <CircleNotch size={14} className="wb-spin"/>}
+    {['error', 'login'].includes(state) ? <Warning size={14}/> : state === 'saved' ? <CheckCircle size={14} weight="fill"/> : <CircleNotch size={14} className="wb-spin"/>}
     {SAVE_LABEL[state]}
     {state === 'error' && <button type="button" onClick={onRetry}>重试</button>}
   </span>;
@@ -679,7 +725,7 @@ function SongEditDialog({open, focus, form, authorName, onChange, saveState, onR
             <div className="wb-edit-level" role="radiogroup" aria-label="难度">{[1, 2, 3, 4, 5].map(level =>
               <button type="button" key={level} role="radio" aria-checked={Number(form.level) === level} aria-label={`${level} 星`} onClick={() => onChange('level', level)}>
                 <Star size={20} weight={level <= form.level ? 'fill' : 'regular'}/></button>)}<small>{form.level} 星</small></div></div>
-          <div className="wb-edit-field"><span>编配作者</span><p className="wb-edit-author">{authorName || '登录后自动使用你的账号名'}</p></div>
+          <div className="wb-edit-field"><span>转换作者</span><p className="wb-edit-author">{authorName || '登录后自动使用你的账号名'}</p></div>
         </div>
       </div>
       <footer className="wb-edit-foot">
@@ -711,7 +757,9 @@ function VersionSwitcher({job, jobs, onOpen}) {
   </section>;
 }
 
-function ModelComparison({group, current, onSelect, busy, error, embellishment}) {
+function ModelComparison({group, current, onSelect, busy, error, embellishment, versions}) {
+  const mark = run => run.id && run.state === 'done' ? <GroupStatus group={groupStatus(versions.items, versions.published, {job_id: run.id})}/>
+    : <VersionStatus status={{missing: 'missing', queued: 'active', running: 'active', failed: 'failed'}[run.state]}/>;
   if (!group && !embellishment) return null;
   const inputs = group?.dettato_inputs || [];
   const showInputs = inputs.some(input => input.id === current);
@@ -723,7 +771,7 @@ function ModelComparison({group, current, onSelect, busy, error, embellishment})
         const label = run.state === 'missing' ? '生成此谱' : restart ? '重试' : run.state === 'done' ? '' : STATE_LABEL[run.state];
         return <button type="button" key={run.model} aria-pressed={selected} disabled={busy}
           className={selected ? 'coral-button' : 'outline-button'} onClick={() => { if (!selected || restart) onSelect(run); }}>
-          {selected && <CheckCircle size={16}/>}<strong>{MODEL_NAMES[run.model]}</strong>{label && <small>{label}</small>}
+          {selected && <CheckCircle size={16}/>}<strong>{MODEL_NAMES[run.model]}</strong>{label && <small>{label}</small>}{mark(run)}
         </button>;
       })}
     </div>}
@@ -736,7 +784,7 @@ function ModelComparison({group, current, onSelect, busy, error, embellishment})
             const retry = ['failed', 'cancelled'].includes(input.state);
             const status = retry ? '重试' : input.state === 'missing' ? '生成' : input.state === 'done' ? '' : STATE_LABEL[input.state];
             return <button type="button" key={input.mode} aria-pressed={selected} className={selected ? 'active' : ''} disabled={busy}
-              onClick={() => { if (!selected || retry) onSelect(input); }}>{DETTATO_INPUTS[input.mode]}{status && ` · ${status}`}</button>;
+              onClick={() => { if (!selected || retry) onSelect(input); }}>{DETTATO_INPUTS[input.mode]}{status && ` · ${status}`}{mark(input)}</button>;
           })}
         </div>
       </div>}
@@ -749,6 +797,8 @@ function ModelComparison({group, current, onSelect, busy, error, embellishment})
             return {value: option.id, disabled: !option.ready && !option.key,
               status: option.ready ? 'ready' : option.key ? 'pending' : 'unavailable',
               title: option.ready ? '已生成' : option.key ? '未生成' : '缺少密钥',
+              mark: <VersionStatus status={option.ready ? statusOf(findVersion(versions.items, {job_id: current, variant: option.id, style: null}), versions.published)
+                : embellishment.busy?.id === option.id ? 'active' : 'missing'}/>,
               label: option.ready || option.key ? name : `${name}（缺少密钥）`};
           })}/>
         {embellishment.busy && <span className="tab-embellish-note" role="status">
@@ -764,6 +814,12 @@ const isActiveJob = job => job.state === 'running' || job.state === 'queued';
 
 const RECENT_PAGE = 6;
 function RecentJobs({jobs, current, currentSourceJob, onOpen}) {
+  // What is public comes from the catalogue, never from what this page remembers of a publish.
+  const {songs, versions} = useCatalog();
+  const inCatalog = video => {
+    const id = video?.upload_id || video?.video_id, song = id && songs.find(item => item.source?.video_id === id);
+    return song ? versions.filter(item => item.song_id === song.id).length : 0;
+  };
   const list = useRef(null);
   // On desktop the panel matches the main column's height, so each page holds exactly the rows that fit:
   // no half-hidden entries and no empty gap above the pager. Row padding flexes between 2px and 8px, so a
@@ -815,7 +871,7 @@ function RecentJobs({jobs, current, currentSourceJob, onOpen}) {
         <span className="wb-recent-body">
           <strong>{job.video.suggestion?.title || job.video.title}</strong>
           <small>{mode}</small>
-          <small>{time}{job.published ? ' · 已发布' : ''}</small>
+          <small>{time}{inCatalog(job.video) ? ` · 曲库已发布 ${inCatalog(job.video)} 版` : ''}</small>
         </span>
       </button></li>;
     })}</ul>
@@ -863,7 +919,12 @@ export default function Workbench({hash, onUnavailable}) {
   const [jobId, setJobId] = useState(query.get('job') || null);
   const [job, setJob] = useState(null);
   const [result, setResult] = useState(null);
-  const [published, setPublished] = useState(null);
+  const [invite, setInvite] = useState(null);
+  const [existing, setExisting] = useState(null);
+  const [again, setAgain] = useState(false);
+  const [sheet, setSheet] = useState(null);
+  const [target, setTarget] = useState(null);
+  const [sheetKey, setSheetKey] = useState(0);
   const [recent, setRecent] = useState([]);
   const [variant, setVariant] = useState({job: null, id: 'final', data: null, busy: null, error: ''});
   const resultJob = useRef(null);
@@ -998,7 +1059,7 @@ export default function Workbench({hash, onUnavailable}) {
   const resetForSource = () => {
     activeId.current = null; listening.current = {}; readyScores.current.clear();
     setGroup(null); setCompareError(''); setCompareBusy(false);
-    setVideo(null); setJob(null); setJobId(null); setResult(null); setPublished(null);
+    setVideo(null); setJob(null); setJobId(null); setResult(null); setExisting(null); setAgain(false); setInvite(null); setTarget(null);
   };
   const upload = async file => {
     if (!file || uploading) return;
@@ -1042,11 +1103,12 @@ export default function Workbench({hash, onUnavailable}) {
       const created = await workbenchRequest('/jobs', {method: 'POST', body: JSON.stringify({
         ...(isUpload(video) ? {upload_id: video.upload_id} : {url: video.url}), instrument,
         ...(instrument === 'piano' ? {piano_mode: pianoMode, arranger, device: 'gcp'} : {transcriber, dettato_input: dettatoInput, arranger, device}),
-        relay_key: relayKey || null,
+        relay_key: relayKey || null, again,
         owner_uid: signedIn ? account.user.uid : null,
         owner_name: ownerName || null,
       })});
       setRelayKey('');
+      if (created.reused) window.dispatchEvent(new CustomEvent('classroom:toast', {detail: {message: '这首歌已有相同的转换，已为你打开。', tone: 'info'}}));
       activeId.current = created.id;
       setJob(created); setJobId(created.id); setHashQuietly('job=' + created.id); refreshRecent();
     } catch (error) { setVideoState({busy: false, error: error.message}); }
@@ -1065,13 +1127,12 @@ export default function Workbench({hash, onUnavailable}) {
         // A song kept on screen while switching gives way once the new run turns out not to be finished.
         if (current.state !== 'done') { keepScroll.current = null; setResult(previous => previous && previous.job.id !== jobId ? null : previous); }
         if (keepScroll.current === null) setVideo(current.video);
-        if (current.published) setPublished(current.published);
         if (current.state === 'done') {
           const cached = readyScores.current.get(jobId);
           const data = cached && cached.job.finished_at === current.finished_at ? cached
             : await workbenchRequest(`/jobs/${jobId}/result`);
           if (!stopped && activeId.current === jobId) {
-            readyScores.current.set(jobId, data); setResult(data); setVideo(data.video); setPublished(current.published || null); refreshRecent();
+            readyScores.current.set(jobId, data); setResult(data); setVideo(data.video); refreshRecent();
           }
           return;
         }
@@ -1180,9 +1241,35 @@ export default function Workbench({hash, onUnavailable}) {
     }
   };
 
-  const [pianoPublished, setPianoPublished] = useState({});
-  const shownPublished = piano ? pianoPublished[`${result.job.id}/${pianoName(shown.tab)}`] || result.job.piano_published?.[pianoName(shown.tab)] : published;
   const pianoLevels = piano ? result.piano_modes.find(mode => mode.id === shown.tab.mode)?.levels : null;
+
+  // The score on show: an accompaniment edition when that is what is played, else the tab with its hand corrections.
+  const uid = account.user && !account.user.isAnonymous ? account.user.uid : null;
+  const versions = useScoreVersions(result?.job.id || jobId, uid, [job?.state, group && [...group.models, ...(group.dettato_inputs || [])].map(run => run.state).join(),
+    result?.embellishments?.filter(item => item.ready).length, result?.piano_modes?.map(mode => mode.levels?.items.filter(item => item.ready).length).join(), picked?.data?.version_id].join('|'));
+  const resultId = result?.job.id;
+  const onEdition = useCallback(edition => setSheet({job: resultId, edition}), [resultId]);
+  const edition = !piano && sheet?.job === resultId ? sheet?.edition : null;
+  const shownId = edition ? edition.tab?.version_id : picked?.data ? picked.data.version_id : result?.version_id;
+  const publishTab = edition ? edition.tab : editedTab;
+  const place = result && (piano ? {job_id: resultId, mode: shown.tab.mode, level: levelOf(shown.tab)}
+    : edition ? {job_id: resultId, variant: 'final', style: edition.style} : {job_id: resultId, variant: picked?.data ? picked.id : 'final', style: null});
+  const shownVersion = versions.items?.find(item => item.version_id && item.version_id === shownId) || (place && findVersion(versions.items, place));
+  const publication = shownId ? versions.published?.get(shownId) : null;
+  const waiting = reviewable(versions.items, versions.published, shownId);
+  const editsLoading = !piano && !edition && ['idle', 'loading'].includes(tabEdits.status);
+  const styleMarks = !piano && result ? Object.fromEntries(Object.keys(SING_STYLES).map(style => [style,
+    <VersionStatus key={style} status={statusOf(findVersion(versions.items, {job_id: resultId, variant: 'final', style}), versions.published)}/>])) : undefined;
+  const onPublished = async (record, label) => {
+    const toast = message => window.dispatchEvent(new CustomEvent('classroom:toast', {detail: {message, tone: 'success'}}));
+    const title = record.duplicate && !record.owned ? `「${label}」已由 ${record.publisherName} 发布` : `已发布「${label}」`;
+    refreshRecent();
+    const at = activeId.current;
+    const fresh = await versions.refresh();
+    const others = fresh ? reviewable(fresh.items, fresh.published, record.version_id) : [];
+    if (others.length && activeId.current === at) setInvite({title, items: others});
+    else toast(title);
+  };
 
   // The previous song or version stays on screen while the one just opened loads.
   const switching = !!result && result.job.id !== jobId;
@@ -1210,12 +1297,38 @@ export default function Workbench({hash, onUnavailable}) {
     keepScroll.current = holding ? window.scrollY : null;
     // While held, the current song stays on screen (dimmed) until the other one arrives, so the page never collapses.
     if (!(holding && !cached)) {
-      setVideo(cached?.video || null); setResult(cached || null); setPublished(cached?.job.published || null);
+      setVideo(cached?.video || null); setResult(cached || null);
       setJob(cached?.job || null);
     }
     setJobId(id);
     setHashQuietly('job=' + id + (listening.current.bar ? '&bar=' + (listening.current.bar + 1) : ''));
   };
+  // Opens one score of the song: its job first if it belongs to another one, then the version itself.
+  const openVersion = next => {
+    setTarget(next);
+    if (next.job_id !== activeId.current) openJob(next.job_id);
+  };
+  useEffect(() => {
+    if (!target || !result || result.job.id !== target.job_id || activeId.current !== target.job_id) return;
+    setTarget(null);
+    if (target.mode) void choosePiano(target.mode, target.level || 'none');
+    else {
+      listening.current = {...listening.current, source: target.style ? 'accompaniment' : 'tab', style: target.style || 'auto'};
+      setSheetKey(value => value + 1);
+      void chooseEmbellishment(target.style ? 'final' : target.variant || 'final');
+    }
+    scoreRef.current?.scrollIntoView({block: 'start'});
+  }, [target, result]);
+  // A link that already has a conversion or public scores says so beside the settings.
+  useEffect(() => {
+    if (!video || isUpload(video) || jobId) { setExisting(null); return undefined; }
+    const controller = new AbortController();
+    Promise.allSettled([workbenchRequest('/source?url=' + encodeURIComponent(video.url), {signal: controller.signal}),
+      readPublications('youtube', video.video_id, {signal: controller.signal})]).then(([source, catalog]) => {
+      if (!controller.signal.aborted) setExisting({job: source.value?.done || source.value?.active || null, done: !!source.value?.done, song: catalog.value?.song || null, versions: catalog.value?.versions?.length || 0});
+    });
+    return () => controller.abort();
+  }, [videoKey, jobId]);
   useEffect(() => {
     const requested = params(hash).get('job');
     if (requested && requested !== activeId.current) openJob(requested);
@@ -1247,7 +1360,7 @@ export default function Workbench({hash, onUnavailable}) {
   const embellishment = result?.embellishments?.length > 1
     ? {options: result.embellishments, value: picked?.id || 'final', busy: picked?.busy, error: picked?.error, onChange: chooseEmbellishment}
     : null;
-  const comparison = <ModelComparison group={group} current={jobId} onSelect={selectModel} busy={compareBusy} error={compareError} embellishment={embellishment}/>;
+  const comparison = <ModelComparison group={group} current={jobId} onSelect={selectModel} busy={compareBusy} error={compareError} embellishment={embellishment} versions={versions}/>;
   const cancel = () => workbenchRequest(`/jobs/${jobId}/cancel`, {method: 'POST'}).catch(error => setVideoState({busy: false, error: error.message}));
   const home = () => { window.location.hash = ''; };
   const search = text => { window.location.hash = 'scores?q=' + encodeURIComponent((text || '').trim()); };
@@ -1330,14 +1443,24 @@ export default function Workbench({hash, onUnavailable}) {
         {videoState.error && <p className="wb-error wb-banner" role="alert"><Warning size={18}/>{videoState.error}</p>}
         <div className={`wb-columns${hasSide ? '' : ' is-centered'}`}>
           <div className={`wb-main${switching ? ' is-switching' : ''}`} aria-busy={switching || undefined}>
-            {video && <VideoCard video={video} cardRef={videoCardRef}>{result ? (shownPublished
-              ? <div key={`published-${result.job.id}-${piano ? pianoName(shown.tab) : ''}`} className="wb-song-published wb-stage-enter" role="status"><CheckCircle size={26} weight="fill"/>
-                <div><strong>已发布到曲库</strong><p>封面、歌名和作者信息已写入数据库，曲库搜索和歌曲页面会显示这份{piano ? '钢琴谱' : '六线谱'}。</p></div>
-                <button type="button" className="coral-button" onClick={() => window.dispatchEvent(new CustomEvent('classroom:open-song', { detail: { id: shownPublished.song_id } }))}>查看曲谱</button></div>
-              : <PublishForm key={`${result.job.id}-${piano ? pianoName(shown.tab) : ''}`} result={{...result, tab: editedTab, levels: pianoLevels}} drafts={publishDrafts} onPublished={value => { setPublished(value); if (piano) setPianoPublished(current => ({...current, [`${result.job.id}/${pianoName(shown.tab)}`]: value})); refreshRecent(); }} onSongMetaChange={setSongMeta}/>) : null}</VideoCard>}
+            {video && <VideoCard video={video} cardRef={videoCardRef}>{result ? (publication
+              ? <div key={`published-${shownId}`} className="wb-song-published wb-stage-enter" role="status"><CheckCircle size={26} weight="fill"/>
+                <div><strong>已发布「{shownVersion?.label || publication.subtitle}」</strong><p>转换作者：{publication.publisherName || publication.author}。{waiting.length > 0 && `这首歌还有 ${waiting.length} 个版本等待审核。`}</p></div>
+                {waiting.length > 0 && <button type="button" className="outline-button" onClick={() => setInvite({title: `已发布「${shownVersion?.label || publication.subtitle}」`, items: waiting})}>审核其他版本</button>}
+                <button type="button" className="coral-button" onClick={() => window.dispatchEvent(new CustomEvent('classroom:open-song', { detail: { id: publication.song_id } }))}>查看曲谱</button></div>
+              : publishTab ? <PublishForm key={`${resultId}-${shownId || (piano ? pianoName(shown.tab) : picked?.id || 'final')}`} result={{...result, ...(edition ? {} : {embellish: shown.embellish}), tab: publishTab, levels: pianoLevels}}
+                versionId={shownId} versionLabel={shownVersion?.label} singStyle={edition?.style} edited={!!publishTab.edited} drafts={publishDrafts} onPublished={onPublished} onSongMetaChange={setSongMeta}
+                waiting={switching || picked?.busy ? '正在打开所选版本…' : editsLoading ? '正在载入你对这份谱的修改…' : ''}/>
+              : <p className="wb-note" role="status">正在准备弹唱伴奏谱面…</p>) : null}</VideoCard>}
+            {video && !jobId && existing && (existing.job || existing.versions > 0) && <section className="wb-existing glass-panel" aria-label="已有的谱面">
+              <p>{existing.versions > 0 && `这首歌在曲库已发布 ${existing.versions} 个版本。`}{existing.job && (existing.done ? '已有完成的转换，可以直接试听、审核和发布。' : '已有转换正在进行，可以直接查看进度。')}</p>
+              {existing.versions > 0 && <button type="button" className="outline-button" onClick={() => window.dispatchEvent(new CustomEvent('classroom:open-song', {detail: {id: existing.song.id}}))}>查看曲库版本</button>}
+              {existing.job && <button type="button" className="coral-button" onClick={() => openJob(existing.job)}>{existing.done ? '打开已有谱面' : '查看进度'}</button>}
+              {existing.job && <label><input type="checkbox" checked={again} onChange={event => setAgain(event.target.checked)}/>仍要重新转换一份</label>}
+            </section>}
             {video && !jobId && <OptionsCard health={health} instrument={instrument} setInstrument={setInstrument} pianoMode={pianoMode} setPianoMode={setPianoMode} device={device} setDevice={pickDevice} transcriber={transcriber} setTranscriber={setTranscriber} dettatoInput={dettatoInput} setDettatoInput={setDettatoInput} arranger={arranger} setArranger={pickArranger}
               relayKey={relayKey} setRelayKey={setRelayKey} onStart={start} starting={starting} disabled={!video.allowed || !!offline}/>}
-            {!result && job && <Progress job={job} onCancel={cancel}/>}
+            {!result && job && <Progress job={job} onCancel={!job.owner_uid || job.owner_uid === uid ? cancel : null}/>}
             {result && (piano ? <PianoSummary result={{...result, ...shown}} levels={pianoLevels} level={levelOf(shown.tab)} busy={!!picked?.busy} onRemake={() => makeLevels(shown.tab.mode, levelOf(shown.tab))}/> : <Summary key={`summary-${result.job.id}`} result={{...result, ...shown, tab: editedTab}}/>)}
             {job && !running && job.state !== 'done' && video && <button type="button" className="outline-button wb-retry" onClick={() => { activeId.current = null; listening.current = {}; readyScores.current.clear(); setGroup(null); setJob(null); setJobId(null); setHashQuietly(isUpload(video) ? 'upload=' + video.upload_id : 'url=' + encodeURIComponent(video.url)); }}>重新设置并开始</button>}
             {!video && !jobId && !videoState.busy && <section className="wb-start-panel glass-panel" aria-labelledby="wb-start-title">
@@ -1357,11 +1480,12 @@ export default function Workbench({hash, onUnavailable}) {
           <aside className="wb-side"><RecentJobs jobs={[...recent].filter(item => !item.dettato_source_job).sort((a, b) => Number(isActiveJob(b)) - Number(isActiveJob(a)))} current={jobId} currentSourceJob={job?.dettato_source_job} onOpen={id => openJob(id, false, true)}/></aside>
         </div>
         {!result && group && <section className="wb-tab glass-panel"><h2><Guitar size={24}/>吉他谱对比</h2>{comparison}</section>}
+        {!result && job && <VersionList versions={versions} shownId={null} onOpen={openVersion}/>}
         {!result && <VersionSwitcher job={job} jobs={recent} onOpen={id => openJob(id, false, true)}/>}
         {result && <div className={`wb-result${switching ? ' is-switching' : ''}`} aria-busy={switching || undefined}>
-          <section ref={scoreRef} className="wb-tab glass-panel" aria-labelledby="wb-tab-heading">
+          <section ref={scoreRef} tabIndex={-1} className="wb-tab glass-panel" aria-labelledby="wb-tab-heading">
             <h2 id="wb-tab-heading">{piano ? <PianoKeys size={24}/> : <Guitar size={24}/>}{piano ? '双手钢琴谱' : '吉他谱对比'} <small>点击小节跳播，按住拖动可选段试听</small></h2>
-            {piano ? <PianoModes modes={result.piano_modes} value={shown.tab.mode} busy={picked?.busy} error={picked?.error} onChange={mode => choosePiano(mode, levelOf(shown.tab))}/> : comparison}
+            {piano ? <PianoModes modes={result.piano_modes} jobId={resultId} versions={versions} value={shown.tab.mode} busy={picked?.busy} error={picked?.error} onChange={mode => choosePiano(mode, levelOf(shown.tab))}/> : comparison}
             {result.analysis.dettato_vocal_pass && <p className="wb-comparison-note">
               {result.analysis.dettato_vocal_pass.lead_notes ? `人声主旋律 ${result.analysis.dettato_vocal_pass.lead_notes} 个音，含原曲混音核实补回的 ${result.analysis.dettato_vocal_pass.added_from_mix} 个音。` : '这段录音没有检测到可靠的主唱音符，谱面沿用原曲的器乐旋律。'}
             </p>}
@@ -1370,19 +1494,22 @@ export default function Workbench({hash, onUnavailable}) {
               {result.analysis.harmony_refined?.used_audio_chroma ? `；伴奏音频融合和弦${result.analysis.harmony_refined.non_diatonic_chords?.length ? `（含借用/转调：${result.analysis.harmony_refined.non_diatonic_chords.slice(0, 6).join(' / ')}）` : ''}` : ''}。
             </p>}
             {result.analysis.model_review?.reference_edit_count > 0 && <p className="wb-comparison-note">{transcriberName(result.job)} {versionInfo(result.job)?.name} 包含 {result.analysis.model_review.reference_edit_count} 处人工参考修正。</p>}
-            {piano ? <PianoSheet key={`${result.job.id}-${shown.tab.mode}`} score={shown.tab} levels={pianoLevels && {items: pianoLevels.items, value: levelOf(shown.tab), busy: picked?.level}}
+            {piano ? <PianoSheet key={`${result.job.id}-${shown.tab.mode}`} score={shown.tab} levels={pianoLevels && {items: pianoLevels.items.map(item => ({...item, mark: <VersionStatus status={picked?.level === item.id && !item.ready ? 'active'
+                : item.ready ? statusOf(findVersion(versions.items, {job_id: resultId, mode: shown.tab.mode, level: item.id}), versions.published) : 'missing'}/>})), value: levelOf(shown.tab), busy: picked?.level}}
               onLevelChange={level => { if (level !== levelOf(shown.tab)) choosePiano(shown.tab.mode, level, true); }} visibleRows={3} title={result.video.suggestion?.title} artist={result.video.suggestion?.artist}
               audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} initialListening={listening.current} onListeningChange={rememberListening}/>
-            : <TabSheet key={result.job.id} jobId={result.job.id} tab={editedTab} marks={marks} editor={tabEdits} visibleRows={4}
+            : <TabSheet key={`${result.job.id}-${sheetKey}`} onEdition={onEdition} styleMarks={styleMarks} jobId={result.job.id} tab={editedTab} marks={marks} editor={tabEdits} visibleRows={4}
               audioUrl={result.files.audio ? workbenchFile(result.job.id, 'audio') : null} title={result.video.suggestion?.title}
               initialListening={listening.current} onListeningChange={rememberListening}/>}
           </section>
+          <VersionList versions={versions} shownId={shownId} onOpen={openVersion}/>
           <VersionSwitcher job={job} jobs={result.versions || recent} onOpen={id => openJob(id, false, true)}/>
           <Downloads job={result.job} level={piano ? levelOf(shown.tab) : 'none'} files={piano ? {...result.files, ...picked?.data?.files} : result.files}/>
         </div>}
       </div>
     </main>
     <ClassroomFooter onOpen={openFromHeader} onScores={() => search('')} onCommunity={community}/>
-    <SongIsland visible={videoOutOfView} video={video} songMeta={songMeta} job={job} published={published} onJumpTop={jumpToVideo}/>
+    <SongIsland visible={videoOutOfView} video={video} songMeta={songMeta} job={job} published={publication} onJumpTop={jumpToVideo}/>
+    <PublishedDialog invite={invite} onOpen={openVersion} onClose={() => setInvite(null)} fallback={scoreRef}/>
   </>;
 }

@@ -467,7 +467,7 @@ export function PianoSheet({score, audioUrl, title, artist, initialListening = {
       <CustomSelect label="试听速度" className="tab-rate" value={String(rate)} onChange={value => setRate(Number(value))}
         options={[.5, .75, 1].map(value => ({value: String(value), label: `速度 ${Math.round(value * 100)}%`}))}/>
       {levels && <CustomSelect label="难易度" className="piano-level" value={levels.value} onChange={onLevelChange} disabled={!!levels.busy}
-        options={levels.items.map(({id, label, ready}) => ({value: id, label: levels.busy === id ? (ready ? '正在打开…' : '正在生成…') : `难易度 ${label}`}))}/>}
+        options={levels.items.map(({id, label, ready, mark}) => ({value: id, mark, label: levels.busy === id ? (ready ? '正在打开…' : '正在生成…') : `难易度 ${label}`}))}/>}
       {audioUrl && <div className="tab-source" role="radiogroup" aria-label="试听内容">
         {[['tab', '谱面', PianoKeys], ['original', '原曲', Waveform], ['both', '对照', SpeakerHigh]].map(([value, label, Icon]) =>
           <button type="button" key={value} role="radio" aria-checked={source === value} className={source === value ? 'active' : ''} onClick={() => setSource(value)}><Icon size={14}/>{label}</button>)}

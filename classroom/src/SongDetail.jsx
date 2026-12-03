@@ -61,8 +61,8 @@ function SupportedInstruments({versions}) {
 }
 
 const OFFICIAL_AI_TAG = '官方 AI 乐谱';
-const AI_PUBLISHER_TAG = '转译发布者';
-const AI_PUBLISHER_DESCRIPTION = '由该用户提交音源、发起 AI 转谱并审核发布';
+const AI_PUBLISHER_TAG = '转换作者';
+const AI_PUBLISHER_DESCRIPTION = '由该用户试听、审核并首次发布这一版';
 const versionBadgeStyles = {
   '官方 AI 乐谱': {tone:'teal', Icon:Sparkle},
   '官方推荐': {tone:'sage', Icon:CheckSquare},

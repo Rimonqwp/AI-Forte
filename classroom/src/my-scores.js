@@ -85,7 +85,8 @@ export function buildMyScores({ songs = [], versions = [], arrangements = [], pr
       },
       version: null,
       isCreated: true,
-      published: Boolean(published),
+      // The catalogue does not have it (any more), whatever this machine remembers of a publish.
+      published: false,
       updatedAt: latestAt,
       workbench: {
         jobId: preferred.id,

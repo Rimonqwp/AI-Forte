@@ -12,7 +12,7 @@ import { SearchBanner } from './SearchBanner.jsx';
 import { BrandIdentity } from './BrandIdentity.jsx';
 import { SearchResults, searchSongs } from './SearchResults.jsx';
 import { useCatalog } from './useCatalog.js';
-import { openWorkbench } from './workbench-api.js';
+import { searchLink } from './workbench-api.js';
 import SongDiscussions from './SongDiscussions.jsx';
 import { HomeCommunity } from './HomeCommunity.jsx';
 import { ClassroomFooter } from './ClassroomFooter.jsx';
@@ -115,14 +115,14 @@ export function App({ userName = '音乐同学', managedRoute = false }) {
       checkedIn={checkedIn} savedCount={saved.length}
       onCheckIn={()=>{setCheckedIn(true);notify(checkedIn?'今天已经打卡啦，明天继续！':'打卡成功！今天也离音乐更近了一步。',checkedIn?'info':'success');}}/>
     </PageHeader>
-    {!managedRoute&&window.location.hash.startsWith('#scores')&&<SearchBanner term={query} locationHash={window.location.hash} songs={songs} onSearch={find} onLink={openWorkbench}/>}
+    {!managedRoute&&window.location.hash.startsWith('#scores')&&<SearchBanner term={query} locationHash={window.location.hash} songs={songs} onSearch={find} onLink={searchLink}/>}
     {isSearchPage?<SearchResults term={resultTerm} onSearch={showResults} saved={saved} onSave={toggleSaved} onOpen={open} liked={liked} onLike={id=>setLiked(previous=>previous.includes(id)?previous.filter(item=>item!==id):[...previous,id])} extraSongs={songs}/>:<main>
       <section className="hero" aria-label={tr("音乐学习与乐谱搜索")}>
         <div className="hero-art-frame"><img className="hero-art" src={assets+'hero-classroom-v3.png'} decoding="async" alt={tr("阳光洒进音乐教室，戴耳机的女孩抱着尤克里里，身旁的小猫安静地睡着")}/></div>
         <div className="hero-content">
         <div className="hero-heading"><MusicNotes className="hero-note-decoration" size={42} weight="duotone" aria-hidden="true"/><Heart className="hero-heart-decoration" size={24} aria-hidden="true"/><h1><span className="hero-title-lead">{tr("跟着乐谱学音乐，")}</span><span className="hero-title-end"><em>{tr("轻松唱奏")}</em>{tr("一首歌")}</span></h1><div className="hero-promises">{['从识谱到演奏','步骤清晰易懂','零基础也能上手'].map(t=><span key={t}><CheckCircle size={20} weight="bold"/>{tr(t)}</span>)}</div></div>
         <aside className="learning-note"><h2>{tr("在这里你将学会：")}<Heart size={20}/></h2>{['认识五线谱与简谱','掌握节奏与拍子','和弦弹唱 / 尤克里里演奏','边学边练一首完整作品'].map(t=><p key={t}><CheckSquare size={18}/>{tr(t)}</p>)}</aside>
-        <MusicSearch query={query} onQueryChange={setQuery} songs={songs} onSearch={find} onLink={openWorkbench}/>
+        <MusicSearch query={query} onQueryChange={setQuery} songs={songs} onSearch={find} onLink={searchLink}/>
         </div>
         <div className="feature-grid">{features.map(f=><button key={f.id} className={`feature-card ${f.color}`} onMouseEnter={f.id==='reading'?()=>{void import('./TranscribePage.jsx');}:undefined} onFocus={f.id==='reading'?()=>{void import('./TranscribePage.jsx');}:undefined} onClick={()=>f.id==='community'?scrollTo('community'):f.id==='reading'?(window.location.hash='transcribe'):open({type:'lesson',feature:f})}><img src={assets+`feature-${f.id}-handdrawn-v2.png`} decoding="async" alt=""/><h2>{tr(f.title)}</h2><p>{tr(f.desc)}<CaretRight size={12}/></p></button>)}</div>
       </section>
