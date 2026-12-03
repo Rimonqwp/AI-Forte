@@ -237,10 +237,15 @@
 .wb-sum-stats dd small { font-size: 11px; font-weight: 600; color: #a3806f; }
 .wb-sum-stars { align-items: center !important; gap: 1px !important; color: #f0aa2a; }
 
-.wb-sum-logs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
-.wb-sum-head .wb-sum-logs { flex: 1 1 0; min-width: 0; }
-@media (max-width: 900px) { .wb-sum-head .wb-sum-logs { flex: 1 1 100%; order: 1; } }
-.wb-sum-logs li { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 999px; background: #eef5e6; color: #4f6f37; font-size: 12px; font-weight: 700; cursor: help; }
+.wb-sum-logs { display: flex; gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.wb-sum-head .wb-sum-logs { flex: 1 1 0; }
+.wb-sum-head .wb-sum-logs.is-own { flex: 1 1 100%; order: 1; }
+.wb-sum-logs.is-wrapped { flex-wrap: wrap; }
+.wb-sum-logs.is-tight { gap: 4px; }
+.wb-sum-logs.is-tight li { gap: 4px; padding: 0 7px; font-size: 11.5px; }
+.wb-sum-logs.is-tight li small { font-size: 10.5px; }
+.wb-sum-logs.is-tight li:not(.is-warn) svg { display: none; }
+.wb-sum-logs li { display: inline-flex; flex: none; white-space: nowrap; align-items: center; gap: 5px; height: 26px; padding: 0 10px; border-radius: 999px; background: #eef5e6; color: #4f6f37; font-size: 12px; font-weight: 700; cursor: help; }
 .wb-sum-logs li svg { flex-shrink: 0; color: #7ba05b; }
 .wb-sum-logs li small { font-size: 11px; font-weight: 500; color: #789168; }
 .wb-sum-logs li.is-warn { background: #fdf1dc; color: #94620f; }

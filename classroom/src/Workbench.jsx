@@ -317,12 +317,36 @@ function Progress({job, onCancel}) {
   </section>;
 }
 
-// What the pipeline did to this score, beside the result's heading.
-function SummaryLogs({logs}) {
-  if (!logs.length) return null;
-  return <ul className="wb-sum-logs" aria-label="处理记录">
+// What the pipeline did to this score, on one line beside the result's heading. Where the tags do not fit they get
+// shorter wording, then tighter, then a line of their own; only a phone-sized panel breaks that line.
+const LOG_FITS = ['', 'is-short', 'is-short is-tight', 'is-own', 'is-own is-short is-tight', 'is-own is-wrapped'];
+const SummaryLogs = ({logs}) => logs.length ? <FittedLogs key={logs.map(item => item.label + item.value).join('|')} logs={logs}/> : null;
+function FittedLogs({logs}) {
+  const list = useRef(null);
+  // A new object each time, so a resize measures again even from the first step.
+  const [{fit}, setFit] = useState({fit: 0});
+  useLayoutEffect(() => {
+    const head = list.current.parentElement;
+    let width = head.clientWidth, size = getComputedStyle(head).fontSize, alive = true;
+    const again = () => { if (alive) setFit({fit: 0}); };
+    const observer = new ResizeObserver(() => {
+      const next = getComputedStyle(head).fontSize;
+      if (Math.abs(head.clientWidth - width) < 1 && next === size) return;
+      width = head.clientWidth; size = next;
+      again();
+    });
+    observer.observe(head);
+    document.fonts?.ready.then(again);
+    return () => { alive = false; observer.disconnect(); };
+  }, []);
+  useLayoutEffect(() => {
+    const node = list.current;
+    if (fit < LOG_FITS.length - 1 && node.scrollWidth > node.clientWidth + 1) setFit({fit: fit + 1});
+  });
+  const short = LOG_FITS[fit].includes('is-short');
+  return <ul ref={list} className={`wb-sum-logs ${LOG_FITS[fit]}`} aria-label="处理记录">
     {logs.map(item => <li key={item.label + item.value} className={item.warn ? 'is-warn' : ''} title={item.full}>
-      {item.warn ? <Warning size={13} weight="fill"/> : <CheckCircle size={13} weight="fill"/>}<small>{item.label}</small>{item.value}
+      {item.warn ? <Warning size={13} weight="fill"/> : <CheckCircle size={13} weight="fill"/>}<small>{item.label}</small>{short && item.short || item.value}
       <span className="wb-visually-hidden">{item.full}</span></li>)}
   </ul>;
 }
@@ -345,15 +369,17 @@ function Summary({result}) {
   // Each processing step becomes one short tag; the full sentence stays in its tooltip.
   const review = analysis.model_review;
   const logs = [
-    review?.status === 'applied' && count(review.removed_notes) && {label: '模型复核', value: `移除 ${review.removed_notes} 个短错音`, full: `模型自动复核：移除 ${review.removed_notes} 个疑似接缝短错音，保留不确定音符。`},
+    review?.status === 'applied' && count(review.removed_notes) && {label: '模型复核', value: `移除 ${review.removed_notes} 个短错音`, short: `移除 ${review.removed_notes}`, full: `模型自动复核：移除 ${review.removed_notes} 个疑似接缝短错音，保留不确定音符。`},
     review?.status === 'unavailable' && {label: '模型复核', value: '未完成', warn: true, full: '模型自动复核未完成，已保留原转录。'},
     review?.status === 'not_needed' && {label: '模型复核', value: '无需复核', full: '模型自动复核：没有需要复核的接缝短音。'},
     count(review?.reference_edit_count) && {label: '人工修正', value: `${review.reference_edit_count} 处`, full: `人工参考修正：本版按确认的参考调整了 ${review.reference_edit_count} 处。`},
-    analysis.timing?.status === 'applied' && count(analysis.timing.changed_notes) && {label: '节奏校正', value: `${analysis.timing.changed_notes} 个音`, full: `节奏校正：本版调整了 ${analysis.timing.changed_notes} 个音符的起止时间。`},
+    analysis.timing?.status === 'applied' && count(analysis.timing.changed_notes) && {label: '节奏校正', value: `${analysis.timing.changed_notes} 个音`, short: `${analysis.timing.changed_notes} 音`, full: `节奏校正：本版调整了 ${analysis.timing.changed_notes} 个音符的起止时间。`},
     analysis.timing?.status === 'unavailable' && {label: '节奏校正', value: '未执行', warn: true, full: '音频节奏校正未执行，保留校正前的起止时间。'},
-    vocalAlignment?.status === 'applied' && count(vocalAlignment.changed_boundaries) && {label: '人声校时', value: `${vocalAlignment.changed_boundaries} 处换音`, full: `人声校时：调整了 ${vocalAlignment.changed_boundaries} 个换音边界。`},
+    vocalAlignment?.status === 'applied' && count(vocalAlignment.changed_boundaries) && {label: '人声校时', value: `${vocalAlignment.changed_boundaries} 处换音`, short: `${vocalAlignment.changed_boundaries} 处`, full: `人声校时：调整了 ${vocalAlignment.changed_boundaries} 个换音边界。`},
     vocalAlignment?.status === 'unavailable' && {label: '人声校时', value: '未完成', warn: true, full: '人声校时未完成，已保留原换音时间。'},
     analysis.piano_cleanup && {label: '保守纠错', value: `修正 ${analysis.piano_cleanup.corrected_notes ?? 0} · 移除 ${analysis.piano_cleanup.removed_notes ?? 0} · 保留 ${analysis.piano_cleanup.uncertain_notes ?? 0}`,
+      short: [['修正', 'corrected_notes'], ['移除', 'removed_notes'], ['保留', 'uncertain_notes']].filter(([, key]) => analysis.piano_cleanup[key] > 0)
+        .map(([name, key]) => `${name} ${analysis.piano_cleanup[key]}`).join(' · ') || '无改动',
       full: `钢琴保守纠错：修正 ${analysis.piano_cleanup.corrected_notes ?? 0} 个音，移除 ${analysis.piano_cleanup.removed_notes ?? 0} 个疑似多余音，保留 ${analysis.piano_cleanup.uncertain_notes ?? 0} 个不确定音。`},
     tab.melody_info?.octave_shift && {label: '旋律八度', value: tab.melody_info.octave_shift > 0 ? '整体升高' : '整体降低', full: `人声旋律整体${tab.melody_info.octave_shift > 0 ? '升高' : '降低'}一个八度，好让旋律落在低音之上。`},
     embellish.restored?.length > 0 && {label: '恢复加花', value: `${embellish.restored.length} 个`, full: `为了通过可弹性检查，自动恢复了 ${embellish.restored.length} 个模型没有选的加花。`},
@@ -400,8 +426,8 @@ function PianoSummary({result, levels, level, busy, onRemake}) {
   const source = check.source || {};
   const logs = [
     source.source === 'mix' ? {label: '钢琴来源', value: '整曲', full: '这是钢琴独奏录音，直接使用整曲的钢琴转录。'}
-      : {label: '钢琴来源', value: `分离声部 ${source.notes ?? 0} 个音`, full: `钢琴声部保留 ${source.notes ?? 0} 个音，去掉 ${source.removed ?? 0} 个疑似串音。`},
-    tab.mode === 'solo' && source.sung_notes > 0 && {label: '人声旋律', value: `${source.sung_notes} 个音`, full: `右手旋律里有 ${source.sung_notes} 个音来自人声。`},
+      : {label: '钢琴来源', value: `分离声部 ${source.notes ?? 0} 个音`, short: `分离 ${source.notes ?? 0} 音`, full: `钢琴声部保留 ${source.notes ?? 0} 个音，去掉 ${source.removed ?? 0} 个疑似串音。`},
+    tab.mode === 'solo' && source.sung_notes > 0 && {label: '人声旋律', value: `${source.sung_notes} 个音`, short: `${source.sung_notes} 音`, full: `右手旋律里有 ${source.sung_notes} 个音来自人声。`},
     tab.mode === 'solo' && source.recorded_bars > 0 && {label: '保留钢琴', value: `${source.recorded_bars} 小节`, full: `没有人声的 ${source.recorded_bars} 小节保留录音里的钢琴。`},
     check.moved > 0 && {label: '换手', value: `${check.moved} 个音`, full: `为了让手够得到，${check.moved} 个音换到了另一只手。`},
     check.removed > 0 && {label: '省略', value: `${check.removed} 个音`, full: `为了让手弹得到，省略了 ${check.removed} 个音。`},
