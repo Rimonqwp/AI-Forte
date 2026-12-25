@@ -1,0 +1,863 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>共鳴編年史：魔導樂章 3D — Chronicles of Resonance: Arcane Symphony 3D</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;700;900&family=Noto+Sans+TC:wght@400;500;700;900&family=Noto+Serif+TC:wght@600;700;900&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body class="relative w-screen h-screen overflow-hidden bg-slate-950">
+
+  <!-- =========================================================================
+       FULLSCREEN 3D WORLD VIEWPORT & PROJECTED 3D NAMEPLATES / DAMAGE LAYER
+       ========================================================================= -->
+  <main id="viewport-container" class="relative w-full h-full overflow-hidden">
+    <div id="three-canvas-host" class="w-full h-full cursor-grab active:cursor-grabbing"></div>
+
+    <!-- Projected 3D Entity Nameplates & Floating Combat Numbers -->
+    <div id="world-labels-layer" class="pointer-events-none absolute inset-0 overflow-hidden z-10"></div>
+    <div id="world-dmg-layer" class="pointer-events-none absolute inset-0 overflow-hidden z-15"></div>
+
+    <!-- =======================================================================
+         CINEMATIC BATTLE ENCOUNTER TRANSITION OVERLAY
+         ======================================================================= -->
+    <div id="encounter-transition-overlay" class="hidden pointer-events-none fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-slate-950/60 backdrop-blur-[2px]">
+      <div class="animate-slash-wipe w-[150vw] h-36 sm:h-44 bg-gradient-to-r from-indigo-950 via-amber-500/90 to-cyan-950 border-y-2 border-amber-200 shadow-[0_0_60px_rgba(251,191,36,0.85)] flex flex-col justify-center gap-2.5 px-12">
+        <div class="w-full h-px bg-amber-100/50"></div>
+        <div class="w-full h-px bg-amber-100/50"></div>
+        <div class="w-full h-px bg-amber-100/50"></div>
+        <div class="w-full h-px bg-amber-100/50"></div>
+        <div class="w-full h-px bg-amber-100/50"></div>
+      </div>
+      <div class="absolute inset-0 flex flex-col items-center justify-center animate-banner-zoom text-center px-4">
+        <div class="text-xs sm:text-sm font-epic font-black text-cyan-200 tracking-widest drop-shadow">ARCANE RESONANCE CLASH</div>
+        <div class="font-epic text-2xl sm:text-4xl font-black text-white drop-shadow-[0_4px_16px_rgba(0,0,0,0.95)] mt-1">
+          ⚔️ 音律共鳴對決！
+        </div>
+        <div id="encounter-subtext" class="mt-1.5 px-3 py-0.5 rounded-full bg-slate-950/90 border border-amber-400 text-xs font-bold text-amber-300">
+          奧術音刃先制斬擊命中！準備聆聽旋律反擊
+        </div>
+      </div>
+    </div>
+
+    <!-- =======================================================================
+         TOP-LEFT HUD: MUSIC MAGE PORTRAIT, TITLE, VITALS, DURABILITY & FAMILIARS
+         ======================================================================= -->
+    <section class="absolute top-3 left-3 z-20 arcane-glass rounded-xl p-2.5 sm:p-3 flex items-center gap-3 max-w-[92vw] sm:max-w-md">
+      <div class="relative w-12 h-12 sm:w-14 sm:h-14 rounded-xl bg-gradient-to-b from-indigo-950 via-slate-900 to-slate-950 border border-amber-400/80 flex items-center justify-center shadow-lg shrink-0">
+        <svg viewBox="0 0 64 64" class="w-11 h-11">
+          <path d="M10 28 Q32 23 54 28 L44 22 L33 5 L21 22 Z" fill="#1e1b4b" stroke="#eab308" stroke-width="1.6"/>
+          <path d="M19 25 Q32 22 45 25" stroke="#38bdf8" stroke-width="2" fill="none"/>
+          <path d="M21 28 L43 28 L40 42 Q32 46 24 42 Z" fill="#0f172a" stroke="#b48a3e" stroke-width="1.2"/>
+          <circle cx="28" cy="34" r="2" fill="#38bdf8"/>
+          <circle cx="36" cy="34" r="2" fill="#38bdf8"/>
+          <path d="M14 58 L21 42 L43 42 L50 58 Z" fill="#1e293b" stroke="#eab308" stroke-width="1.4"/>
+          <circle cx="32" cy="48" r="3.5" fill="none" stroke="#38bdf8" stroke-width="1.6"/>
+          <path d="M32 42 L32 55" stroke="#facc15" stroke-width="1.5"/>
+        </svg>
+        <span id="hud-familiar-badge" class="absolute -bottom-1.5 -right-1.5 text-xs bg-slate-950 border border-cyan-400/80 rounded-md px-1.5 py-0.5 shadow">🕰️</span>
+      </div>
+
+      <div class="flex-1 min-w-0">
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span id="hud-active-title" class="bg-purple-950/90 text-purple-200 border border-purple-400/70 text-[10px] font-black px-1.5 py-0.5 rounded cursor-pointer" title="點擊開啟無盡深淵與稱號">✦ 音律見習生</span>
+          <span class="font-epic font-black text-xs sm:text-sm text-amber-200 tracking-wider truncate">塞拉斯</span>
+          <span id="ui-level" class="bg-amber-500/20 text-amber-300 border border-amber-400/70 text-[10px] font-black px-1.5 py-0.5 rounded">Lv.1</span>
+          <span id="ui-sp-badge" class="hidden bg-purple-900/90 text-purple-200 border border-purple-400 text-[10px] font-black px-1.5 py-0.5 rounded cursor-pointer animate-pulse">✦ SP 1</span>
+        </div>
+
+        <div class="grid grid-cols-2 gap-2 mt-1.5">
+          <div>
+            <div class="flex justify-between text-[10px] font-bold">
+              <span class="text-emerald-400">生命 HP</span>
+              <span id="ui-hp-text" class="text-slate-200">130/130</span>
+            </div>
+            <div class="w-full h-2 bg-slate-950 rounded-full overflow-hidden border border-slate-700/90 mt-0.5">
+              <div id="ui-hp-bar" class="h-full bg-gradient-to-r from-emerald-600 to-emerald-400 transition-all duration-300" style="width: 100%;"></div>
+            </div>
+          </div>
+          <div>
+            <div class="flex justify-between text-[10px] font-bold">
+              <span class="text-cyan-400">魔導 MP</span>
+              <span id="ui-mana-text" class="text-slate-200">70/120</span>
+            </div>
+            <div class="w-full h-2 bg-slate-950 rounded-full overflow-hidden border border-slate-700/90 mt-0.5">
+              <div id="ui-mana-bar" class="h-full bg-gradient-to-r from-blue-600 via-cyan-400 to-sky-300 transition-all duration-300" style="width: 60%;"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 mt-1.5 text-[10px] font-bold">
+          <span id="ui-atk-badge" class="text-rose-300 bg-rose-950/70 border border-rose-700/60 px-1.5 py-0.5 rounded">🪄 魔攻 22</span>
+          <span id="ui-def-badge" class="text-sky-300 bg-sky-950/70 border border-sky-700/60 px-1.5 py-0.5 rounded">🛡️ 護甲 9</span>
+          <span id="ui-barrier-text" class="hidden text-cyan-300 bg-cyan-950/80 border border-cyan-500/60 px-1.5 py-0.5 rounded">+0盾</span>
+          <div id="hud-durability-box" class="flex items-center gap-1 bg-slate-950/85 px-1.5 py-0.5 rounded border border-amber-500/40 cursor-pointer hover:border-amber-300 transition" title="點擊開啟角色裝備背包">
+            <span id="hud-weapon-icon">🪄</span>
+            <div class="w-9 h-1.5 bg-slate-800 rounded-full overflow-hidden">
+              <div id="ui-dur-bar" class="h-full bg-amber-400 transition-all duration-300" style="width: 100%;"></div>
+            </div>
+            <span id="ui-dur-text" class="text-amber-200">60/60</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =======================================================================
+         TOP-CENTER HUD: WORLD CHAPTER BANNER & LIVE MINI-RADAR COMPASS
+         ======================================================================= -->
+    <section class="hidden lg:flex flex-col items-center gap-1.5 absolute top-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+      <div class="pointer-events-auto arcane-glass rounded-full px-4 py-1.5 flex items-center gap-3">
+        <span id="ui-biome-title" class="font-epic font-black text-xs text-amber-300 tracking-wide">🌑 第一章 · 黑曜和諧荒野</span>
+        <span class="text-slate-600">|</span>
+        <span id="ui-biome-sub" class="text-[11px] text-cyan-300 font-bold">C大調白鍵 · 和弦共鳴</span>
+        <button id="btn-bgm" class="ml-1 px-2 py-0.5 rounded-full bg-slate-900 border border-amber-500/50 text-[11px] hover:border-cyan-400 transition" title="開關動態多聲部配樂">
+          <span id="bgm-icon">🔇 配樂</span>
+        </button>
+      </div>
+
+      <div class="pointer-events-auto arcane-glass rounded-full p-1 flex items-center gap-2 pr-3">
+        <canvas id="radarCanvas" width="64" height="64" class="rounded-full bg-slate-950 border border-amber-500/50"></canvas>
+        <div class="text-[10px] leading-tight space-y-0.5">
+          <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-amber-400 inline-block"></span><span class="text-amber-200 font-bold">NPC 導師/工匠</span></div>
+          <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-rose-500 inline-block"></span><span class="text-rose-300 font-bold">附近游蕩魔物</span></div>
+          <div class="flex items-center gap-1.5"><span class="w-2 h-2 rounded-full bg-emerald-400 inline-block"></span><span class="text-emerald-300 font-bold">封印寶箱 / 共鳴礦脈</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =======================================================================
+         TOP-RIGHT HUD: SLEEK COMMAND DOCK
+         ======================================================================= -->
+    <nav class="absolute top-3 right-3 z-20 flex flex-col items-end gap-1.5">
+      <div class="arcane-glass rounded-xl p-1.5 flex flex-wrap justify-end gap-1 max-w-[92vw] sm:max-w-lg">
+        <button id="btn-open-bag" class="btn-arcane-gold px-2.5 py-1.5 rounded-lg text-xs font-black flex items-center gap-1">
+          <span>🎒</span><span>裝備 / 背包</span>
+        </button>
+        <button id="btn-open-forge" class="btn-arcane-dark px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 relative text-amber-200">
+          <span>⚒️</span><span>鍛造爐</span>
+          <span id="badge-repair-alert" class="hidden absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-rose-500 border border-white"></span>
+        </button>
+        <button id="btn-open-gather" class="btn-arcane-dark px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 border-teal-500/50 text-teal-200">
+          <span>⛏️</span><span>採集/調音</span>
+        </button>
+        <button id="btn-open-babel" class="btn-arcane-dark px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 text-amber-200">
+          <span>🗼</span><span>名曲塔</span>
+        </button>
+        <button id="btn-open-abyss" class="btn-arcane-dark px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 text-fuchsia-200 border-fuchsia-500/50">
+          <span>🌀</span><span>無盡深淵</span>
+        </button>
+        <button id="btn-open-skills" class="btn-arcane-dark px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 text-purple-200 relative">
+          <span>🌳</span><span>天賦樹</span>
+          <span id="badge-sp-alert" class="hidden absolute -top-1 -right-1 w-2.5 h-2.5 rounded-full bg-purple-400 border border-white"></span>
+        </button>
+        <button id="btn-open-familiars" class="btn-arcane-dark px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1">
+          <span>🦉</span><span>樂靈升星</span>
+        </button>
+        <button id="btn-open-composer" class="btn-arcane-dark px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1">
+          <span>🎼</span><span>作曲</span>
+        </button>
+        <button id="btn-open-worldmap" class="btn-arcane-dark px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center gap-1 text-cyan-200">
+          <span>🗺️</span><span>章節傳送</span>
+        </button>
+        <button id="btn-open-codex" class="btn-arcane-dark px-2 py-1.5 rounded-lg text-xs font-bold" title="樂理與魔物圖鑑">📖</button>
+        <button id="btn-help" class="btn-arcane-dark px-2 py-1.5 rounded-lg text-xs font-bold" title="魔導手冊">📜</button>
+      </div>
+
+      <div class="lg:hidden arcane-glass rounded-lg px-2.5 py-1 flex items-center gap-2 text-[11px]">
+        <span id="ui-biome-title-mobile" class="font-epic font-black text-amber-300">🌑 第一章 · 黑曜荒野</span>
+        <button id="btn-bgm-mobile" class="px-1.5 py-0.5 rounded bg-slate-900 border border-amber-500/50 text-[10px]">🔇</button>
+      </div>
+    </nav>
+
+    <!-- Toast Notifications -->
+    <div id="toast-container" class="pointer-events-none absolute top-28 left-1/2 -translate-x-1/2 z-30 flex flex-col items-center gap-2 w-11/12 max-w-lg"></div>
+
+    <!-- Proximity Interaction Pill -->
+    <div id="npc-prompt" class="hidden absolute bottom-28 left-1/2 -translate-x-1/2 z-20 arcane-glass px-4 py-2 rounded-full flex items-center gap-2 cursor-pointer border-cyan-400 animate-arcane-glow">
+      <span class="text-sm text-cyan-300">✦</span>
+      <span id="npc-prompt-text" class="text-xs sm:text-sm font-black text-amber-100">按 [E] 互動或進入對決</span>
+    </div>
+
+    <!-- =======================================================================
+         BOTTOM-LEFT: VIRTUAL D-PAD & INTERACT TRIGGER
+         ======================================================================= -->
+    <div class="absolute bottom-3 left-3 z-20 flex flex-col items-center gap-1 opacity-85 hover:opacity-100 transition">
+      <button data-dir="up" class="dpad-btn w-9 h-9 rounded-lg btn-arcane-dark flex items-center justify-center text-xs font-black text-amber-300">▲</button>
+      <div class="flex items-center gap-1">
+        <button data-dir="left" class="dpad-btn w-9 h-9 rounded-lg btn-arcane-dark flex items-center justify-center text-xs font-black text-amber-300">◀</button>
+        <button id="btn-interact-mobile" class="w-9 h-9 rounded-lg btn-arcane-gold flex items-center justify-center text-[10px] font-black">互動</button>
+        <button data-dir="right" class="dpad-btn w-9 h-9 rounded-lg btn-arcane-dark flex items-center justify-center text-xs font-black text-amber-300">▶</button>
+      </div>
+      <button data-dir="down" class="dpad-btn w-9 h-9 rounded-lg btn-arcane-dark flex items-center justify-center text-xs font-black text-amber-300">▼</button>
+    </div>
+
+    <!-- =======================================================================
+         BOTTOM-RIGHT: NORMAL ATTACK ORB + 6-SLOT ARCANE SYMPHONY SPELL HOTBAR
+         ======================================================================= -->
+    <section class="absolute bottom-3 right-3 z-20 flex items-end gap-2.5 max-w-[82vw] sm:max-w-none">
+      <div class="flex flex-col items-end gap-1">
+        <div class="text-[10px] font-epic font-bold text-cyan-300/90 arcane-glass px-2.5 py-0.5 rounded-full">
+          ✦ 奧義詠唱 [1~6] · 普攻斬擊/劈礦 [空白鍵 / J] · 互動/開寶箱 [E]
+        </div>
+        <div id="ultimates-bar" class="flex flex-wrap justify-end gap-1.5"></div>
+      </div>
+
+      <button id="btn-overworld-normal-atk" class="btn-normal-atk-orb w-16 h-16 sm:w-20 sm:h-20 rounded-full flex flex-col items-center justify-center shrink-0 cursor-pointer relative group" title="發射奧術音刃斬擊魔物或劈開共鳴礦脈 [空白鍵 / J]">
+        <span class="text-2xl sm:text-3xl drop-shadow">⚔️</span>
+        <span class="text-[10px] sm:text-xs font-black text-white tracking-tight leading-none mt-0.5">奧術音刃</span>
+        <span id="overworld-combo-pill" class="text-[9px] font-epic font-black text-amber-200 bg-slate-950/80 px-1.5 rounded-full mt-0.5 border border-amber-400/60">1段 · 斬擊</span>
+      </button>
+    </section>
+  </main>
+
+  <!-- =========================================================================
+       MOBILE RPG TWO-COLUMN EQUIPMENT & BACKPACK MODAL
+       ========================================================================= -->
+  <div id="bag-modal" class="hidden fixed inset-0 z-40 bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4">
+    <div class="arcane-modal-panel w-full max-w-5xl rounded-2xl overflow-hidden animate-pop flex flex-col max-h-[95vh]">
+      <div class="bg-gradient-to-r from-slate-950 via-indigo-950/85 to-slate-950 border-b border-amber-500/60 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <span class="px-2 py-0.5 rounded bg-amber-500 text-slate-950 font-epic font-black text-xs">CHARACTER & BAG</span>
+          <h2 class="font-epic text-sm sm:text-base font-black text-amber-200 tracking-wide">星詠魔導師 · 角色裝備與行囊</h2>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+          <span class="bg-slate-900/95 border border-cyan-500/40 px-2 py-0.5 rounded-full text-cyan-200">🪨 <b id="bag-mat-ore">0</b></span>
+          <span class="bg-slate-900/95 border border-amber-500/40 px-2 py-0.5 rounded-full text-amber-200">🪵 <b id="bag-mat-wood">0</b></span>
+          <span class="bg-slate-900/95 border border-pink-500/40 px-2 py-0.5 rounded-full text-pink-200">✨ <b id="bag-mat-string">0</b></span>
+          <span class="bg-slate-900/95 border border-yellow-500/40 px-2 py-0.5 rounded-full text-yellow-200">⚡ <b id="bag-mat-thunder">0</b></span>
+          <span class="bg-slate-900/95 border border-purple-500/40 px-2 py-0.5 rounded-full text-purple-200">💠 <b id="bag-mat-core">0</b></span>
+          <button id="btn-close-bag" class="ml-1 w-7 h-7 rounded-lg bg-slate-900 border border-slate-700 hover:border-amber-400 text-amber-300 font-bold">✕</button>
+        </div>
+      </div>
+
+      <div class="p-3 sm:p-4 overflow-y-auto flex-1 grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <div class="lg:col-span-5 arcane-subpanel rounded-2xl p-3.5 flex flex-col justify-between border border-amber-500/50 relative overflow-hidden">
+          <div class="flex items-center justify-between gap-2 z-10 border-b border-slate-800/90 pb-2">
+            <div>
+              <div class="text-[10px] font-epic text-cyan-300 uppercase tracking-widest">Total Combat Power</div>
+              <div class="flex items-baseline gap-1.5">
+                <span class="text-xs font-bold text-amber-300">總戰力</span>
+                <span id="armory-total-cp" class="font-epic text-2xl font-black text-transparent bg-clip-text bg-gradient-to-r from-amber-200 via-yellow-400 to-amber-200">1,320</span>
+              </div>
+            </div>
+            <button id="btn-armory-to-forge" class="px-3 py-1.5 rounded-xl btn-arcane-gold font-black text-xs flex items-center gap-1 shrink-0">
+              <span>⚒️</span><span>前往鍛造</span>
+            </button>
+          </div>
+
+          <div class="my-3 grid grid-cols-12 items-center gap-2 z-10">
+            <div class="col-span-3 flex flex-col gap-3 items-center">
+              <div class="w-full text-center">
+                <div id="sq-slot-weapon" data-slot="weapon" class="equip-square-slot w-full max-w-[78px] mx-auto rounded-xl bg-slate-950/90 border-2 border-amber-500/60 flex flex-col items-center justify-center cursor-pointer"></div>
+                <div class="text-[10px] font-bold text-amber-300 mt-1">主手魔導器</div>
+              </div>
+              <div class="w-full text-center">
+                <div id="sq-slot-offhand" data-slot="offhand" class="equip-square-slot w-full max-w-[78px] mx-auto rounded-xl bg-slate-950/90 border-2 border-teal-500/60 flex flex-col items-center justify-center cursor-pointer"></div>
+                <div class="text-[10px] font-bold text-teal-300 mt-1">副手共鳴器</div>
+              </div>
+            </div>
+
+            <div class="col-span-6 relative h-52 sm:h-56 flex items-center justify-center">
+              <svg viewBox="0 0 200 200" class="absolute inset-0 w-full h-full animate-spin-slow opacity-55">
+                <circle cx="100" cy="100" r="92" fill="none" stroke="#eab308" stroke-width="1.2" stroke-dasharray="6 4"/>
+                <circle cx="100" cy="100" r="78" fill="none" stroke="#38bdf8" stroke-width="1.4"/>
+                <polygon points="100,10 178,145 22,145" fill="none" stroke="#eab308" stroke-width="0.9"/>
+                <polygon points="100,190 178,55 22,55" fill="none" stroke="#38bdf8" stroke-width="0.9"/>
+              </svg>
+              <svg viewBox="0 0 200 200" class="absolute inset-4 w-[calc(100%-2rem)] h-[calc(100%-2rem)] animate-spin-reverse opacity-40">
+                <circle cx="100" cy="100" r="85" fill="none" stroke="#c084fc" stroke-width="1.5" stroke-dasharray="14 8"/>
+              </svg>
+
+              <svg viewBox="0 0 180 200" class="relative z-10 w-44 h-48 animate-float-hero drop-shadow-[0_12px_20px_rgba(56,189,248,0.4)]">
+                <path d="M42 178 L62 95 L118 95 L138 178 Q90 190 42 178 Z" fill="#1e1b4b" stroke="#eab308" stroke-width="2"/>
+                <path d="M55 175 L72 98 L108 98 L125 175 Z" fill="#0f172a"/>
+                <path d="M90 104 L90 174 M72 135 L108 135" stroke="#d97706" stroke-width="1.5" opacity="0.75"/>
+                <path d="M66 98 L90 114 L114 98 L106 78 L74 78 Z" fill="#312e81" stroke="#38bdf8" stroke-width="1.5"/>
+                <circle cx="90" cy="64" r="16" fill="#0f172a" stroke="#eab308" stroke-width="1.5"/>
+                <ellipse cx="84" cy="64" rx="3" ry="2" fill="#38bdf8"/>
+                <ellipse cx="96" cy="64" rx="3" ry="2" fill="#38bdf8"/>
+                <path d="M44 54 Q90 44 136 54 L112 42 L92 10 L68 42 Z" fill="#1e1b4b" stroke="#eab308" stroke-width="2"/>
+                <path d="M64 49 Q90 43 116 49" stroke="#38bdf8" stroke-width="2.5" fill="none"/>
+                <line x1="142" y1="26" x2="132" y2="182" stroke="#eab308" stroke-width="3.5" stroke-linecap="round"/>
+                <circle cx="143" cy="24" r="13" fill="none" stroke="#eab308" stroke-width="2.2"/>
+                <polygon points="143,14 150,24 143,34 136,24" fill="#38bdf8"/>
+                <text x="24" y="76" fill="#38bdf8" font-size="16" font-weight="bold">♪</text>
+                <text x="152" y="88" fill="#fbbf24" font-size="18" font-weight="bold">♫</text>
+              </svg>
+            </div>
+
+            <div class="col-span-3 flex flex-col gap-3 items-center">
+              <div class="w-full text-center">
+                <div id="sq-slot-armor" data-slot="armor" class="equip-square-slot w-full max-w-[78px] mx-auto rounded-xl bg-slate-950/90 border-2 border-sky-500/60 flex flex-col items-center justify-center cursor-pointer"></div>
+                <div class="text-[10px] font-bold text-sky-300 mt-1">聖詠法袍</div>
+              </div>
+              <div class="w-full text-center">
+                <div id="sq-slot-relic" data-slot="relic" class="equip-square-slot w-full max-w-[78px] mx-auto rounded-xl bg-slate-950/90 border-2 border-purple-500/60 flex flex-col items-center justify-center cursor-pointer"></div>
+                <div class="text-[10px] font-bold text-purple-300 mt-1">奧術聖印</div>
+              </div>
+            </div>
+          </div>
+
+          <div class="space-y-2 z-10">
+            <div id="armory-set-bonuses" class="bg-slate-950/90 rounded-xl p-2 border border-purple-500/40 text-[10px] space-y-0.5">
+              <div class="font-epic font-black text-purple-300">✦ 共鳴套裝羈絆（穿戴同系列 2件 / 4件 啟動）</div>
+              <div id="armory-set-list" class="text-slate-400">尚未啟動套裝共鳴</div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+              <div class="bg-slate-950/90 rounded-xl p-2 border border-slate-800">
+                <div class="flex justify-between items-center text-[10px] font-bold mb-1">
+                  <span class="text-slate-300">🪄 魔導器耐久</span>
+                  <span id="armory-dur-text" class="text-amber-300">60 / 60</span>
+                </div>
+                <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden border border-slate-700">
+                  <div id="armory-dur-bar" class="h-full bg-gradient-to-r from-amber-500 to-emerald-400 transition-all duration-300" style="width: 100%;"></div>
+                </div>
+              </div>
+
+              <div class="bg-slate-950/90 rounded-xl p-2 border border-slate-800">
+                <div class="flex justify-between items-center text-[10px] font-bold mb-1">
+                  <span class="text-slate-300">🧥 法袍耐久</span>
+                  <span id="armory-armor-dur-text" class="text-sky-300">70 / 70</span>
+                </div>
+                <div class="w-full h-1.5 bg-slate-900 rounded-full overflow-hidden border border-slate-700">
+                  <div id="armory-armor-dur-bar" class="h-full bg-gradient-to-r from-sky-500 to-cyan-300 transition-all duration-300" style="width: 100%;"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-4 gap-1.5 text-center text-xs">
+              <div class="bg-slate-950/90 border border-slate-800 rounded-lg py-1.5 px-1">
+                <div class="text-[10px] text-slate-400">🪄 魔攻</div>
+                <div id="armory-stat-atk" class="font-black text-rose-300">22</div>
+              </div>
+              <div class="bg-slate-950/90 border border-slate-800 rounded-lg py-1.5 px-1">
+                <div class="text-[10px] text-slate-400">🛡️ 護甲</div>
+                <div id="armory-stat-def" class="font-black text-sky-300">9</div>
+              </div>
+              <div class="bg-slate-950/90 border border-slate-800 rounded-lg py-1.5 px-1">
+                <div class="text-[10px] text-slate-400">💧 魔力</div>
+                <div id="armory-stat-mp" class="font-black text-cyan-300">125</div>
+              </div>
+              <div class="bg-slate-950/90 border border-slate-800 rounded-lg py-1.5 px-1">
+                <div class="text-[10px] text-slate-400">❤️ 生命</div>
+                <div id="armory-stat-hp" class="font-black text-emerald-300">130</div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="lg:col-span-7 flex flex-col justify-between gap-2.5">
+          <div class="flex flex-wrap items-center justify-between gap-1.5 bg-slate-950/90 p-1.5 rounded-xl border border-slate-800">
+            <div class="flex flex-wrap items-center gap-1 flex-1">
+              <button data-filter="all" class="bag-filter-btn px-2.5 py-1 rounded-lg text-xs font-black bg-amber-500 text-slate-950">全部</button>
+              <button data-filter="weapon" class="bag-filter-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-300">🪄 魔導器</button>
+              <button data-filter="offhand" class="bag-filter-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-300">🎵 副手</button>
+              <button data-filter="armor" class="bag-filter-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-300">🧥 法袍</button>
+              <button data-filter="relic" class="bag-filter-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-300">🔮 聖印</button>
+            </div>
+            <button id="btn-sort-rarity" class="px-2.5 py-1 rounded-lg btn-arcane-dark text-[11px] font-bold text-amber-300 shrink-0">
+              ⇅ 按稀有度排序
+            </button>
+          </div>
+
+          <div id="bag-items-grid" class="grid grid-cols-4 sm:grid-cols-5 gap-2.5 h-52 sm:h-60 overflow-y-auto p-2 bg-slate-950/75 rounded-xl border border-slate-800/90 content-start"></div>
+          <div id="armory-inspector-card" class="arcane-subpanel rounded-xl p-3 border border-amber-500/50 space-y-2.5"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       NPC DIALOGUE MODAL
+       ========================================================================= -->
+  <div id="npc-dialogue-modal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="arcane-modal-panel w-full max-w-xl rounded-2xl overflow-hidden animate-pop">
+      <div class="bg-gradient-to-r from-slate-900 via-indigo-950/80 to-slate-900 border-b border-amber-500/60 p-4 flex items-center justify-between">
+        <div class="flex items-center gap-3">
+          <div id="npc-dlg-avatar" class="w-12 h-12 rounded-xl bg-slate-950 border border-amber-400/80 flex items-center justify-center text-3xl shadow-inner">🧙‍♂️</div>
+          <div>
+            <div id="npc-dlg-role" class="text-[10px] font-epic tracking-wider text-cyan-300 uppercase">Arcane Mentor</div>
+            <h2 id="npc-dlg-name" class="font-epic text-base sm:text-lg font-black text-amber-200">大魔導師 · 奧菲斯</h2>
+          </div>
+        </div>
+        <button id="btn-close-npc-dlg" class="w-8 h-8 rounded-lg bg-slate-950 border border-slate-700 hover:border-amber-400 text-amber-300 font-bold">✕</button>
+      </div>
+      <div class="p-4 space-y-4">
+        <div class="arcane-subpanel rounded-xl p-3.5 text-sm text-slate-200 leading-relaxed">
+          <p id="npc-dlg-text"></p>
+        </div>
+        <div id="npc-dlg-actions" class="flex flex-col sm:flex-row gap-2 justify-end"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       CHALLENGE & MUSICAL LISTENING BATTLE MODAL (含「完美節拍格擋」與「魔王二階段狂暴」)
+       ========================================================================= -->
+  <div id="challenge-modal" class="hidden fixed inset-0 z-40 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4">
+    <div class="arcane-modal-panel w-full max-w-3xl rounded-2xl overflow-hidden animate-pop flex flex-col max-h-[96vh] relative">
+      <div class="bg-gradient-to-r from-slate-900 via-slate-800 to-slate-900 border-b border-amber-500/70 p-3 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <div id="modal-npc-avatar" class="w-11 h-11 rounded-xl bg-slate-950 border border-amber-500/70 flex items-center justify-center text-2xl">⚔️</div>
+          <div>
+            <div class="flex flex-wrap items-center gap-2">
+              <h2 id="modal-npc-name" class="font-epic text-sm sm:text-base font-black text-amber-300">魔導音律對決</h2>
+              <span id="modal-affinity-badge" class="hidden text-[10px] font-black px-2 py-0.5 rounded border">☀️ 大調屬性</span>
+              <span id="modal-theory-badge" class="text-[10px] font-bold px-2 py-0.5 rounded bg-slate-950 text-cyan-300 border border-cyan-600/50">白鍵音階</span>
+            </div>
+            <p id="modal-quest-title" class="text-xs text-slate-300">聆聽魔物奏出的音符並按下對應琴鍵或結他弦格！</p>
+          </div>
+        </div>
+        <button id="btn-close-modal" class="w-8 h-8 rounded-lg bg-slate-950 border border-slate-700 hover:border-amber-400 flex items-center justify-center text-amber-300 font-bold">✕</button>
+      </div>
+
+      <!-- Monster HP, Shield, Stun & Boss Phase 2 Enrage Banner -->
+      <div id="monster-combat-bar" class="hidden bg-slate-950/95 px-4 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-amber-600/40">
+        <div class="flex flex-wrap items-center gap-2">
+          <span class="text-xs font-black text-rose-400">魔物生命：</span>
+          <div class="w-28 sm:w-44 h-2.5 bg-slate-900 rounded-full overflow-hidden border border-rose-700">
+            <div id="monster-hp-fill" class="h-full bg-gradient-to-r from-rose-700 to-rose-400 transition-all duration-300" style="width: 100%;"></div>
+          </div>
+          <span id="monster-hp-text" class="text-xs font-bold text-slate-200">80/80</span>
+          <span id="monster-shield-badge" class="hidden bg-purple-950 text-purple-200 border border-purple-400 text-[10px] font-black px-2 py-0.5 rounded">🛡️ 護盾</span>
+          <span id="monster-stun-badge" class="hidden bg-cyan-950 text-cyan-200 border border-cyan-400 text-[10px] font-black px-2 py-0.5 rounded">⚡ 暈眩</span>
+          <span id="boss-enrage-badge" class="hidden bg-rose-950 text-rose-200 border border-rose-400 text-[10px] font-black px-2 py-0.5 rounded animate-pulse">🔥 二階段狂暴 · 終焉詠唱 (2回合)</span>
+        </div>
+        <div class="flex items-center gap-3 text-[11px] font-bold">
+          <span class="text-cyan-300">普攻連段：<b id="battle-normal-step" class="text-amber-300">1 / 3 段</b></span>
+          <span class="text-amber-300">聽音連擊：<b id="combat-combo-count" class="text-cyan-300">0</b></span>
+        </div>
+      </div>
+
+      <!-- PERFECT PARRY TIMING RING OVERLAY -->
+      <div id="parry-overlay" class="hidden absolute inset-0 z-30 bg-slate-950/90 backdrop-blur-sm flex flex-col items-center justify-center p-4 text-center animate-pop">
+        <div class="font-epic text-xs tracking-widest text-rose-400 uppercase mb-1">ENEMY COUNTER-CHORD INCOMING!</div>
+        <h3 class="font-epic text-xl sm:text-2xl font-black text-amber-300 mb-3">🛡️ 魔物反擊來襲！抓準光環重合瞬間格擋！</h3>
+
+        <div class="relative w-44 h-44 flex items-center justify-center my-2">
+          <!-- Target Static Golden Ring -->
+          <div class="w-24 h-24 rounded-full border-4 border-amber-400 shadow-[0_0_24px_rgba(251,191,36,0.75)] flex items-center justify-center">
+            <span class="text-3xl">🛡️</span>
+          </div>
+          <!-- Shrinking Timing Ring -->
+          <div id="parry-shrinking-ring" class="absolute rounded-full border-4 border-cyan-300 pointer-events-none" style="width: 170px; height: 170px;"></div>
+        </div>
+
+        <button id="btn-trigger-parry" class="mt-3 px-6 py-3 rounded-2xl btn-arcane-gold font-black text-sm sm:text-base shadow-xl animate-pulse">
+          🛡️ 立即音律格擋！[空白鍵 / 點擊]
+        </button>
+        <p class="text-[11px] text-slate-300 mt-2">光環重合瞬間按下可觸發 <b class="text-cyan-300">PERFECT PARRY（0 傷害＋反彈 50% 聲波＋回 15 MP）</b></p>
+      </div>
+
+      <div class="p-3 sm:p-4 overflow-y-auto flex-1 flex flex-col gap-2.5">
+        <div class="arcane-subpanel rounded-xl p-2.5 text-slate-200 text-xs sm:text-sm leading-relaxed flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+          <p id="modal-dialogue" class="flex-1"></p>
+          <button id="btn-battle-normal-attack" class="hidden shrink-0 px-4 py-2 rounded-xl bg-gradient-to-r from-sky-700 via-cyan-600 to-indigo-700 hover:brightness-110 border border-amber-300 text-white font-black text-xs shadow-lg flex items-center gap-2 cursor-pointer active:scale-95 transition">
+            <span class="text-base">⚔️</span>
+            <div class="text-left leading-tight">
+              <div id="battle-normal-btn-title">奧術普攻 · 第1段 (0 MP)</div>
+              <div class="text-[10px] text-cyan-100 font-bold">回魔 +18 MP · 僅耗 2 耐久</div>
+            </div>
+          </button>
+        </div>
+
+        <div id="staff-tablet-box" class="hidden arcane-subpanel rounded-xl p-2 flex flex-col items-center">
+          <div class="text-[11px] font-epic font-bold text-amber-400 mb-1">📜 古代五線譜石碑（高音譜號識譜）</div>
+          <canvas id="staffCanvas" width="340" height="96" class="rounded-lg bg-slate-950/90 border border-amber-700/50 max-w-full"></canvas>
+        </div>
+
+        <div class="arcane-subpanel rounded-xl p-2.5 flex flex-col items-center gap-2">
+          <div class="flex flex-wrap items-center justify-center gap-1.5">
+            <div class="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-700">
+              <button id="inst-piano" class="px-2 py-1 rounded text-[11px] font-black bg-amber-500 text-slate-950">🎹 鋼琴音色</button>
+              <button id="inst-guitar" class="px-2 py-1 rounded text-[11px] font-bold text-slate-300">🎸 結他音色</button>
+            </div>
+
+            <div class="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-700">
+              <button id="view-piano-keys" class="px-2 py-1 rounded text-[11px] font-black bg-cyan-500 text-slate-950">🎼 12音鋼琴</button>
+              <button id="view-guitar-tab" class="px-2 py-1 rounded text-[11px] font-bold text-slate-300">🎸 結他六線譜(TAB)</button>
+            </div>
+
+            <div class="flex items-center gap-1 bg-slate-950 p-1 rounded-lg border border-slate-700">
+              <button id="stance-major" class="px-2 py-1 rounded text-[11px] font-black bg-amber-500 text-slate-950">☀️ 大調魔導</button>
+              <button id="stance-minor" class="px-2 py-1 rounded text-[11px] font-bold text-indigo-300">🌙 小調魔導</button>
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center justify-center gap-2 w-full">
+            <button id="btn-play-target" class="px-4 py-1.5 rounded-lg btn-arcane-gold font-black text-xs flex items-center gap-1.5">
+              <span>🔊</span><span>重播目標旋律</span>
+            </button>
+            <div class="flex items-center gap-1.5">
+              <span class="text-xs font-bold text-slate-400">詠唱序列：</span>
+              <div id="answer-slots" class="flex items-center gap-1"></div>
+              <button id="btn-clear-answer" class="text-[11px] font-bold text-rose-400 hover:underline ml-1">清除</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="instrument-input-container"></div>
+
+        <div id="battle-ultimates-box" class="hidden border-t border-slate-800 pt-2">
+          <div class="text-[11px] font-epic font-bold text-cyan-300 mb-1">✦ 戰鬥奧義詠唱：</div>
+          <div id="battle-ultimates-grid" class="grid grid-cols-2 sm:grid-cols-3 gap-1.5"></div>
+        </div>
+
+        <div id="modal-feedback" class="hidden rounded-xl p-2 text-center font-bold text-xs sm:text-sm"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       RHYTHM GATHERING MINI-GAME 3.0
+       ========================================================================= -->
+  <div id="gather-modal" class="hidden fixed inset-0 z-50 bg-black/90 backdrop-blur-md flex items-center justify-center p-2 sm:p-4">
+    <div class="arcane-modal-panel w-full max-w-2xl rounded-2xl overflow-hidden animate-pop flex flex-col max-h-[96vh]">
+      <div class="bg-gradient-to-r from-teal-950 via-slate-900 to-teal-950 border-b border-amber-500/70 p-3 flex items-center justify-between gap-2">
+        <div>
+          <h2 class="font-epic text-sm sm:text-base font-black text-amber-300">⛏️ 共鳴礦脈採集 3.0 — 隨機名曲 · 樂靈自動接音 · 真實收音</h2>
+          <div class="flex flex-wrap items-center gap-2 mt-0.5">
+            <span id="gather-song-badge" class="px-2 py-0.5 rounded bg-amber-500/20 border border-amber-400/70 text-[11px] font-black text-amber-200">🎵 曲目：《歡樂頌交響曲》</span>
+            <span id="gather-song-meta" class="text-[10px] text-teal-200/90 font-bold">貝多芬 · 120 BPM · 命中奏出真實旋律</span>
+          </div>
+        </div>
+        <button id="btn-close-gather" class="w-8 h-8 rounded-lg bg-slate-950 border border-slate-700 text-amber-300 font-bold shrink-0">✕</button>
+      </div>
+
+      <div class="bg-slate-950 px-3 py-2 flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 text-xs font-bold">
+        <div class="flex items-center gap-3">
+          <span class="text-amber-300">分數: <b id="gather-score">0</b></span>
+          <span class="text-cyan-300">連擊: <b id="gather-combo">0</b></span>
+        </div>
+        <div class="flex items-center gap-2 flex-1 max-w-[220px]">
+          <span id="gather-fever-label" class="text-[10px] font-black text-amber-300 shrink-0">🔥 FEVER 0%</span>
+          <div class="w-full h-2.5 bg-slate-900 rounded-full overflow-hidden border border-amber-500/50">
+            <div id="gather-fever-bar" class="h-full bg-gradient-to-r from-amber-500 via-orange-400 to-yellow-200 transition-all duration-150" style="width: 0%;"></div>
+          </div>
+        </div>
+        <div class="text-rose-400">剩餘: <b id="gather-timer">30</b>s</div>
+      </div>
+
+      <div id="mic-telemetry-bar" class="hidden bg-slate-900 px-3 py-2 border-b border-amber-500/50 flex flex-col gap-1.5 text-xs">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2">
+            <span class="inline-block w-2 h-2 rounded-full bg-rose-500 animate-ping"></span>
+            <span class="font-bold text-amber-300">🎙️ 半音階調音器：</span>
+            <span id="mic-detected-note" class="px-2 py-0.5 rounded bg-slate-950 border border-cyan-500/60 text-cyan-300 font-black">--</span>
+            <span id="mic-detected-hz" class="text-slate-400 font-mono text-[11px]">-- Hz</span>
+          </div>
+          <span id="mic-cents-text" class="font-mono font-bold text-emerald-400">0 cents</span>
+        </div>
+        <div class="relative w-full h-3 bg-slate-950 rounded border border-slate-700 overflow-hidden flex items-center">
+          <div class="absolute left-1/2 top-0 bottom-0 w-0.5 bg-emerald-400 z-10"></div>
+          <div id="mic-tuner-needle" class="absolute top-0.5 bottom-0.5 w-2 rounded bg-amber-400 transition-all duration-75" style="left: calc(50% - 4px);"></div>
+        </div>
+      </div>
+
+      <div class="relative w-full h-64 sm:h-72 bg-slate-950 overflow-hidden">
+        <canvas id="rhythmCanvas" class="block w-full h-full"></canvas>
+
+        <div id="gather-overlay" class="absolute inset-0 bg-slate-950/95 flex flex-col items-center justify-center p-3 text-center z-10 overflow-y-auto">
+          <h3 class="font-epic text-sm sm:text-base font-black text-amber-300 mb-1.5">⚙️ 設定採集難度、隨機樂曲、樂器與收音模式</h3>
+
+          <div class="w-full max-w-md mb-2 flex items-center gap-1.5 bg-slate-900/90 p-1.5 rounded-xl border border-amber-500/40">
+            <select id="gather-song-select" class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-xs font-bold text-amber-200 focus:outline-none focus:border-amber-400">
+              <option value="random">🎲 每次隨機抽取名曲／秘境即興曲</option>
+              <option value="twinkle">⭐ 《小星星變奏曲》 (莫扎特 · 明亮大調)</option>
+              <option value="ode">👑 《歡樂頌交響曲》 (貝多芬 · 莊嚴聖詠)</option>
+              <option value="canon">🌸 《卡農協奏曲》 (帕海貝爾 · 巴洛克和聲)</option>
+              <option value="fate">⚡ 《命運交響曲》 (貝多芬 · 戲劇半音階)</option>
+              <option value="turkish">🔥 《土耳其進行曲》 (莫扎特 · 疾風舞曲)</option>
+              <option value="air">❄️ 《G弦上的詠嘆調》 (巴哈 · 永凍詠嘆)</option>
+              <option value="procedural">🌌 《秘境五聲即興曲》 (AI 程序即時生成)</option>
+            </select>
+            <button id="btn-reroll-song" class="px-2.5 py-1 rounded-lg btn-arcane-dark text-xs font-black text-cyan-300 shrink-0" title="立即換一首隨機樂曲">🎲 換曲</button>
+          </div>
+
+          <div class="w-full max-w-md mb-2 grid grid-cols-3 gap-1.5">
+            <button id="gather-diff-normal" class="p-1.5 rounded-xl border border-emerald-400 bg-emerald-950/50 text-center">
+              <div class="font-black text-xs text-emerald-300">⭐ 新星 (普通)</div>
+              <div class="text-[9px] text-slate-300">1.0x 掉落倍率</div>
+            </button>
+            <button id="gather-diff-hard" class="p-1.5 rounded-xl border border-slate-700 bg-slate-900/60 text-center">
+              <div class="font-black text-xs text-amber-300">🔥 秘儀 (困難)</div>
+              <div class="text-[9px] text-slate-400">1.5x 掉落 + 雙押</div>
+            </button>
+            <button id="gather-diff-master" class="p-1.5 rounded-xl border border-slate-700 bg-slate-900/60 text-center">
+              <div class="font-black text-xs text-purple-300">👑 史詩 (大師)</div>
+              <div class="text-[9px] text-slate-400">2.2x 掉落 + 高速</div>
+            </button>
+          </div>
+
+          <div class="w-full max-w-md mb-2 grid grid-cols-2 gap-2">
+            <button id="gather-opt-piano" class="p-2 rounded-xl border border-amber-400 bg-slate-900 text-left">
+              <div class="font-black text-xs text-amber-300">🎹 古典鋼琴</div>
+              <div class="text-[10px] text-slate-400">額外產出音律礦石與琴弦</div>
+            </button>
+            <button id="gather-opt-guitar" class="p-2 rounded-xl border border-slate-700 bg-slate-900/60 text-left">
+              <div class="font-black text-xs text-slate-200">🎸 鋼弦結他</div>
+              <div class="text-[10px] text-slate-400">額外產出共鳴古木與雷霆石</div>
+            </button>
+          </div>
+
+          <div class="w-full max-w-md mb-2.5 grid grid-cols-2 gap-2">
+            <button id="gather-mode-virtual" class="p-2 rounded-xl border border-teal-400 bg-teal-950/50 text-left">
+              <div class="font-black text-xs text-teal-300">⌨️ 虛擬演奏模式</div>
+              <div class="text-[10px] text-slate-300">鍵盤 D/F/J/K 或觸控（支援長按）</div>
+            </button>
+            <button id="gather-mode-mic" class="p-2 rounded-xl border border-slate-700 bg-slate-900/60 text-left">
+              <div class="font-black text-xs text-cyan-300">🎙️ 真實樂器收音</div>
+              <div class="text-[10px] text-slate-400">麥克風收音 + 半音階調音錶</div>
+            </button>
+          </div>
+
+          <div id="gather-rewards-summary" class="hidden mb-2 arcane-subpanel rounded-lg px-4 py-1.5 text-xs font-bold text-amber-300"></div>
+          <div class="flex flex-wrap justify-center gap-2">
+            <button id="btn-test-tuner" class="px-3.5 py-2 rounded-xl btn-arcane-dark font-bold text-xs">🎛️ 僅開啟調音器</button>
+            <button id="btn-start-gather" class="px-5 py-2 rounded-xl btn-arcane-gold font-black text-xs sm:text-sm">🎵 開始 30 秒採集試煉</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="p-2.5 bg-slate-950 border-t border-slate-800 grid grid-cols-4 gap-2">
+        <button data-lane="0" class="rhythm-pad py-2 rounded-xl bg-gradient-to-b from-rose-900 to-rose-950 border border-rose-500/70 font-black text-xs text-rose-100 flex flex-col items-center">
+          <span>🪨 Do (C)</span><span class="text-[9px] text-rose-300">[D] · 按住滑條</span>
+        </button>
+        <button data-lane="1" class="rhythm-pad py-2 rounded-xl bg-gradient-to-b from-amber-800 to-amber-950 border border-amber-500/70 font-black text-xs text-amber-100 flex flex-col items-center">
+          <span>🪵 Mi (E)</span><span class="text-[9px] text-amber-300">[F] · 按住滑條</span>
+        </button>
+        <button data-lane="2" class="rhythm-pad py-2 rounded-xl bg-gradient-to-b from-cyan-800 to-cyan-950 border border-cyan-500/70 font-black text-xs text-cyan-100 flex flex-col items-center">
+          <span>✨ Sol (G)</span><span class="text-[9px] text-cyan-300">[J] · 按住滑條</span>
+        </button>
+        <button data-lane="3" class="rhythm-pad py-2 rounded-xl bg-gradient-to-b from-purple-800 to-purple-950 border border-purple-500/70 font-black text-xs text-purple-100 flex flex-col items-center">
+          <span>⚡ Do' (C5)</span><span class="text-[9px] text-purple-300">[K] · 按住滑條</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       ENDLESS ABYSS & TITLES MODAL (音樂無盡深淵與成就稱號)
+       ========================================================================= -->
+  <div id="abyss-modal" class="hidden fixed inset-0 z-40 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="arcane-modal-panel w-full max-w-3xl rounded-2xl overflow-hidden animate-pop flex flex-col max-h-[92vh]">
+      <div class="bg-gradient-to-r from-fuchsia-950 via-slate-900 to-indigo-950 border-b border-amber-500/70 p-3.5 flex items-center justify-between">
+        <div>
+          <h2 class="font-epic text-base sm:text-lg font-black text-amber-300">🌀 音樂無盡深淵 (Endless Abyss) & 榮耀稱號</h2>
+          <p class="text-xs text-fuchsia-200/80">挑戰無限遞增的音律試煉層數（半音階＋反轉音階），解鎖永久屬性加成稱號！</p>
+        </div>
+        <button id="btn-close-abyss" class="w-8 h-8 rounded-lg bg-slate-950 border border-slate-700 text-amber-300 font-bold">✕</button>
+      </div>
+
+      <div class="p-4 overflow-y-auto space-y-4">
+        <div class="arcane-subpanel rounded-xl p-4 border border-fuchsia-500/50 flex flex-col sm:flex-row items-center justify-between gap-3">
+          <div>
+            <div class="text-xs font-bold text-fuchsia-300">當前深淵最高紀錄</div>
+            <div class="font-epic text-2xl font-black text-amber-300 mt-0.5">第 <span id="abyss-best-floor">0</span> 層 <span class="text-xs font-normal text-slate-300">（下一挑戰：第 <b id="abyss-next-floor" class="text-cyan-300">1</b> 層）</span></div>
+            <div class="text-[11px] text-slate-300 mt-1">每通關一層可獲得海量經驗、鍛造素材，第 3/6/10 層更可獲得天賦點 (SP) 與魔王結晶！</div>
+          </div>
+          <button id="btn-enter-abyss-floor" class="px-5 py-2.5 rounded-xl btn-arcane-gold font-black text-xs sm:text-sm shrink-0">
+            ⚔️ 挑戰深淵第 <span id="abyss-btn-floor">1</span> 層
+          </button>
+        </div>
+
+        <div>
+          <h3 class="font-epic font-black text-sm text-amber-300 mb-2">🎖️ 魔導榮耀稱號（點擊可隨時佩戴）</h3>
+          <div id="abyss-titles-grid" class="grid grid-cols-1 sm:grid-cols-2 gap-2.5"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================================================================
+       WORLD MAP, BABEL TOWER, SKILL TREES, FORGE, FAMILIARS, COMPOSER, CODEX, HELP
+       ========================================================================= -->
+  <div id="worldmap-modal" class="hidden fixed inset-0 z-40 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="arcane-modal-panel w-full max-w-3xl rounded-2xl overflow-hidden animate-pop flex flex-col max-h-[92vh]">
+      <div class="bg-slate-900 border-b border-amber-500/70 p-3.5 flex items-center justify-between">
+        <div>
+          <h2 class="font-epic text-base sm:text-lg font-black text-amber-300">🗺️ 阿爾卡納共鳴大陸 — 3D 章節傳送陣</h2>
+          <p class="text-xs text-slate-400">穿梭三大音樂生態系領域，探索封印音律寶箱與共鳴礦脈</p>
+        </div>
+        <button id="btn-close-worldmap" class="w-8 h-8 rounded-lg bg-slate-950 border border-slate-700 text-amber-300 font-bold">✕</button>
+      </div>
+      <div id="worldmap-list" class="p-4 overflow-y-auto grid grid-cols-1 md:grid-cols-3 gap-3"></div>
+    </div>
+  </div>
+
+  <div id="babel-modal" class="hidden fixed inset-0 z-40 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="arcane-modal-panel w-full max-w-3xl rounded-2xl overflow-hidden animate-pop flex flex-col max-h-[92vh]">
+      <div class="bg-gradient-to-r from-amber-950 via-stone-900 to-amber-950 border-b border-amber-500/70 p-3.5 flex items-center justify-between">
+        <div>
+          <h2 class="font-epic text-base sm:text-lg font-black text-amber-300">🗼 巴別音律之塔 — 古典名曲試煉</h2>
+          <p class="text-xs text-amber-200/80">演奏貝多芬、莫扎特、巴哈等不朽名曲樂句，贏取天賦點 (SP) 與稀有結晶！</p>
+        </div>
+        <button id="btn-close-babel" class="w-8 h-8 rounded-lg bg-slate-950 border border-slate-700 text-amber-300 font-bold">✕</button>
+      </div>
+      <div id="babel-floors-list" class="p-4 overflow-y-auto space-y-2.5"></div>
+    </div>
+  </div>
+
+  <div id="skills-modal" class="hidden fixed inset-0 z-40 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="arcane-modal-panel w-full max-w-4xl rounded-2xl overflow-hidden animate-pop flex flex-col max-h-[92vh]">
+      <div class="bg-slate-900 border-b border-amber-500/70 p-3.5 flex items-center justify-between">
+        <div>
+          <h2 class="font-epic text-base sm:text-lg font-black text-amber-300">🌳 三大魔導樂派天賦樹 — 剩餘天賦點：<span id="skills-sp-display" class="text-purple-300">1</span> SP</h2>
+          <p class="text-xs text-slate-400">配點解鎖雙音破盾、低耐久暴擊超載，或同時召喚 2 隻星界樂靈！</p>
+        </div>
+        <button id="btn-close-skills" class="w-8 h-8 rounded-lg bg-slate-950 border border-slate-700 text-amber-300 font-bold">✕</button>
+      </div>
+      <div id="skills-trees-grid" class="p-4 overflow-y-auto grid grid-cols-1 md:grid-cols-3 gap-3"></div>
+    </div>
+  </div>
+
+  <div id="forge-modal" class="hidden fixed inset-0 z-40 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
+    <div class="arcane-modal-panel w-full max-w-4xl rounded-2xl overflow-hidden animate-pop flex flex-col max-h-[92vh]">
+      <div class="bg-gradient-to-r from-stone-900 via-amber-950/80 to-stone-900 border-b border-amber-500/70 p-3.5 flex items-center justify-between">
+        <div>
+          <h2 class="font-epic text-base sm:text-lg font-black text-amber-300">⚒️ 黑鐵共鳴鍛造爐 — 修復 · 強化 · 神兵重鑄</h2>
+          <p class="text-xs text-amber-200/80">消耗採集與討伐獲得之素材，修復法杖與法袍耐久並鍛造傳說四槽神兵</p>
+        </div>
+        <button id="btn-close-forge" class="w-8 h-8 rounded-lg bg-slate-950 border border-slate-700 text-amber-300 font-bold">✕</button>
+      </div>
+      <div class="p-4 overflow-y-auto space-y-3">
+        <div class="arcane-subpanel rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold">
+          <div class="flex flex-wrap items-center gap-3">
+            <span>🪨 礦石: <b id="forge-mat-ore" class="text-cyan-300">0</b></span>
+            <span>🪵 古木: <b id="forge-mat-wood" class="text-amber-300">0</b></span>
+            <span>✨ 琴弦: <b id="forge-mat-string" class="text-pink-300">0</b></span>
+            <span>⚡ 雷霆石: <b id="forge-mat-thunder" class="text-yellow-300">0</b></span>
+            <span>💠 結晶: <b id="forge-mat-core" class="text-purple-300">0</b></span>
+          </div>
+          <button id="btn-forge-to-gather" class="px-3 py-1 rounded-lg bg-teal-800 hover:bg-teal-700 border border-teal-400/60 text-teal-100">⛏️ 採集素材</button>
+        </div>
+        <div id="forge-list" class="space-y-2.5"></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="familiars-modal" class="hidden fixed inset-0 z-40 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="arcane-modal-panel w-full max-w-2xl rounded-2xl overflow-hidden animate-pop flex flex-col max-h-[92vh]">
+      <div class="bg-slate-900 border-b border-amber-500/70 p-3.5 flex items-center justify-between">
+        <div>
+          <h2 class="font-epic text-base sm:text-lg font-black text-amber-300">🦉 星界樂靈殿堂 — 3D 隨行夥伴 & 升星覺醒</h2>
+          <p id="familiars-slot-hint" class="text-xs text-slate-400">餵食採集素材提升星級（1★ → 3★），覺醒後可在採集模式自動接音！</p>
+        </div>
+        <button id="btn-close-familiars" class="w-8 h-8 rounded-lg bg-slate-950 border border-slate-700 text-amber-300 font-bold">✕</button>
+      </div>
+      <div id="familiars-list" class="p-4 overflow-y-auto space-y-3"></div>
+    </div>
+  </div>
+
+  <div id="composer-modal" class="hidden fixed inset-0 z-40 bg-black/85 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4">
+    <div class="arcane-modal-panel w-full max-w-3xl rounded-2xl overflow-hidden animate-pop flex flex-col max-h-[94vh]">
+      <div class="bg-gradient-to-r from-indigo-950 via-purple-950 to-slate-900 border-b border-amber-500/70 p-3.5 flex items-center justify-between">
+        <div>
+          <h2 class="font-epic text-base sm:text-lg font-black text-amber-300">🎼 靈魂作曲工坊 — 編寫專屬奧義與樂譜分享碼</h2>
+          <p class="text-xs text-purple-200/80">譜寫 8 拍旋律封印為第 6 奧義，並可匯出/匯入「共鳴樂譜碼」</p>
+        </div>
+        <button id="btn-close-composer" class="w-8 h-8 rounded-lg bg-slate-950 border border-slate-700 text-amber-300 font-bold">✕</button>
+      </div>
+      <div class="p-4 overflow-y-auto space-y-3">
+        <div class="arcane-subpanel rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <span class="text-xs font-bold text-slate-300">主音色：</span>
+            <button id="comp-inst-piano" class="px-3 py-1 rounded-lg text-xs font-black bg-amber-500 text-slate-950">🎹 史詩三角鋼琴</button>
+            <button id="comp-inst-guitar" class="px-3 py-1 rounded-lg text-xs font-bold bg-slate-800 text-slate-300">🎸 失真電結他</button>
+          </div>
+          <div class="flex items-center gap-2">
+            <button id="btn-comp-random" class="px-3 py-1.5 rounded-lg btn-arcane-dark text-xs font-bold">🎲 隨機靈感</button>
+            <button id="btn-comp-preview" class="px-3.5 py-1.5 rounded-lg btn-arcane-gold text-xs font-black">▶️ 試聽樂章</button>
+          </div>
+        </div>
+        <div class="arcane-subpanel rounded-xl p-3 overflow-x-auto">
+          <div id="composer-grid" class="min-w-[500px] space-y-1"></div>
+        </div>
+        <div class="arcane-subpanel rounded-xl p-2.5 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <span class="text-xs font-bold text-amber-300 shrink-0">🔗 共鳴樂譜碼：</span>
+          <input id="comp-share-code" type="text" class="flex-1 bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1 text-xs font-mono text-cyan-300" />
+          <div class="flex gap-1.5">
+            <button id="btn-comp-copy" class="px-3 py-1 rounded-lg btn-arcane-dark text-xs font-bold">📋 複製</button>
+            <button id="btn-comp-import" class="px-3 py-1 rounded-lg bg-purple-800 hover:bg-purple-700 border border-purple-400 text-xs font-bold text-white">📥 載入</button>
+          </div>
+        </div>
+        <div class="flex items-center justify-between gap-3">
+          <div id="composer-power-preview" class="text-xs font-bold text-purple-300">預計奧義威力加成：1.40x</div>
+          <button id="btn-comp-save" class="px-5 py-2 rounded-xl btn-arcane-gold font-black text-xs sm:text-sm">💾 封印為第 6 奧義【靈魂協奏曲】</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="codex-modal" class="hidden fixed inset-0 z-40 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="arcane-modal-panel w-full max-w-3xl rounded-2xl overflow-hidden animate-pop flex flex-col max-h-[92vh]">
+      <div class="bg-slate-900 border-b border-amber-500/70 p-3.5 flex items-center justify-between">
+        <div>
+          <h2 class="font-epic text-base sm:text-lg font-black text-amber-300">📖 阿爾卡納魔導樂理與探索典籍</h2>
+          <p class="text-xs text-slate-400">全面掌握完美格擋 Parry、野外封印寶箱、Boss 狂暴打斷與樂理知識</p>
+        </div>
+        <button id="btn-close-codex" class="w-8 h-8 rounded-lg bg-slate-950 border border-slate-700 text-amber-300 font-bold">✕</button>
+      </div>
+      <div class="p-4 overflow-y-auto grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs text-slate-200">
+        <div class="arcane-subpanel p-3 rounded-xl">
+          <h3 class="font-epic font-black text-amber-300 mb-1">🛡️ 完美節拍格擋 (Perfect Parry)</h3>
+          <p class="text-slate-300 leading-relaxed">當聽音對決失誤遭魔物反擊時，畫面出現收縮的金色光環。在光環與護盾圈重合瞬間按下 <b>[空白鍵]</b> 或點擊格擋，可實現 <b>0 傷害反彈 50% 聲波＋回 15 MP</b>！</p>
+        </div>
+        <div class="arcane-subpanel p-3 rounded-xl">
+          <h3 class="font-epic font-black text-emerald-300 mb-1">💎 野外封印音律寶箱與共鳴礦脈</h3>
+          <p class="text-slate-300 leading-relaxed">探索 3D 章節角落可發現<b>封印音律寶箱</b>，解開 3 音密碼直接掉落 <b>SR/SSR 稀有裝備</b>；地圖上的水晶礦脈可用 <b>[空白鍵/J]</b> 奧術音刃直接劈開採礦！</p>
+        </div>
+        <div class="arcane-subpanel p-3 rounded-xl">
+          <h3 class="font-epic font-black text-rose-300 mb-1">🔥 大魔王二階段狂暴變身</h3>
+          <p class="text-slate-300 leading-relaxed">章節 Boss 血量低於 <b>50%</b> 時會變身狂暴形態並詠唱「終焉沉默樂章」，必須在 2 回合內用大招或弱點屬性擊破護盾打斷！</p>
+        </div>
+        <div class="arcane-subpanel p-3 rounded-xl">
+          <h3 class="font-epic font-black text-purple-300 mb-1">🌟 星界樂靈升星覺醒</h3>
+          <p class="text-slate-300 leading-relaxed">在「🦉 樂靈升星」消耗礦石與古木提升星級（1★→3★），覺醒後在節奏採集 3.0 中會定期<b>自動幫你接住漏掉的音符</b>保住連擊！</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="help-modal" class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3">
+    <div class="arcane-modal-panel w-full max-w-lg rounded-2xl overflow-hidden animate-pop">
+      <div class="bg-gradient-to-r from-slate-900 via-indigo-950/70 to-slate-900 border-b border-amber-500/70 p-4 text-center">
+        <div class="text-[11px] font-epic tracking-widest text-cyan-300 uppercase mb-1">Chronicles of Resonance: Arcane Symphony 3D</div>
+        <h1 class="font-epic text-xl sm:text-2xl font-black text-amber-200 tracking-wide">共鳴編年史：魔導樂章 3D</h1>
+        <p class="text-xs text-slate-300 mt-1">完美格擋 Parry · 野外音律寶箱 · 樂靈升星 · 無盡深淵</p>
+      </div>
+      <div class="p-4 space-y-2.5 text-xs sm:text-sm text-slate-200 max-h-[75vh] overflow-y-auto">
+        <div class="arcane-subpanel p-3 rounded-xl">
+          <div class="font-bold text-cyan-300">🛡️ 戰鬥「完美節拍格擋」＆ 🔥 魔王二階段狂暴</div>
+          <p class="text-xs text-slate-300 mt-0.5">答錯時抓準收縮光環按 <code>空白鍵</code> 觸發 <b>Perfect Parry 零傷反彈</b>！Boss 半血以下會進入赤紅狂暴詠唱，快用奧義打破護盾打斷！</p>
+        </div>
+        <div class="arcane-subpanel p-3 rounded-xl">
+          <div class="font-bold text-emerald-300">💎 3D 野外封印寶箱 · 劈開礦脈 · 🌀 音樂無盡深淵</div>
+          <p class="text-xs text-slate-300 mt-0.5">探索 3D 世界解鎖 3 音密碼寶箱獲取 <b>SSR/SR 神兵</b>，揮動音刃劈開水晶礦脈，並在「🌀 無盡深淵」攀升層數解鎖永久屬性稱號！</p>
+        </div>
+        <div class="pt-1 flex flex-col sm:flex-row gap-2">
+          <button id="btn-start-game" class="flex-1 py-2.5 rounded-xl btn-arcane-gold font-black text-sm tracking-wide">
+            🪄 舉起魔導指揮杖 · 踏入 3D 世界
+          </button>
+          <button id="btn-reset-save" class="px-4 py-2.5 rounded-xl bg-rose-950 hover:bg-rose-900 border border-rose-500 text-rose-200 font-bold text-xs">
+            🗑️ 重置存檔
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+    <script src="js/audio.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/scene3d.js"></script>
+  <script src="js/ui.js"></script>
+  <script src="js/battle.js"></script>
+  <script src="js/gather.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
